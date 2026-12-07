@@ -22,6 +22,7 @@ impl Rect {
     }
 
     /// True if `other` lies entirely inside `self`.
+    #[cfg(test)]
     pub fn contains_rect(&self, other: &Rect) -> bool {
         other.x >= self.x
             && other.y >= self.y
@@ -61,24 +62,31 @@ pub fn bottom_right(area: Rect, w: i32, h: i32, margin: i32) -> (i32, i32) {
     (area.x + area.w - w - margin, area.y + area.h - h - margin)
 }
 
-/// The saved position if the whole window fits inside one work area, else `fallback`.
-/// Protects against a monitor that was unplugged or rearranged since last run.
-pub fn restore_position(
-    saved: Option<(i32, i32)>,
-    size: (i32, i32),
-    areas: &[Rect],
-    fallback: (i32, i32),
-) -> (i32, i32) {
-    match saved {
-        Some((x, y))
-            if areas
-                .iter()
-                .any(|a| a.contains_rect(&Rect::new(x, y, size.0, size.1))) =>
-        {
-            (x, y)
+/// `pos` if a `size` window there is fully visible, else the closest position that
+/// puts it wholly on one monitor. Covers an unplugged or rearranged monitor.
+pub fn clamp_to_screen(pos: (i32, i32), size: (i32, i32), monitors: &[Rect]) -> (i32, i32) {
+    let rect = Rect::new(pos.0, pos.1, size.0, size.1);
+    let mut visible = 0;
+    for (i, m) in monitors.iter().enumerate() {
+        // Mirrored outputs report the same rectangle; count it once.
+        if !monitors[..i].contains(m) {
+            visible += m.intersect_area(&rect);
         }
-        _ => fallback,
     }
+    if visible >= size.0 as i64 * size.1 as i64 {
+        return pos;
+    }
+    let into = |m: &Rect| {
+        (
+            pos.0.clamp(m.x, (m.x + m.w - size.0).max(m.x)),
+            pos.1.clamp(m.y, (m.y + m.h - size.1).max(m.y)),
+        )
+    };
+    let moved = |p: &(i32, i32)| {
+        let (dx, dy) = (p.0 as i128 - pos.0 as i128, p.1 as i128 - pos.1 as i128);
+        dx * dx + dy * dy
+    };
+    monitors.iter().map(into).min_by_key(moved).unwrap_or(pos)
 }
 
 /// Pointer travel (logical px) before a press becomes a drag instead of a click.
@@ -95,36 +103,35 @@ pub fn is_drag(start: (f64, f64), now: (f64, f64), scale: f64) -> bool {
 pub struct BubblePlacement {
     pub x: i32,
     pub y: i32,
-    /// Tail tip x, relative to the bubble's left edge.
-    pub tail_x: i32,
-    /// True when the bubble sits below the robot and the tail points up.
-    pub tail_up: bool,
+    /// Tail tip y, relative to the bubble's top edge.
+    pub tail_y: i32,
+    /// True when the bubble is left of the robot, so the tail is on its right edge.
+    pub tail_right: bool,
 }
 
-/// Put a `bubble`-sized window above-left of the robot's head, tail aimed at the head.
-/// If there's no room above, flip below. Always clamped inside `area`.
+/// Put a `bubble`-sized window beside the robot's face: on the left if it fits,
+/// else on the right, else on whichever side has more space. Clamped inside `area`.
 pub fn place_bubble(robot: Rect, bubble: (i32, i32), area: Rect) -> BubblePlacement {
     let (w, h) = bubble;
-    // Aim at the head's upper-left, near the antenna.
-    let aim_x = robot.x + robot.w * 2 / 5;
-    let above_y = robot.y + robot.h / 5 - h;
-    let tail_up = above_y < area.y;
-    let y = if tail_up {
-        robot.y + robot.h * 4 / 5
-    } else {
-        above_y
-    };
-    // Tail sits near the bubble's right end, so the bubble extends to the left.
-    let x = aim_x - w * 4 / 5;
+    // The robot window has a clear margin round the head; let the tail reach into it.
+    let overlap = robot.w / 12;
+    let left_x = robot.x - w + overlap;
+    let right_x = robot.x + robot.w - overlap;
+    let fits_left = left_x >= area.x;
+    let fits_right = right_x + w <= area.x + area.w;
+    let more_room_left = robot.x - area.x >= area.x + area.w - (robot.x + robot.w);
+    let tail_right = fits_left || (!fits_right && more_room_left);
+    let x = if tail_right { left_x } else { right_x };
     let x = x.clamp(area.x, (area.x + area.w - w).max(area.x));
-    let y = y.clamp(area.y, (area.y + area.h - h).max(area.y));
-    let margin = w / 8;
-    let tail_x = (aim_x - x).clamp(margin, w - margin);
+    let face_y = robot.y + robot.h / 2;
+    let y = (face_y - h / 2).clamp(area.y, (area.y + area.h - h).max(area.y));
+    let margin = h / 8;
+    let tail_y = (face_y - y).clamp(margin, h - margin);
     BubblePlacement {
         x,
         y,
-        tail_x,
-        tail_up,
+        tail_y,
+        tail_right,
     }
 }
 
@@ -261,36 +268,40 @@ mod tests {
 mod placement_tests {
     use super::*;
 
-    const LAPTOP_AREA: Rect = Rect {
-        x: 5254,
-        y: 2310,
-        w: 3322,
-        h: 2096,
-    };
-    const FALLBACK: (i32, i32) = (8304, 4134);
+    const LAPTOP: Rect = Rect::new(5120, 2246, 3456, 2160);
+    const EXTERNAL: Rect = Rect::new(0, 0, 5120, 2880);
+    const SCREENS: [Rect; 2] = [LAPTOP, EXTERNAL];
 
-    #[test]
-    fn restore_rejects_offscreen_position() {
-        assert_eq!(
-            restore_position(Some((100, 100)), (240, 240), &[LAPTOP_AREA], FALLBACK),
-            FALLBACK
-        );
-        // Partly off the edge is also rejected.
-        assert_eq!(
-            restore_position(Some((8500, 4000)), (240, 240), &[LAPTOP_AREA], FALLBACK),
-            FALLBACK
-        );
-        assert_eq!(
-            restore_position(None, (240, 240), &[LAPTOP_AREA], FALLBACK),
-            FALLBACK
-        );
+    fn clamp(x: i32, y: i32) -> (i32, i32) {
+        clamp_to_screen((x, y), (240, 240), &SCREENS)
     }
 
     #[test]
-    fn restore_accepts_onscreen_position() {
+    fn visible_positions_are_left_alone() {
+        assert_eq!(clamp(6000, 3000), (6000, 3000));
+        assert_eq!(clamp(100, 100), (100, 100));
+        // Straddling the seam between two monitors is still fully visible.
+        assert_eq!(clamp(5000, 2500), (5000, 2500));
+    }
+
+    #[test]
+    fn partly_hidden_is_nudged_back_onto_its_monitor() {
+        assert_eq!(clamp(8500, 4300), (8576 - 240, 4406 - 240));
+        assert_eq!(clamp(-50, -60), (0, 0));
+    }
+
+    #[test]
+    fn lost_monitor_goes_to_the_nearest_one() {
+        assert_eq!(clamp(12000, 3000), (8576 - 240, 3000));
         assert_eq!(
-            restore_position(Some((6000, 3000)), (240, 240), &[LAPTOP_AREA], FALLBACK),
-            (6000, 3000)
+            clamp_to_screen((8300, 4100), (240, 240), &[EXTERNAL]),
+            (5120 - 240, 2880 - 240),
+            "laptop screen gone"
+        );
+        assert_eq!(
+            clamp_to_screen((7, 8), (240, 240), &[]),
+            (7, 8),
+            "no monitors known: leave it"
         );
     }
 
@@ -312,48 +323,37 @@ mod placement_tests {
 mod bubble_tests {
     use super::*;
 
-    const AREA: Rect = Rect {
-        x: 5254,
-        y: 2310,
-        w: 3322,
-        h: 2096,
-    };
+    const AREA: Rect = Rect::new(5254, 2310, 3322, 2096);
+    const SIZE: (i32, i32) = (400, 140);
 
-    fn inside(area: Rect, p: &BubblePlacement, size: (i32, i32)) -> bool {
-        area.contains_rect(&Rect::new(p.x, p.y, size.0, size.1))
+    fn inside(p: &BubblePlacement) -> bool {
+        AREA.contains_rect(&Rect::new(p.x, p.y, SIZE.0, SIZE.1))
     }
 
     #[test]
-    fn bubble_above_left_by_default() {
+    fn sits_left_of_the_robot_when_there_is_room() {
         let robot = Rect::new(8304, 4134, 240, 240); // bottom-right corner
-        let size = (400, 140);
-        let p = place_bubble(robot, size, AREA);
-        assert!(!p.tail_up);
-        assert!(p.x < robot.x, "bubble sits to the left");
-        assert!(
-            p.y + size.1 <= robot.y + robot.h / 4,
-            "bubble sits above the head"
-        );
-        assert!(inside(AREA, &p, size));
-        // Tail tip lands on the robot horizontally.
-        let tip = p.x + p.tail_x;
-        assert!(
-            (robot.x..robot.x + robot.w).contains(&tip),
-            "tail tip {tip}"
-        );
+        let p = place_bubble(robot, SIZE, AREA);
+        assert!(p.tail_right, "tail on the edge facing the robot");
+        assert!(p.x < robot.x && p.x + SIZE.0 <= robot.x + robot.w / 8);
+        assert_eq!(p.y + p.tail_y, robot.y + robot.h / 2, "aims at the face");
+        assert!(inside(&p));
     }
 
     #[test]
-    fn bubble_clamped_to_work_area() {
-        let robot = Rect::new(AREA.x, AREA.y, 240, 240); // dragged to top-left
-        let size = (400, 140);
-        let p = place_bubble(robot, size, AREA);
-        assert!(inside(AREA, &p, size), "{p:?}");
-        assert!(
-            p.tail_up,
-            "no room above, so it flips below with the tail up"
-        );
-        assert!(p.y >= robot.y + robot.h / 2);
-        assert!(p.tail_x > 0 && p.tail_x < size.0);
+    fn flips_to_the_right_when_the_left_is_full() {
+        let robot = Rect::new(AREA.x, 3000, 240, 240);
+        let p = place_bubble(robot, SIZE, AREA);
+        assert!(!p.tail_right);
+        assert!(p.x >= robot.x + robot.w * 7 / 8, "{p:?}");
+        assert!(inside(&p));
+    }
+
+    #[test]
+    fn stays_inside_at_the_top_edge() {
+        let robot = Rect::new(AREA.x, AREA.y, 240, 240);
+        let p = place_bubble(robot, (400, 400), AREA);
+        assert_eq!(p.y, AREA.y);
+        assert!(p.tail_y > 0 && p.tail_y < 400);
     }
 }

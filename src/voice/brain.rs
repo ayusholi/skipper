@@ -1,7 +1,7 @@
 //! "What should Skipper say?" Today: a shuffled deck of local lines.
 //! Later: an LLM-backed personality and proactive reminders implement the same trait.
 
-use crate::lines::LINES;
+use crate::voice::lines::LINES;
 
 pub trait Brain {
     /// Something to say when the user clicks Skipper.

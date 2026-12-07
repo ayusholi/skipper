@@ -2,7 +2,7 @@
 //! corners, a glowing mint frame, faint scanlines, a `SKIPPER://` header and monospace
 //! text that types itself out behind a blinking block cursor.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tiny_skia::{FillRule, Mask, Paint, Path, PathBuilder, Pixmap, Rect, Transform};
 
@@ -33,6 +33,44 @@ const DIM_COLOR: [u8; 4] = [0x72, 0xf5, 0xd6, 0x99];
 const TYPE_MS: u64 = 28;
 const BLINK_MS: u64 = 530;
 
+/// An untouched bubble hides this long after opening (or after the pointer leaves).
+const HOLD: Duration = Duration::from_secs(6);
+/// A very long message still gets this much reading time once typed.
+const AFTER_TYPING: Duration = Duration::from_secs(2);
+
+/// When the bubble should go away: hovering holds it open, a click pins it.
+pub struct Lifetime {
+    hide_at: Instant,
+    hovered: bool,
+    pinned: bool,
+}
+
+impl Lifetime {
+    pub fn new(now: Instant, typing: Duration) -> Lifetime {
+        Lifetime {
+            hide_at: now + HOLD.max(typing + AFTER_TYPING),
+            hovered: false,
+            pinned: false,
+        }
+    }
+
+    pub fn hover(&mut self, now: Instant, over: bool) {
+        if self.hovered && !over {
+            self.hide_at = now + HOLD;
+        }
+        self.hovered = over;
+    }
+
+    pub fn pin(&mut self) {
+        self.pinned = true;
+    }
+
+    /// When to hide, or None while it's being held open.
+    pub fn deadline(&self) -> Option<Instant> {
+        (!self.hovered && !self.pinned).then_some(self.hide_at)
+    }
+}
+
 /// A laid-out bubble, sized in physical px (window size).
 pub struct BubbleLayout {
     pub lines: Vec<String>,
@@ -40,11 +78,12 @@ pub struct BubbleLayout {
     pub height: u32,
 }
 
-/// Where the tail goes: `x` in physical px from the bubble's left edge; `up` = above.
+/// Where the tail goes: `y` in physical px from the bubble's top; `right` = on the
+/// right edge (otherwise the left).
 #[derive(Clone, Copy, Debug)]
 pub struct Tail {
-    pub x: f32,
-    pub up: bool,
+    pub y: f32,
+    pub right: bool,
 }
 
 /// How much of the message is typed out, and whether the cursor is lit.
@@ -106,11 +145,11 @@ pub fn layout(text: &Text, line: &str, scale: f32) -> BubbleLayout {
         .iter()
         .map(|l| text.measure(l, px))
         .fold(0.0, f32::max);
-    let width = (text_w + indent + cursor + 2.0 * PAD_X * scale)
-        .max(MIN_WIDTH * scale)
-        .ceil();
+    let width = (text_w + indent + cursor + 2.0 * PAD_X * scale).max(MIN_WIDTH * scale);
+    // The tail sits outside the panel, on one side.
+    let width = (width + TAIL * scale).ceil();
     let body = lines.len() as f32 * text.line_height(px);
-    let chrome = (2.0 * PAD_Y + HEADER_GAP + TAIL + 2.0 * BORDER) * scale;
+    let chrome = (2.0 * PAD_Y + HEADER_GAP + 2.0 * BORDER) * scale;
     let height = (body + header_height(text, scale) + chrome).ceil();
     BubbleLayout {
         lines,
@@ -127,41 +166,44 @@ fn cursor_width(px: f32) -> f32 {
     (px * 0.5).round()
 }
 
-/// The panel outline: cut corners, plus (optionally) a tail notched into the edge
+/// The panel's left and right edges for a bitmap `w` wide (physical px).
+fn sides(w: f32, tail: Option<Tail>, s: f32) -> (f32, f32) {
+    let b = BORDER * s;
+    match tail {
+        Some(t) if t.right => (b, w - b - TAIL * s),
+        Some(_) => (b + TAIL * s, w - b),
+        None => (b, w - b),
+    }
+}
+
+/// The panel outline: cut corners, plus (optionally) a tail notched into the side
 /// facing the robot.
 fn outline(w: f32, h: f32, tail: Option<Tail>, s: f32) -> Option<(Path, f32, f32)> {
     let b = BORDER * s;
     let (c, n, half) = (CHAMFER * s, NICK * s, 7.0 * s);
-    let tail_h = if tail.is_some() { TAIL * s } else { 0.0 };
-    let up = tail.is_some_and(|t| t.up);
-    let top = if up { tail_h } else { 0.0 } + b;
-    let bottom = if up { h } else { h - tail_h } - b;
-    let (left, right) = (b, w - b);
-    let notch = tail.map(|t| {
-        (
-            t.x.clamp(left + c + half, right - c - half),
-            t.x.clamp(left + c, right - c),
-        )
-    });
+    let (top, bottom) = (b, h - b);
+    let (left, right) = sides(w, tail, s);
 
     let mut pb = PathBuilder::new();
     pb.move_to(left + c, top);
-    if let (Some((tx, tip)), true) = (notch, up) {
-        pb.line_to(tx - half, top);
-        pb.line_to(tip, b);
-        pb.line_to(tx + half, top);
-    }
     pb.line_to(right - n, top);
     pb.line_to(right, top + n);
+    if let Some(t) = tail.filter(|t| t.right) {
+        let y = t.y.max(top + n + half).min(bottom - c - half);
+        pb.line_to(right, y - half);
+        pb.line_to(w - b, y);
+        pb.line_to(right, y + half);
+    }
     pb.line_to(right, bottom - c);
     pb.line_to(right - c, bottom);
-    if let (Some((tx, tip)), false) = (notch, up) {
-        pb.line_to(tx + half, bottom);
-        pb.line_to(tip, h - b);
-        pb.line_to(tx - half, bottom);
-    }
     pb.line_to(left + n, bottom);
     pb.line_to(left, bottom - n);
+    if let Some(t) = tail.filter(|t| !t.right) {
+        let y = t.y.max(top + c + half).min(bottom - n - half);
+        pb.line_to(left, y + half);
+        pb.line_to(b, y);
+        pb.line_to(left, y - half);
+    }
     pb.line_to(left, top + c);
     pb.close();
     Some((pb.finish()?, top, bottom))
@@ -174,7 +216,7 @@ pub(super) fn draw_panel(pm: &mut Pixmap, tail: Option<Tail>, s: f32) -> Option<
     let id = Transform::identity();
     let (w, h) = (pm.width() as f32, pm.height() as f32);
     let (path, top, bottom) = outline(w, h, tail, s)?;
-    let (left, right) = (BORDER * s, w - BORDER * s);
+    let (left, right) = sides(w, tail, s);
 
     // Dark glass.
     let glass_top = with_alpha(rgb(0x10, 0x22, 0x2b), 0.95);
@@ -225,7 +267,7 @@ pub fn draw_bubble(
     let Some((top, _)) = draw_panel(pm, Some(tail), s) else {
         return;
     };
-    let (left, right) = (BORDER * s, l.width as f32 - BORDER * s);
+    let (left, right) = sides(l.width as f32, Some(tail), s);
 
     // Header: tag on the left, three status pips on the right, divider underneath.
     let (x0, x1) = (left + PAD_X * s, right - PAD_X * s);
@@ -286,6 +328,7 @@ pub fn draw_bubble(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
 
     const LONG: &str = "I'm the most productive thing on this screen. Think about it.";
     const ALL: Reveal = Reveal {
@@ -306,7 +349,7 @@ mod tests {
             long.height > short.height,
             "long line should wrap onto more rows"
         );
-        assert!(long.width as f32 <= MAX_WIDTH * 2.0 + 1.0);
+        assert!(long.width as f32 <= (MAX_WIDTH + TAIL) * 2.0 + 1.0);
         assert!(short.width < long.width);
         assert!(short.width as f32 >= MIN_WIDTH * 2.0, "room for the header");
     }
@@ -356,8 +399,8 @@ mod tests {
         let Some(t) = font() else { return };
         let l = layout(&t, LONG, 2.0);
         let tail = Tail {
-            x: l.width as f32 * 0.8,
-            up: false,
+            y: l.height as f32 * 0.5,
+            right: true,
         };
         let draw = |reveal| {
             let mut pm = Pixmap::new(l.width, l.height).unwrap();
@@ -380,34 +423,57 @@ mod tests {
     }
 
     #[test]
-    fn tail_is_drawn_where_asked() {
+    fn tail_points_out_of_the_chosen_side() {
         let Some(t) = font() else { return };
-        let l = layout(&t, "Sure, poke the robot. Very mature.", 2.0);
-        let mut pm = Pixmap::new(l.width, l.height).unwrap();
-        let tail_x = l.width as f32 * 0.8;
-        draw_bubble(
-            &mut pm,
-            &t,
-            &l,
-            Tail {
-                x: tail_x,
-                up: false,
-            },
-            2.0,
-            ALL,
-        );
-        let a = |x: f32, y: u32| pm.pixel(x as u32, y).unwrap().alpha();
-        assert_eq!(a(0.0, l.height - 1), 0, "bottom-left corner is clear");
-        assert!(
-            a(tail_x, l.height - 6) > 200,
-            "tail reaches down under tail_x"
-        );
+        let l = layout(&t, LONG, 2.0);
+        for right in [true, false] {
+            let mut pm = Pixmap::new(l.width, l.height).unwrap();
+            let y = l.height as f32 * 0.5;
+            draw_bubble(&mut pm, &t, &l, Tail { y, right }, 2.0, ALL);
+            let a = |x: u32, y: f32| pm.pixel(x, y as u32).unwrap().alpha();
+            let (near, far) = if right {
+                (l.width - 6, 5)
+            } else {
+                (5, l.width - 6)
+            };
+            assert!(a(near, y) > 100, "tail reaches out (right={right})");
+            assert_eq!(a(near, 8.0), 0, "no panel beside the tail");
+            assert!(a(far, y) > 200, "other side is the panel itself");
+        }
+    }
+
+    #[test]
+    fn hides_after_six_seconds() {
+        let t0 = Instant::now();
+        let life = Lifetime::new(t0, Duration::from_secs(1));
+        assert_eq!(life.deadline(), Some(t0 + Duration::from_secs(6)));
+        let long = Lifetime::new(t0, Duration::from_secs(7));
         assert_eq!(
-            a(l.width as f32 * 0.2, l.height - 6),
-            0,
-            "no tail elsewhere"
+            long.deadline(),
+            Some(t0 + Duration::from_secs(9)),
+            "never hides mid-sentence"
         );
-        assert_eq!(a(1.0, 1), 0, "top-left corner is cut");
+    }
+
+    #[test]
+    fn stays_while_hovered_then_counts_again() {
+        let t0 = Instant::now();
+        let mut life = Lifetime::new(t0, Duration::ZERO);
+        life.hover(t0, true);
+        assert_eq!(life.deadline(), None);
+        let left = t0 + Duration::from_secs(60);
+        life.hover(left, false);
+        assert_eq!(life.deadline(), Some(left + Duration::from_secs(6)));
+    }
+
+    #[test]
+    fn clicking_pins_it() {
+        let t0 = Instant::now();
+        let mut life = Lifetime::new(t0, Duration::ZERO);
+        life.pin();
+        life.hover(t0, true);
+        life.hover(t0, false);
+        assert_eq!(life.deadline(), None);
     }
 
     /// Dev aid: `SKIPPER_PREVIEW=/tmp/b.png cargo test bubble_preview -- --ignored`
@@ -425,8 +491,8 @@ mod tests {
             &t,
             &l,
             Tail {
-                x: l.width as f32 * 0.8,
-                up: false,
+                y: l.height as f32 * 0.5,
+                right: true,
             },
             2.0,
             ALL,

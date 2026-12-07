@@ -3,8 +3,8 @@
 
 use std::time::Duration;
 
-use crate::animation::Expression;
-use crate::system::SystemEvent;
+use crate::render::animation::Expression;
+use crate::watch::system::SystemEvent;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Reaction {
@@ -52,7 +52,7 @@ mod tests {
         let mut faces: Vec<Expression> = ALL.iter().map(|&e| reaction_for(e).expression).collect();
         faces.dedup();
         assert_eq!(faces.len(), ALL.len());
-        assert!(!faces.contains(&Expression::Smug) && !faces.contains(&Expression::Talking));
+        assert!(!faces.contains(&Expression::Idle) && !faces.contains(&Expression::Talking));
     }
 
     #[test]

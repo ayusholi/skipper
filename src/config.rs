@@ -1,35 +1,130 @@
-//! Small persisted settings: `~/.config/skipper/config.toml`.
+//! Settings: `~/.config/skipper/config.toml`. Every key is optional.
 
+use std::fmt;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    /// 0 = plain and polite, 3 = full commander.
+    pub sass_level: u8,
+    pub sound_enabled: bool,
+    pub break_after_minutes: u32,
+    pub app_idle_minutes: u32,
+    pub app_min_memory_mb: u32,
     /// Robot window's top-left in X root coordinates (physical px). None = default corner.
     pub position: Option<(i32, i32)>,
+    // A TOML table, so it has to stay after the plain values.
+    pub quiet_hours: QuietHours,
+}
+
+impl Default for Config {
+    fn default() -> Config {
+        Config {
+            sass_level: 2,
+            sound_enabled: true,
+            break_after_minutes: 50,
+            app_idle_minutes: 20,
+            app_min_memory_mb: 300,
+            position: None,
+            quiet_hours: QuietHours::default(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct QuietHours {
+    pub start: TimeOfDay,
+    pub end: TimeOfDay,
+}
+
+impl Default for QuietHours {
+    fn default() -> QuietHours {
+        QuietHours {
+            start: TimeOfDay {
+                hour: 23,
+                minute: 0,
+            },
+            end: TimeOfDay { hour: 8, minute: 0 },
+        }
+    }
+}
+
+/// A wall-clock time, written `"HH:MM"` in the file.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct TimeOfDay {
+    pub hour: u8,
+    pub minute: u8,
+}
+
+impl TryFrom<String> for TimeOfDay {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<TimeOfDay, String> {
+        let number = |s: &str, below: u8| {
+            let digits = (1..=2).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit());
+            digits
+                .then(|| s.parse().ok())
+                .flatten()
+                .filter(|&n| n < below)
+        };
+        text.split_once(':')
+            .and_then(|(h, m)| {
+                Some(TimeOfDay {
+                    hour: number(h, 24)?,
+                    minute: number(m, 60)?,
+                })
+            })
+            .ok_or_else(|| format!("{text:?} is not a time like \"23:00\""))
+    }
+}
+
+impl fmt::Display for TimeOfDay {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:02}:{:02}", self.hour, self.minute)
+    }
+}
+
+impl From<TimeOfDay> for String {
+    fn from(t: TimeOfDay) -> String {
+        t.to_string()
+    }
 }
 
 impl Config {
-    /// Missing file → defaults. Unreadable/corrupt file → defaults plus a warning;
-    /// the next save overwrites it.
-    pub fn load_from(path: &Path) -> Config {
-        let text = match std::fs::read_to_string(path) {
-            Ok(t) => t,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Config::default(),
-            Err(e) => {
-                eprintln!(
-                    "skipper: can't read {}: {e}; using defaults",
-                    path.display()
-                );
-                return Config::default();
+    /// `load_from`, but a missing file is first written out with the defaults.
+    pub fn load_or_create(path: &Path) -> Config {
+        if matches!(path.try_exists(), Ok(false)) {
+            match Config::default().save_to(path) {
+                Ok(()) => log!("wrote default config to {}", path.display()),
+                Err(e) => log!("couldn't create {}: {e}", path.display()),
             }
-        };
-        toml::from_str(&text).unwrap_or_else(|e| {
-            eprintln!("skipper: ignoring broken {}: {e}", path.display());
+        }
+        Config::load_from(path)
+    }
+
+    /// Missing, unreadable or broken file → defaults. A broken file is left alone.
+    pub fn load_from(path: &Path) -> Config {
+        Config::read(path).unwrap_or_else(|e| {
+            log!("using default settings, can't load {}: {e}", path.display());
             Config::default()
         })
+    }
+
+    /// Missing file → defaults; anything else that goes wrong is an error.
+    fn read(path: &Path) -> std::io::Result<Config> {
+        let text = match std::fs::read_to_string(path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Config::default()),
+            Err(e) => return Err(e),
+        };
+        let mut config: Config = toml::from_str(&text).map_err(std::io::Error::other)?;
+        config.sass_level = config.sass_level.min(3);
+        Ok(config)
     }
 
     /// Atomic save: write a temp file next to it, then rename over.
@@ -42,6 +137,14 @@ impl Config {
         std::fs::write(&tmp, text)?;
         std::fs::rename(&tmp, path)
     }
+}
+
+/// Remember the robot's position. Re-reads the file first so edits made while
+/// Skipper was running survive, and refuses to overwrite a file it can't parse.
+pub fn save_position(path: &Path, position: (i32, i32)) -> std::io::Result<()> {
+    let mut config = Config::read(path)?;
+    config.position = Some(position);
+    config.save_to(path)
 }
 
 /// `~/.config/skipper/config.toml` (respects `$XDG_CONFIG_HOME`).
@@ -66,6 +169,9 @@ mod tests {
         let path = temp_file("round-trip");
         let cfg = Config {
             position: Some((10, 20)),
+            sass_level: 3,
+            sound_enabled: false,
+            ..Config::default()
         };
         cfg.save_to(&path).unwrap();
         assert_eq!(Config::load_from(&path), cfg);
@@ -87,5 +193,97 @@ mod tests {
     #[test]
     fn default_path_is_under_config_dir() {
         assert!(default_path().ends_with("skipper/config.toml"));
+    }
+
+    fn write(path: &Path, text: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    #[test]
+    fn defaults_are_the_agreed_ones() {
+        let c = Config::default();
+        assert_eq!(c.sass_level, 2);
+        assert!(c.sound_enabled);
+        assert_eq!(c.quiet_hours.start.to_string(), "23:00");
+        assert_eq!(c.quiet_hours.end.to_string(), "08:00");
+        assert_eq!(c.position, None);
+        assert_eq!(c.break_after_minutes, 50);
+        assert_eq!(c.app_idle_minutes, 20);
+        assert_eq!(c.app_min_memory_mb, 300);
+    }
+
+    #[test]
+    fn every_setting_is_optional() {
+        let path = temp_file("partial");
+        write(&path, "sass_level = 0\n[quiet_hours]\nstart = \"22:30\"\n");
+        let c = Config::load_from(&path);
+        assert_eq!(c.sass_level, 0);
+        assert_eq!(c.quiet_hours.start.to_string(), "22:30");
+        assert_eq!(c.quiet_hours.end.to_string(), "08:00");
+        assert_eq!(c.break_after_minutes, 50);
+    }
+
+    #[test]
+    fn missing_file_is_written_with_defaults() {
+        let path = temp_file("create");
+        assert_eq!(Config::load_or_create(&path), Config::default());
+        let text = std::fs::read_to_string(&path).unwrap();
+        for key in [
+            "sass_level",
+            "sound_enabled",
+            "break_after_minutes",
+            "app_idle_minutes",
+            "app_min_memory_mb",
+            "[quiet_hours]",
+        ] {
+            assert!(text.contains(key), "{key} missing from:\n{text}");
+        }
+        assert_eq!(Config::load_from(&path), Config::default());
+    }
+
+    #[test]
+    fn existing_file_is_not_rewritten_on_load() {
+        let path = temp_file("keep");
+        write(&path, "# mine\nsass_level = 1\n");
+        assert_eq!(Config::load_or_create(&path).sass_level, 1);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "# mine\nsass_level = 1\n"
+        );
+    }
+
+    #[test]
+    fn sass_level_is_capped_at_three() {
+        let path = temp_file("sass");
+        write(&path, "sass_level = 9\n");
+        assert_eq!(Config::load_from(&path).sass_level, 3);
+    }
+
+    #[test]
+    fn nonsense_times_are_rejected() {
+        for bad in ["24:00", "08:60", "8", "ab:cd", "+8:00"] {
+            assert!(TimeOfDay::try_from(bad.to_string()).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn saving_position_keeps_hand_edited_settings() {
+        let path = temp_file("save-position");
+        write(&path, "sass_level = 0\n");
+        save_position(&path, (5, 6)).unwrap();
+        let c = Config::load_from(&path);
+        assert_eq!((c.sass_level, c.position), (0, Some((5, 6))));
+    }
+
+    #[test]
+    fn saving_position_never_overwrites_a_broken_file() {
+        let path = temp_file("save-broken");
+        write(&path, "sass_level = oops\n");
+        assert!(save_position(&path, (5, 6)).is_err());
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "sass_level = oops\n"
+        );
     }
 }

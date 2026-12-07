@@ -186,7 +186,7 @@ pub fn spawn_demo(
         .name("skipper-demo".into())
         .spawn(move || {
             for event in script.iter().cycle() {
-                eprintln!("skipper demo: {event:?}");
+                log!("demo: {event:?}");
                 if !send(vec![*event]) {
                     return;
                 }

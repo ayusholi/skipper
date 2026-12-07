@@ -11,12 +11,12 @@ use x11rb::CURRENT_TIME;
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::protocol::xproto::{
-    AtomEnum, ConnectionExt as _, CreateGCAux, Gcontext, ImageFormat, PropMode, Window,
+    AtomEnum, ConnectionExt as _, CreateGCAux, Gcontext, ImageFormat, KeyButMask, PropMode, Window,
 };
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
-use crate::geometry::Rect;
+use crate::window::geometry::Rect;
 
 pub type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -29,6 +29,7 @@ x11rb::atom_manager! {
         _NET_WM_STATE_ABOVE,
         _NET_WM_STATE_STICKY,
         _NET_WM_DESKTOP,
+        _NET_WM_USER_TIME,
     }
 }
 
@@ -154,8 +155,23 @@ impl X11 {
             AtomEnum::CARDINAL,
             &[0xFFFF_FFFF],
         )?;
+        // Zero asks the WM not to focus the window when it's mapped.
+        self.conn.change_property32(
+            PropMode::REPLACE,
+            win,
+            a._NET_WM_USER_TIME,
+            AtomEnum::CARDINAL,
+            &[0],
+        )?;
         self.conn.flush()?;
         Ok(())
+    }
+
+    /// Pointer position in root coordinates, and whether the left button is down.
+    pub fn pointer(&self) -> Option<((i32, i32), bool)> {
+        let p = self.conn.query_pointer(self.root).ok()?.reply().ok()?;
+        let held = u16::from(p.mask) & u16::from(KeyButMask::BUTTON1) != 0;
+        Some(((p.root_x.into(), p.root_y.into()), held))
     }
 
     /// Bit depth of a window's visual (32 means per-pixel alpha is available).

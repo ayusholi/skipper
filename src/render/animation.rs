@@ -17,20 +17,34 @@ pub struct Pose {
     pub tread: f32,
     /// What the face screen shows.
     pub expression: Expression,
+    /// The face being faded out, and how far the fade to `expression` has got
+    /// (0..=1; at 1 `from` equals `expression`).
+    pub from: Expression,
+    pub blend: f32,
     /// Mouth openness 0..=1 (used by [`Expression::Talking`]).
     pub mouth: f32,
     /// Animation frame of the current reaction (advances every [`FRAME_STEP`]).
     pub frame: u8,
 }
 
-/// What the dot-matrix face screen shows. Every face uses at most three items
-/// (two eyes + mouth, or icon(s) + mouth).
+/// What the dot-matrix face screen shows: a mood, talking, or a system event.
+/// Every face uses at most three items (two eyes + mouth, or icon(s) + mouth).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Expression {
-    /// Default: cocked brow over a wide eye, half-lidded eye, lopsided smirk.
+    /// Default mood: cocked brow over a wide eye, half-lidded eye, lopsided smirk.
     #[default]
-    Smug,
-    /// Saying something: smug eyes, mouth flapping.
+    Idle,
+    /// Mood: wide eyes, small round mouth, antenna bolt upright.
+    Alert,
+    /// Mood: happy arc eyes, grin, mint antenna.
+    Pleased,
+    /// Mood: slanted brows, frown, red bent antenna.
+    Annoyed,
+    /// Mood: eyes shut, antenna drooping and dark.
+    Sleeping,
+    /// Mood: eyes up, dots ticking over, antenna tipped aside.
+    Thinking,
+    /// Saying something: idle eyes, mouth flapping.
     Talking,
     /// Charger plugged in: bolt eyes charge up, grin.
     Charging,
@@ -51,10 +65,25 @@ pub enum Expression {
 }
 
 impl Expression {
+    /// The lasting moods, as opposed to talking and one-off events.
+    pub const MOODS: [Expression; 6] = [
+        Expression::Idle,
+        Expression::Alert,
+        Expression::Pleased,
+        Expression::Annoyed,
+        Expression::Sleeping,
+        Expression::Thinking,
+    ];
+
     /// Every expression (used by tests and the contact sheet).
     #[cfg(test)]
-    pub const ALL: [Expression; 10] = [
-        Expression::Smug,
+    pub const ALL: [Expression; 15] = [
+        Expression::Idle,
+        Expression::Alert,
+        Expression::Pleased,
+        Expression::Annoyed,
+        Expression::Sleeping,
+        Expression::Thinking,
         Expression::Talking,
         Expression::Charging,
         Expression::Unplugged,
@@ -75,7 +104,9 @@ impl Pose {
             look: (0.0, 0.0),
             head: (0.0, 0.0),
             tread: 0.0,
-            expression: Expression::Smug,
+            expression: Expression::Idle,
+            from: Expression::Idle,
+            blend: 1.0,
             mouth: 0.0,
             frame: 0,
         }
@@ -99,6 +130,10 @@ const FRAME: Duration = Duration::from_millis(33);
 /// Reaction animation frame length.
 pub const FRAME_STEP: Duration = Duration::from_millis(120);
 const MAX_FRAME: u8 = 63;
+/// Cross-fade between two faces.
+const BLEND: Duration = Duration::from_millis(200);
+/// Thinking: one more dot every few frame steps, three dots then start over.
+const DOT_STEP: Duration = Duration::from_millis(360);
 /// Unplugged: a little startled hop.
 const HOP_PX: f32 = 4.0;
 const HOP_S: f32 = 0.4;
@@ -119,6 +154,12 @@ pub struct Animator {
     talking: Option<(Instant, Instant)>,
     /// A timed reaction: expression, start, end.
     reaction: Option<(Expression, Instant, Instant)>,
+    /// The lasting mood underneath talking and reactions, and when it was set.
+    mood: (Expression, Instant),
+    /// Face on screen, the one it replaced, and when that happened.
+    shown: Expression,
+    from: Expression,
+    changed: Instant,
 }
 
 impl Animator {
@@ -133,6 +174,10 @@ impl Animator {
             double_pending: false,
             talking: None,
             reaction: None,
+            mood: (Expression::Idle, start),
+            shown: Expression::Idle,
+            from: Expression::Idle,
+            changed: start,
         }
     }
 
@@ -153,7 +198,7 @@ impl Animator {
 
         let t = now.saturating_duration_since(self.start).as_secs_f32();
         let bob = BOB_PX * (std::f32::consts::TAU * t / BOB_PERIOD_S).sin();
-        // Priority: talking > timed reaction > smug.
+        // Priority: talking > timed reaction > mood.
         let reaction = self.reaction.filter(|(_, _, until)| now < *until);
         let (expression, mouth) = match (self.talking, reaction) {
             (Some((from, until)), _) if now < until => {
@@ -163,12 +208,27 @@ impl Animator {
                 (Expression::Talking, flap)
             }
             (_, Some((e, _, _))) => (e, 0.0),
-            _ => (Expression::Smug, 0.0),
+            _ => (self.mood.0, 0.0),
+        };
+        if expression != self.shown {
+            self.from = self.shown;
+            self.shown = expression;
+            self.changed = now;
+        }
+        let faded = now.saturating_duration_since(self.changed).as_secs_f32();
+        let blend = if self.from == self.shown {
+            1.0
+        } else {
+            (faded / BLEND.as_secs_f32()).min(1.0)
         };
 
         let mut bob = bob;
         let mut head = (0.0, 0.0);
         let mut frame = 0;
+        if expression == Expression::Thinking {
+            let since = now.saturating_duration_since(self.mood.1);
+            frame = (since.as_millis() / DOT_STEP.as_millis() % 3) as u8;
+        }
         if let Some((e, from, _)) = reaction
             && e == expression
         {
@@ -187,9 +247,18 @@ impl Animator {
             bob,
             head,
             expression,
+            from: if blend < 1.0 { self.from } else { expression },
+            blend,
             mouth,
             frame,
             ..Pose::rest()
+        }
+    }
+
+    /// Change the lasting mood.
+    pub fn set_mood(&mut self, now: Instant, mood: Expression) {
+        if mood != self.mood.0 {
+            self.mood = (mood, now);
         }
     }
 
@@ -464,7 +533,7 @@ mod talk_tests {
     fn talking_flaps_mouth_then_returns_to_smug() {
         let t0 = Instant::now();
         let mut a = Animator::new(t0, 5);
-        assert_eq!(a.pose(t0).expression, Expression::Smug);
+        assert_eq!(a.pose(t0).expression, Expression::Idle);
         a.talk(t0, Duration::from_millis(1000));
         let mouths: Vec<f32> = (0..30)
             .map(|i| {
@@ -479,7 +548,7 @@ mod talk_tests {
         assert!(lo < 0.3 && hi > 0.7, "mouth should flap: {lo}..{hi}");
         assert_eq!(
             a.pose(t0 + Duration::from_millis(1100)).expression,
-            Expression::Smug
+            Expression::Idle
         );
     }
 
@@ -491,7 +560,7 @@ mod talk_tests {
         a.hush();
         assert_eq!(
             a.pose(t0 + Duration::from_millis(10)).expression,
-            Expression::Smug
+            Expression::Idle
         );
     }
 }
@@ -517,7 +586,7 @@ mod reaction_tests {
         let much_later = t0 + Duration::from_secs(4);
         assert_eq!(
             a.pose(much_later).expression,
-            Expression::Smug,
+            Expression::Idle,
             "reaction ended"
         );
     }
@@ -565,5 +634,54 @@ mod reaction_tests {
             (0.0, 0.0),
             "shake is brief"
         );
+    }
+}
+
+#[cfg(test)]
+mod mood_tests {
+    use super::*;
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    #[test]
+    fn mood_change_blends_over_200ms() {
+        let t0 = Instant::now();
+        let mut a = Animator::new(t0, 3);
+        assert_eq!(a.pose(t0).blend, 1.0, "nothing to blend at the start");
+        a.set_mood(t0, Expression::Annoyed);
+        let start = a.pose(t0);
+        assert_eq!(
+            (start.from, start.expression, start.blend),
+            (Expression::Idle, Expression::Annoyed, 0.0)
+        );
+        let half = a.pose(t0 + ms(100));
+        assert!((half.blend - 0.5).abs() < 0.01, "{}", half.blend);
+        let done = a.pose(t0 + ms(200));
+        assert_eq!((done.from, done.blend), (Expression::Annoyed, 1.0));
+    }
+
+    #[test]
+    fn talking_and_reactions_sit_on_top_of_the_mood() {
+        let t0 = Instant::now();
+        let mut a = Animator::new(t0, 3);
+        a.set_mood(t0, Expression::Sleeping);
+        a.react(t0, Expression::Charging, Duration::from_secs(1));
+        assert_eq!(a.pose(t0).expression, Expression::Charging);
+        let after = a.pose(t0 + ms(1500));
+        assert_eq!(after.expression, Expression::Sleeping);
+        assert_eq!(after.from, Expression::Charging, "blends back too");
+    }
+
+    #[test]
+    fn thinking_dots_keep_cycling() {
+        let t0 = Instant::now();
+        let mut a = Animator::new(t0, 3);
+        a.set_mood(t0, Expression::Thinking);
+        let mut seen: Vec<u8> = (0..60).map(|i| a.pose(t0 + ms(i * 100)).frame).collect();
+        seen.sort();
+        seen.dedup();
+        assert_eq!(seen, vec![0, 1, 2]);
     }
 }

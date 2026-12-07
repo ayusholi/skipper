@@ -13,7 +13,7 @@ use tiny_skia::{
 
 use super::face::draw_face;
 use super::paint::*;
-use crate::animation::{Expression, Pose};
+use crate::render::animation::{Expression, Pose};
 
 /// Distance between tread cleats, logical px. The tread pattern repeats every cleat.
 pub const TREAD_SPACING: f32 = 6.0;
@@ -43,12 +43,17 @@ pub struct FrameKey {
     eye: i32,
     look: (i32, i32),
     expression: Expression,
+    from: Expression,
+    blend: u8,
     mouth: i32,
     frame: u8,
 }
 
+/// Cross-fade steps drawn between two faces.
+const BLEND_STEPS: f32 = 8.0;
+
 /// Everything about a frame except its vertical bob (the blit handles that).
-type SpriteKey = (i32, (i32, i32), i32, Expression, i32, u8);
+type SpriteKey = (i32, (i32, i32), i32, (Expression, Expression, u8), i32, u8);
 
 impl FrameKey {
     fn sprite(self) -> SpriteKey {
@@ -56,7 +61,7 @@ impl FrameKey {
             self.eye,
             self.look,
             self.tread_px,
-            self.expression,
+            (self.expression, self.from, self.blend),
             self.mouth,
             self.frame,
         )
@@ -82,6 +87,7 @@ impl RobotRenderer {
     pub fn key(&self, pose: &Pose) -> FrameKey {
         let q = |v: f32, steps: f32| (v * steps).round() as i32;
         let spacing_px = q(TREAD_SPACING, self.scale);
+        let blend = q(pose.blend.clamp(0.0, 1.0), BLEND_STEPS) as u8;
         FrameKey {
             bob_px: q(pose.bob, self.scale),
             head_px: (q(pose.head.0, self.scale), q(pose.head.1, self.scale)),
@@ -89,6 +95,13 @@ impl RobotRenderer {
             eye: q(pose.eye_open, 20.0),
             look: (q(pose.look.0, 10.0), q(pose.look.1, 10.0)),
             expression: pose.expression,
+            // A finished fade looks the same wherever it came from.
+            from: if blend < BLEND_STEPS as u8 {
+                pose.from
+            } else {
+                pose.expression
+            },
+            blend,
             mouth: q(pose.mouth, 10.0),
             frame: pose.frame,
         }
@@ -104,6 +117,8 @@ impl RobotRenderer {
             head: (key.head_px.0 as f32 / s, key.head_px.1 as f32 / s),
             tread: key.tread_px as f32 / s,
             expression: key.expression,
+            from: key.from,
+            blend: key.blend as f32 / BLEND_STEPS,
             mouth: key.mouth as f32 / 10.0,
             frame: key.frame,
         }
@@ -187,7 +202,8 @@ fn draw_figure(pm: &mut Pixmap, pose: &Pose, ts: Transform) {
     draw_body(pm, pose.tread, ts);
     // Head, antenna and face hang on the springy neck.
     let head_ts = ts.pre_translate(pose.head.0, pose.head.1);
-    draw_antenna(pm, pose.head.0 * ANTENNA_SWAY, head_ts);
+    let antenna = Antenna::of(pose.from).mix(Antenna::of(pose.expression), pose.blend);
+    draw_antenna(pm, antenna, pose.head.0 * ANTENNA_SWAY, head_ts);
     draw_head(pm, head_ts);
     draw_face(pm, pose, head_ts);
 }
@@ -253,8 +269,56 @@ fn draw_tread(pm: &mut Pixmap, tread: f32, ts: Transform) {
     stroke(pm, &band, OUTLINE, 2.0, ts);
 }
 
+/// The antenna's share of a mood.
+#[derive(Clone, Copy)]
+struct Antenna {
+    /// Bulb offset from its resting spot, logical px.
+    lean: (f32, f32),
+    bulb: Color,
+    /// Halo opacity.
+    glow: f32,
+}
+
+impl Antenna {
+    fn of(expression: Expression) -> Antenna {
+        let (lean, bulb, glow) = match expression {
+            Expression::Alert => ((-4.5, -2.0), AMBER_HOT, 0.9),
+            Expression::Pleased => ((1.5, -1.0), GLOW, 0.6),
+            Expression::Annoyed => ((7.0, 4.0), ALERT, 0.65),
+            Expression::Sleeping => ((12.0, 9.0), STEEL_DARK, 0.0),
+            Expression::Thinking => ((-10.0, 1.5), BOLT, 0.7),
+            _ => ((0.0, 0.0), AMBER, 0.55),
+        };
+        Antenna { lean, bulb, glow }
+    }
+
+    /// `t` = 0 is `self`, 1 is `to`.
+    fn mix(self, to: Antenna, t: f32) -> Antenna {
+        if t >= 1.0 {
+            return to;
+        }
+        let f = |a: f32, b: f32| a + (b - a) * t.max(0.0);
+        let color = Color::from_rgba(
+            f(self.bulb.red(), to.bulb.red()),
+            f(self.bulb.green(), to.bulb.green()),
+            f(self.bulb.blue(), to.bulb.blue()),
+            1.0,
+        );
+        Antenna {
+            lean: (f(self.lean.0, to.lean.0), f(self.lean.1, to.lean.1)),
+            bulb: color.unwrap_or(to.bulb),
+            glow: f(self.glow, to.glow),
+        }
+    }
+}
+
 /// `sway`: extra sideways offset of the bulb (logical px), so the antenna whips.
-fn draw_antenna(pm: &mut Pixmap, sway: f32, ts: Transform) {
+fn draw_antenna(pm: &mut Pixmap, antenna: Antenna, sway: f32, ts: Transform) {
+    let Antenna {
+        lean: (dx, dy),
+        bulb: color,
+        glow,
+    } = antenna;
     // Base cap.
     let cap = rrect(54.0, 24.0, 12.0, 6.0, 2.0);
     fill(pm, &cap, solid(STEEL_SHADOW), ts);
@@ -262,12 +326,19 @@ fn draw_antenna(pm: &mut Pixmap, sway: f32, ts: Transform) {
     // Slightly bent stalk, like it's been sat on once.
     let mut pb = PathBuilder::new();
     pb.move_to(60.0, 25.0);
-    pb.cubic_to(60.0, 19.0, 66.5 + sway * 0.5, 18.0, 64.5 + sway, 13.0);
+    pb.cubic_to(
+        60.0,
+        19.0,
+        66.5 + sway * 0.5 + dx * 0.5,
+        18.0 + dy * 0.5,
+        64.5 + sway + dx,
+        13.0 + dy,
+    );
     if let Some(p) = pb.finish() {
         stroke(pm, &p, OUTLINE, 2.6, ts);
     }
-    // Bulb with a warm glow.
-    let (bx, by) = (64.5 + sway, 10.5 + sway.abs() * 0.15);
+    // Bulb with its glow.
+    let (bx, by) = (64.5 + sway + dx, 10.5 + sway.abs() * 0.15 + dy);
     if let Some(halo) = PathBuilder::from_circle(bx, by, 8.5) {
         let shader = RadialGradient::new(
             Point::from_xy(bx, by),
@@ -275,8 +346,8 @@ fn draw_antenna(pm: &mut Pixmap, sway: f32, ts: Transform) {
             Point::from_xy(bx, by),
             8.5,
             vec![
-                GradientStop::new(0.0, with_alpha(AMBER, 0.55)),
-                GradientStop::new(1.0, with_alpha(AMBER, 0.0)),
+                GradientStop::new(0.0, with_alpha(color, glow)),
+                GradientStop::new(1.0, with_alpha(color, 0.0)),
             ],
             SpreadMode::Pad,
             Transform::identity(),
@@ -292,13 +363,14 @@ fn draw_antenna(pm: &mut Pixmap, sway: f32, ts: Transform) {
             Point::from_xy(bx - 1.5, by - 1.5),
             5.5,
             vec![
-                GradientStop::new(0.0, AMBER_HOT),
-                GradientStop::new(1.0, AMBER),
+                // The highlight fades with the glow, so a dark bulb looks off.
+                GradientStop::new(0.0, if glow > 0.0 { AMBER_HOT } else { color }),
+                GradientStop::new(1.0, color),
             ],
             SpreadMode::Pad,
             Transform::identity(),
         );
-        fill(pm, &bulb, shader.unwrap_or(solid(AMBER)), ts);
+        fill(pm, &bulb, shader.unwrap_or(solid(color)), ts);
         stroke(pm, &bulb, OUTLINE, 1.6, ts);
     }
 }

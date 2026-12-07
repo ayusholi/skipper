@@ -133,36 +133,76 @@ impl Screen {
         self.cells.iter().flatten().filter(|c| c.is_some()).count()
     }
 
-    /// Paint the grid. All dots of one colour go into one path, so this is a handful of fills.
+    /// Paint the grid.
     pub fn draw(&self, pm: &mut Pixmap, ts: Transform) {
-        let mut off = PathBuilder::new();
-        let inks = [Ink::Mint, Ink::Bolt, Ink::Amber, Ink::Alert];
-        let mut core: Vec<PathBuilder> = inks.iter().map(|_| PathBuilder::new()).collect();
-        let mut halo: Vec<PathBuilder> = inks.iter().map(|_| PathBuilder::new()).collect();
-        for (r, row) in self.cells.iter().enumerate() {
-            for (c, cell) in row.iter().enumerate() {
-                let x = ORIGIN.0 + c as f32 * PITCH;
-                let y = ORIGIN.1 + r as f32 * PITCH;
-                match cell {
-                    None => push_square(&mut off, x, y, DOT),
-                    Some(ink) => {
-                        let i = inks.iter().position(|k| k == ink).unwrap_or(0);
-                        push_square(&mut halo[i], x - 0.35, y - 0.35, DOT + 0.7);
-                        push_square(&mut core[i], x, y, DOT);
-                    }
-                }
+        draw_unlit(pm, ts, |r, c| self.cells[r][c].is_none());
+        draw_lit(pm, ts, 1.0, |r, c| self.cells[r][c]);
+    }
+
+    /// Paint a cross-fade from `old` to `self`; `t` runs 0..=1. Dots that are the
+    /// same in both stay fully lit.
+    pub fn draw_blend(&self, pm: &mut Pixmap, ts: Transform, old: &Screen, t: f32) {
+        let same = |r: usize, c: usize| self.cells[r][c] == old.cells[r][c];
+        draw_unlit(pm, ts, |r, c| !same(r, c) || self.cells[r][c].is_none());
+        draw_lit(pm, ts, 1.0, |r, c| self.cells[r][c].filter(|_| same(r, c)));
+        draw_lit(pm, ts, 1.0 - t, |r, c| {
+            old.cells[r][c].filter(|_| !same(r, c))
+        });
+        draw_lit(pm, ts, t, |r, c| self.cells[r][c].filter(|_| !same(r, c)));
+    }
+}
+
+fn dot_position(r: usize, c: usize) -> (f32, f32) {
+    (ORIGIN.0 + c as f32 * PITCH, ORIGIN.1 + r as f32 * PITCH)
+}
+
+/// The faint dots of the switched-off display.
+fn draw_unlit(pm: &mut Pixmap, ts: Transform, wanted: impl Fn(usize, usize) -> bool) {
+    let mut off = PathBuilder::new();
+    for r in 0..ROWS {
+        for c in 0..COLS {
+            if wanted(r, c) {
+                let (x, y) = dot_position(r, c);
+                push_square(&mut off, x, y, DOT);
             }
         }
-        fill(pm, off, with_alpha(GLOW, 0.06), ts);
-        for (i, ink) in inks.iter().enumerate() {
-            fill(
-                pm,
-                std::mem::take(&mut halo[i]),
-                with_alpha(ink.color(), 0.3),
-                ts,
-            );
-            fill(pm, std::mem::take(&mut core[i]), ink.color(), ts);
+    }
+    fill(pm, off, with_alpha(GLOW, 0.06), ts);
+}
+
+/// Lit dots with their halos. All dots of one colour go into one path, so this is a
+/// handful of fills.
+fn draw_lit(
+    pm: &mut Pixmap,
+    ts: Transform,
+    alpha: f32,
+    cell: impl Fn(usize, usize) -> Option<Ink>,
+) {
+    let inks = [Ink::Mint, Ink::Bolt, Ink::Amber, Ink::Alert];
+    let mut core: Vec<PathBuilder> = inks.iter().map(|_| PathBuilder::new()).collect();
+    let mut halo: Vec<PathBuilder> = inks.iter().map(|_| PathBuilder::new()).collect();
+    for r in 0..ROWS {
+        for c in 0..COLS {
+            let Some(ink) = cell(r, c) else { continue };
+            let i = inks.iter().position(|&k| k == ink).unwrap_or(0);
+            let (x, y) = dot_position(r, c);
+            push_square(&mut halo[i], x - 0.35, y - 0.35, DOT + 0.7);
+            push_square(&mut core[i], x, y, DOT);
         }
+    }
+    for (i, ink) in inks.iter().enumerate() {
+        fill(
+            pm,
+            std::mem::take(&mut halo[i]),
+            with_alpha(ink.color(), 0.3 * alpha),
+            ts,
+        );
+        fill(
+            pm,
+            std::mem::take(&mut core[i]),
+            with_alpha(ink.color(), alpha),
+            ts,
+        );
     }
 }
 

@@ -6,7 +6,7 @@
 use tiny_skia::{Pixmap, Transform};
 
 use super::matrix::{Ink, Item, Screen};
-use crate::animation::{Expression, Pose};
+use crate::render::animation::{Expression, Pose};
 
 // ---- eyes ------------------------------------------------------------------
 
@@ -28,6 +28,42 @@ const BOLT: [&str; 10] = [
     "...###", "..###.", ".###..", "######", "######", "..###.", ".###..", "###...", "##....",
     "#.....",
 ];
+
+/// Rows of a 10-row eye that blinking closes.
+const ALERT_EYE: [&str; 10] = [
+    ".#####.", "#######", "#######", "##...##", "##...##", "##...##", "#######", "#######",
+    "#######", ".#####.",
+];
+const ALERT_EYE_ROWS: (usize, usize) = (0, 10);
+
+/// Happy closed arcs.
+const PLEASED_EYE: [&str; 4] = ["..###..", ".#####.", "##...##", "#.....#"];
+
+/// Brows slanting down toward the middle over narrowed eyes.
+const ANNOYED_LEFT: [&str; 10] = [
+    ".......", "##.....", "####...", "..####.", "....###", ".......", "#######", "#######",
+    "#######", ".#####.",
+];
+const ANNOYED_RIGHT: [&str; 10] = [
+    ".......", ".....##", "...####", ".####..", "###....", ".......", "#######", "#######",
+    "#######", ".#####.",
+];
+const ANNOYED_EYE_ROWS: (usize, usize) = (6, 10);
+
+/// Shut eyes.
+const SLEEPING_EYE: [&str; 2] = ["#.....#", ".#####."];
+
+/// Looking up: one eye open, the other squinting.
+const THINKING_LEFT: [&str; 10] = [
+    ".#####.", "#######", "#######", "#######", "#######", ".#####.", ".......", ".......",
+    ".......", ".......",
+];
+const THINKING_LEFT_EYE_ROWS: (usize, usize) = (0, 6);
+const THINKING_RIGHT: [&str; 10] = [
+    ".......", ".......", "#######", "#######", "#######", ".......", ".......", ".......",
+    ".......", ".......",
+];
+const THINKING_RIGHT_EYE_ROWS: (usize, usize) = (2, 5);
 
 // ---- icons -----------------------------------------------------------------
 
@@ -97,6 +133,15 @@ const SMIRK: [&str; 3] = ["..........#", "#........#.", ".########.."];
 const SMILE: [&str; 3] = ["#.........#", ".#.......#.", "..#######.."];
 const GRIN: [&str; 4] = ["#########", "#.......#", ".#.....#.", "..#####.."];
 const FLAT: [&str; 1] = ["#########"];
+const SMALL_O: [&str; 3] = [".##.", "#..#", ".##."];
+const FROWN: [&str; 3] = ["..#######..", ".#.......#.", "#.........#"];
+const SNORE: [&str; 1] = ["###"];
+/// Thinking: one, two, three dots.
+const DOTS: [[&str; 2]; 3] = [
+    ["##......", "##......"],
+    ["##.##...", "##.##..."],
+    ["##.##.##", "##.##.##"],
+];
 const OH: [&str; 4] = [".###.", "#...#", "#...#", ".###."];
 const WOBBLY: [&str; 2] = [".##..##..##.", "#..##..##..#"];
 const ZIGZAG: [&str; 3] = ["..#...#...#..", ".#.#.#.#.#.#.", "#...#...#...#"];
@@ -129,11 +174,36 @@ pub(super) fn items(pose: &Pose) -> Vec<Item> {
     let mint = |col, row, art: &[&str]| Item::art(col, row, Ink::Mint, art);
 
     let mut v = match pose.expression {
-        Smug => {
+        Idle => {
             let mut v = smug_eyes();
             v.push(mint(10, 13, &SMIRK));
             v
         }
+        Alert => vec![
+            blink(&ALERT_EYE, 5, ALERT_EYE_ROWS),
+            blink(&ALERT_EYE, 20, ALERT_EYE_ROWS),
+            mint(14, 13, &SMALL_O),
+        ],
+        Pleased => vec![
+            mint(5, 4, &PLEASED_EYE),
+            mint(20, 4, &PLEASED_EYE),
+            mint(11, 12, &GRIN),
+        ],
+        Annoyed => vec![
+            blink(&ANNOYED_LEFT, 5, ANNOYED_EYE_ROWS),
+            blink(&ANNOYED_RIGHT, 20, ANNOYED_EYE_ROWS),
+            mint(10, 13, &FROWN),
+        ],
+        Sleeping => vec![
+            mint(5, 8, &SLEEPING_EYE),
+            mint(20, 8, &SLEEPING_EYE),
+            mint(15, 14, &SNORE),
+        ],
+        Thinking => vec![
+            blink(&THINKING_LEFT, 7, THINKING_LEFT_EYE_ROWS),
+            blink(&THINKING_RIGHT, 22, THINKING_RIGHT_EYE_ROWS),
+            mint(12, 13, &DOTS[f % 3]),
+        ],
         Talking => {
             let frame = ((pose.mouth.clamp(0.0, 1.0) * 2.0).round() as usize).min(2);
             let mut v = smug_eyes();
@@ -203,7 +273,10 @@ pub(super) fn items(pose: &Pose) -> Vec<Item> {
     v
 }
 
-pub(super) fn draw_face(pm: &mut Pixmap, pose: &Pose, ts: Transform) {
+/// A reaction's animation has finished by this frame.
+const SETTLED_FRAME: u8 = 8;
+
+fn screen_for(pose: &Pose) -> Screen {
     let mut screen = Screen::new();
     let look = (
         (pose.look.0.clamp(-1.0, 1.0) * 1.5).round() as i32,
@@ -212,7 +285,22 @@ pub(super) fn draw_face(pm: &mut Pixmap, pose: &Pose, ts: Transform) {
     for item in items(pose) {
         screen.stamp(&item, look);
     }
-    screen.draw(pm, ts);
+    screen
+}
+
+pub(super) fn draw_face(pm: &mut Pixmap, pose: &Pose, ts: Transform) {
+    let screen = screen_for(pose);
+    if pose.blend < 1.0 {
+        let old = screen_for(&Pose {
+            expression: pose.from,
+            frame: SETTLED_FRAME,
+            mouth: 0.0,
+            ..*pose
+        });
+        screen.draw_blend(pm, ts, &old, pose.blend);
+    } else {
+        screen.draw(pm, ts);
+    }
 }
 
 #[cfg(test)]
@@ -228,6 +316,7 @@ mod tests {
         };
         Pose {
             expression,
+            from: expression,
             mouth,
             frame,
             ..Pose::rest()
@@ -270,6 +359,44 @@ mod tests {
         };
         assert!(lit(0.0) < lit(0.5) && lit(0.5) < lit(1.0));
         assert!(lit(0.0) > 20, "brows, closed-eye lines and mouth remain");
+    }
+
+    #[test]
+    fn mood_eyes_differ_from_each_other() {
+        let eyes: Vec<_> = Expression::MOODS
+            .iter()
+            .map(|&e| items(&pose(e, 0))[..2].to_vec())
+            .collect();
+        for (i, a) in eyes.iter().enumerate() {
+            for b in &eyes[i + 1..] {
+                assert_ne!(a, b);
+            }
+        }
+    }
+
+    #[test]
+    fn each_mood_changes_the_antenna() {
+        // Everything above the head is antenna.
+        let top = |e| face(e).data()[..240 * 4 * 50].to_vec();
+        let tops: Vec<_> = Expression::MOODS.iter().map(|&e| top(e)).collect();
+        for (i, a) in tops.iter().enumerate() {
+            for b in &tops[i + 1..] {
+                assert_ne!(a, b);
+            }
+        }
+    }
+
+    #[test]
+    fn half_blended_face_is_neither_end() {
+        let mut pm = Pixmap::new(240, 240).unwrap();
+        let half = Pose {
+            from: Expression::Idle,
+            blend: 0.5,
+            ..pose(Expression::Annoyed, 8)
+        };
+        draw_robot(&mut pm, &half, 2.0);
+        assert_ne!(pm.data(), face(Expression::Idle).data());
+        assert_ne!(pm.data(), face(Expression::Annoyed).data());
     }
 
     #[test]
