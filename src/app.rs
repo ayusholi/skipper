@@ -17,8 +17,8 @@ use crate::animation::{Animator, Motion, Pose};
 use crate::brain::{Brain, LocalLines};
 use crate::config::{self, Config};
 use crate::geometry::{
-    BubblePlacement, Rect, bottom_right, is_drag, pick_work_area, place_bubble, place_menu,
-    restore_position,
+    BubblePlacement, Rect, area_for, bottom_right, is_drag, pick_work_area, place_bubble,
+    place_menu, restore_position,
 };
 use crate::platform::x11::{Presenter, X11};
 use crate::reactions::reaction_for;
@@ -201,11 +201,12 @@ impl App {
             overlay.pixmap.width() as i32,
             overlay.pixmap.height() as i32,
         );
-        let output = x11.primary_output().ok_or("no primary monitor found")?;
+        let output = x11.primary_or_first().ok_or("no monitor found")?;
         let mut areas = x11.work_areas();
         let margin = (MARGIN * scale).round() as i32;
         let corner = bottom_right(pick_work_area(&areas, output), w, h, margin);
         if areas.is_empty() {
+            areas = x11.monitors();
             areas.push(output);
         }
         let (x, y) = restore_position(self.config.position, (w, h), &areas, corner);
@@ -526,33 +527,33 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
-        if self
-            .menu
-            .as_ref()
-            .is_some_and(|m| m.overlay.window.id() == id)
-        {
-            self.menu_event(event_loop, event);
-            return;
-        }
-        if self
-            .bubble
-            .as_ref()
-            .is_some_and(|b| b.overlay.window.id() == id)
-        {
-            match event {
-                WindowEvent::RedrawRequested => {
-                    if let (Some(b), Some(x11)) = (self.bubble.as_mut(), self.x11.as_ref()) {
-                        b.overlay.present(x11);
+        let id_of = |o: &Overlay| o.window.id();
+        match route(
+            id,
+            self.robot.as_ref().map(|r| id_of(&r.overlay)),
+            self.bubble.as_ref().map(|b| id_of(&b.overlay)),
+            self.menu.as_ref().map(|m| id_of(&m.overlay)),
+        ) {
+            Target::Robot => {}
+            Target::Menu => return self.menu_event(event_loop, event),
+            Target::Bubble => {
+                match event {
+                    WindowEvent::RedrawRequested => {
+                        if let (Some(b), Some(x11)) = (self.bubble.as_mut(), self.x11.as_ref()) {
+                            b.overlay.present(x11);
+                        }
                     }
+                    // Clicking the bubble dismisses it.
+                    WindowEvent::MouseInput {
+                        state: ElementState::Released,
+                        ..
+                    } => self.close_bubble(),
+                    _ => {}
                 }
-                // Clicking the bubble dismisses it.
-                WindowEvent::MouseInput {
-                    state: ElementState::Released,
-                    ..
-                } => self.close_bubble(),
-                _ => {}
+                return;
             }
-            return;
+            // A window we already closed: winit still delivers its queued input.
+            Target::Stale => return,
         }
 
         match event {
@@ -648,14 +649,32 @@ fn draw_bubble_into(
     bubble::draw_bubble(&mut o.pixmap, text, l, tail, scale, reveal);
 }
 
+/// Which of our windows an event belongs to.
+#[derive(Debug, PartialEq, Eq)]
+enum Target {
+    Robot,
+    Bubble,
+    Menu,
+    /// Not a live window of ours (e.g. a bubble closed a moment ago).
+    Stale,
+}
+
+fn route<T: PartialEq>(id: T, robot: Option<T>, bubble: Option<T>, menu: Option<T>) -> Target {
+    let is = |w: &Option<T>| w.as_ref().is_some_and(|w| *w == id);
+    if is(&menu) {
+        Target::Menu
+    } else if is(&bubble) {
+        Target::Bubble
+    } else if is(&robot) {
+        Target::Robot
+    } else {
+        Target::Stale
+    }
+}
+
 /// Work area of the monitor the robot is on (primary output as a last resort).
 fn robot_area(x11: &X11, robot: &Robot) -> Rect {
-    let r = robot.overlay.rect();
-    let mut areas = x11.work_areas();
-    if areas.is_empty() {
-        areas.extend(x11.primary_output());
-    }
-    pick_work_area(&areas, r)
+    area_for(&x11.work_areas(), &x11.monitors(), robot.overlay.rect())
 }
 
 fn ms(n: u64) -> Duration {
@@ -673,5 +692,26 @@ fn x11_window_id(window: &Window) -> Option<u32> {
         RawWindowHandle::Xlib(h) => Some(h.window as u32),
         RawWindowHandle::Xcb(h) => Some(h.window.get()),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn events_for_unknown_windows_are_dropped() {
+        // Ids: robot 1, bubble 2, menu 3. A just-closed bubble's late click (id 9)
+        // must not reach the robot and reopen a bubble.
+        let r = |id| route(id, Some(1), Some(2), Some(3));
+        assert_eq!(r(1), Target::Robot);
+        assert_eq!(r(2), Target::Bubble);
+        assert_eq!(r(3), Target::Menu);
+        assert_eq!(r(9), Target::Stale);
+        assert_eq!(
+            route(2, Some(1), None, None),
+            Target::Stale,
+            "bubble already closed"
+        );
     }
 }

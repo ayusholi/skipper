@@ -3,6 +3,7 @@
 //! winit owns the windows; we open a second, pure-Rust connection (x11rb) to set
 //! EWMH hints, read work areas, and push premultiplied ARGB pixels with PutImage.
 
+use std::cell::RefCell;
 use std::error::Error;
 
 use tiny_skia::Pixmap;
@@ -35,6 +36,9 @@ pub struct X11 {
     conn: RustConnection,
     root: Window,
     atoms: Atoms,
+    /// One graphics context per window depth, shared by every Presenter. A GC isn't
+    /// tied to the window it was created on, so it outlives closed bubbles and menus.
+    gcs: RefCell<Vec<(u8, Gcontext)>>,
 }
 
 impl X11 {
@@ -42,7 +46,12 @@ impl X11 {
         let (conn, screen_num) = RustConnection::connect(None)?;
         let root = conn.setup().roots[screen_num].root;
         let atoms = Atoms::new(&conn)?.reply()?;
-        Ok(X11 { conn, root, atoms })
+        Ok(X11 {
+            conn,
+            root,
+            atoms,
+            gcs: RefCell::new(Vec::new()),
+        })
     }
 
     /// Bounds of the primary RandR output in root coordinates (physical px).
@@ -68,6 +77,38 @@ impl X11 {
             .reply()
             .ok()?;
         (c.width > 0).then(|| Rect::new(c.x.into(), c.y.into(), c.width.into(), c.height.into()))
+    }
+
+    /// The primary monitor, or the first active one when none is marked primary
+    /// (common on plain X11 without `xrandr --primary`).
+    pub fn primary_or_first(&self) -> Option<Rect> {
+        self.primary_output()
+            .or_else(|| self.monitors().into_iter().next())
+    }
+
+    /// Every active monitor (CRTC with a mode), in root coordinates.
+    pub fn monitors(&self) -> Vec<Rect> {
+        let Some(res) = self
+            .conn
+            .randr_get_screen_resources_current(self.root)
+            .ok()
+            .and_then(|c| c.reply().ok())
+        else {
+            return Vec::new();
+        };
+        res.crtcs
+            .iter()
+            .filter_map(|&crtc| {
+                let c = self
+                    .conn
+                    .randr_get_crtc_info(crtc, res.config_timestamp)
+                    .ok()?
+                    .reply()
+                    .ok()?;
+                (c.width > 0)
+                    .then(|| Rect::new(c.x.into(), c.y.into(), c.width.into(), c.height.into()))
+            })
+            .collect()
     }
 
     /// Per-monitor work areas (excluding top bar / dock) for the current desktop.
@@ -122,6 +163,19 @@ impl X11 {
         Ok(self.conn.get_geometry(win)?.reply()?.depth)
     }
 
+    /// The shared GC for drawables of `depth`, created (on `win`) the first time.
+    fn gc_for(&self, depth: u8, win: Window) -> Result<Gcontext> {
+        let mut gcs = self.gcs.borrow_mut();
+        if let Some(&(_, gc)) = gcs.iter().find(|(d, _)| *d == depth) {
+            return Ok(gc);
+        }
+        let gc = self.conn.generate_id()?;
+        self.conn
+            .create_gc(gc, win, &CreateGCAux::new().graphics_exposures(0))?;
+        gcs.push((depth, gc));
+        Ok(gc)
+    }
+
     fn intern(&self, name: &str) -> Option<u32> {
         Some(
             self.conn
@@ -155,13 +209,11 @@ pub struct Presenter {
 
 impl Presenter {
     pub fn new(x: &X11, win: Window) -> Result<Presenter> {
-        let gc = x.conn.generate_id()?;
-        x.conn
-            .create_gc(gc, win, &CreateGCAux::new().graphics_exposures(0))?;
+        let depth = x.depth(win)?;
         Ok(Presenter {
             win,
-            gc,
-            depth: x.depth(win)?,
+            gc: x.gc_for(depth, win)?,
+            depth,
             scratch: Vec::new(),
         })
     }
@@ -199,5 +251,57 @@ impl Presenter {
         }
         x.conn.flush()?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod live {
+    use super::*;
+
+    /// Needs a running X server: `cargo test live_x11 -- --ignored`
+    #[test]
+    #[ignore]
+    fn live_x11_monitors() {
+        let x = X11::connect().unwrap();
+        let monitors = x.monitors();
+        eprintln!("monitors: {monitors:?}, primary: {:?}", x.primary_output());
+        assert!(!monitors.is_empty());
+        let primary = x.primary_or_first().unwrap();
+        assert!(monitors.contains(&primary));
+    }
+
+    /// Every bubble/menu window gets a Presenter; they must not each leak a GC.
+    #[test]
+    #[ignore]
+    fn live_x11_presenters_share_one_gc() {
+        use x11rb::protocol::xproto::{CreateWindowAux, WindowClass};
+        let x = X11::connect().unwrap();
+        let make = || {
+            let w = x.conn.generate_id().unwrap();
+            let aux = CreateWindowAux::new();
+            x.conn
+                .create_window(
+                    0,
+                    w,
+                    x.root,
+                    0,
+                    0,
+                    10,
+                    10,
+                    0,
+                    WindowClass::INPUT_OUTPUT,
+                    0,
+                    &aux,
+                )
+                .unwrap()
+                .check()
+                .unwrap();
+            w
+        };
+        let (a, b) = (
+            Presenter::new(&x, make()).unwrap(),
+            Presenter::new(&x, make()).unwrap(),
+        );
+        assert_eq!(a.gc, b.gc);
     }
 }

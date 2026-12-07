@@ -48,6 +48,14 @@ pub fn pick_work_area(areas: &[Rect], primary_output: Rect) -> Rect {
         .unwrap_or(primary_output)
 }
 
+/// The usable area for something at `rect`: the work area of the monitor it's on most,
+/// that monitor itself if the WM publishes no work area for it, and `rect` only if no
+/// monitor is known at all.
+pub fn area_for(work_areas: &[Rect], monitors: &[Rect], rect: Rect) -> Rect {
+    let monitor = pick_work_area(monitors, rect);
+    pick_work_area(work_areas, monitor)
+}
+
 /// Top-left position for a `w`×`h` window in the bottom-right corner of `area`.
 pub fn bottom_right(area: Rect, w: i32, h: i32, margin: i32) -> (i32, i32) {
     (area.x + area.w - w - margin, area.y + area.h - h - margin)
@@ -143,6 +151,32 @@ pub fn place_menu(at: (i32, i32), size: (i32, i32), area: Rect) -> (i32, i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn area_without_work_areas_uses_the_robots_monitor() {
+        let left = Rect::new(0, 0, 1920, 1080);
+        let right = Rect::new(1920, 0, 2560, 1440);
+        let robot = Rect::new(4000, 1200, 240, 240);
+        assert_eq!(
+            area_for(&[], &[left, right], robot),
+            right,
+            "no _GTK_WORKAREAS: monitor"
+        );
+        let work = Rect::new(1920, 32, 2560, 1360);
+        assert_eq!(
+            area_for(&[work], &[left, right], robot),
+            work,
+            "work area wins"
+        );
+        // Work areas known only for the other monitor: still the robot's monitor.
+        let left_work = Rect::new(0, 32, 1920, 1048);
+        assert_eq!(area_for(&[left_work], &[left, right], robot), right);
+        assert_eq!(
+            area_for(&[], &[], robot),
+            robot,
+            "nothing known: last resort"
+        );
+    }
 
     #[test]
     fn menu_opens_at_cursor_and_stays_in_work_area() {
