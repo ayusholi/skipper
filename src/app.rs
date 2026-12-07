@@ -17,11 +17,13 @@ use crate::animation::{Animator, Motion, Pose};
 use crate::brain::{Brain, LocalLines};
 use crate::config::{self, Config};
 use crate::geometry::{
-    BubblePlacement, Rect, bottom_right, is_drag, pick_work_area, place_bubble, restore_position,
+    BubblePlacement, Rect, bottom_right, is_drag, pick_work_area, place_bubble, place_menu,
+    restore_position,
 };
 use crate::platform::x11::{Presenter, X11};
 use crate::reactions::reaction_for;
 use crate::render::bubble::{self, BubbleLayout, Reveal, Tail};
+use crate::render::menu::{self, ITEMS, MenuItem};
 use crate::render::robot::{FrameKey, RobotRenderer};
 use crate::render::text::Text;
 use crate::system::SystemEvent;
@@ -41,6 +43,8 @@ const ROBOT_SIZE: f64 = 120.0;
 const MARGIN: f64 = 16.0;
 /// Save the position this long after the last move event.
 const SAVE_DELAY: Duration = Duration::from_millis(500);
+/// A menu the pointer never visits closes itself after this long.
+const MENU_UNTOUCHED: Duration = Duration::from_secs(5);
 
 /// A borderless, transparent, always-on-top X11 window we paint ourselves.
 struct Overlay {
@@ -130,10 +134,19 @@ struct Bubble {
     close_at: Instant,
 }
 
+struct Menu {
+    overlay: Overlay,
+    hovered: Option<usize>,
+    /// The pointer has been inside; leaving again closes the menu.
+    entered: bool,
+    opened: Instant,
+}
+
 pub struct App {
     x11: Option<X11>,
     robot: Option<Robot>,
     bubble: Option<Bubble>,
+    menu: Option<Menu>,
     brain: Box<dyn Brain>,
     text: Option<Text>,
     modifiers: ModifiersState,
@@ -159,6 +172,7 @@ impl App {
             x11: None,
             robot: None,
             bubble: None,
+            menu: None,
             brain: Box::new(LocalLines::new(seed())),
             text,
             modifiers: ModifiersState::default(),
@@ -223,7 +237,11 @@ impl App {
 
     fn on_mouse(&mut self, event_loop: &ActiveEventLoop, button: MouseButton, state: ElementState) {
         match (button, state) {
-            (MouseButton::Left, ElementState::Pressed) => self.press = Some(self.cursor),
+            (MouseButton::Left, ElementState::Pressed) => {
+                self.menu = None;
+                self.press = Some(self.cursor);
+            }
+            (MouseButton::Right, ElementState::Pressed) => self.toggle_menu(event_loop),
             // Released without having become a drag: that's a click.
             (MouseButton::Left, ElementState::Released) if self.press.take().is_some() => {
                 self.toggle_bubble(event_loop);
@@ -260,6 +278,94 @@ impl App {
             self.save_due = Some(Instant::now() + SAVE_DELAY);
         }
         self.follow_robot();
+    }
+
+    // ---- right-click menu ------------------------------------------------------
+
+    fn toggle_menu(&mut self, event_loop: &ActiveEventLoop) {
+        if self.menu.take().is_some() {
+            return;
+        }
+        if let Err(e) = self.open_menu(event_loop) {
+            eprintln!("skipper: couldn't open menu: {e}");
+        }
+    }
+
+    fn open_menu(&mut self, event_loop: &ActiveEventLoop) -> Result<(), Error> {
+        let (Some(x11), Some(robot), Some(text)) = (&self.x11, &self.robot, &self.text) else {
+            return Ok(());
+        };
+        let scale = robot.overlay.window.scale_factor() as f32;
+        let (w, h) = menu::menu_size(scale);
+        let r = robot.overlay.rect();
+        let at = (r.x + self.cursor.0 as i32, r.y + self.cursor.1 as i32);
+        let (x, y) = place_menu(at, (w as i32, h as i32), robot_area(x11, robot));
+        let mut overlay = Overlay::create(
+            event_loop,
+            x11,
+            "Skipper menu",
+            PhysicalSize::new(w, h).into(),
+            WindowType::PopupMenu,
+        )?;
+        menu::draw_menu(&mut overlay.pixmap, text, None, scale);
+        overlay.show(x, y);
+        self.menu = Some(Menu {
+            overlay,
+            hovered: None,
+            entered: false,
+            opened: Instant::now(),
+        });
+        Ok(())
+    }
+
+    fn menu_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
+        let (Some(m), Some(x11)) = (self.menu.as_mut(), self.x11.as_ref()) else {
+            return;
+        };
+        let scale = m.overlay.window.scale_factor();
+        let hover = |m: &mut Menu, row: Option<usize>| {
+            if row != m.hovered {
+                m.hovered = row;
+                if let Some(text) = &self.text {
+                    menu::draw_menu(&mut m.overlay.pixmap, text, row, scale as f32);
+                }
+                m.overlay.window.request_redraw();
+            }
+        };
+        match event {
+            WindowEvent::RedrawRequested => m.overlay.present(x11),
+            WindowEvent::CursorEntered { .. } => m.entered = true,
+            WindowEvent::CursorMoved { position, .. } => {
+                m.entered = true;
+                hover(m, menu::hit_test(position.y / scale));
+            }
+            WindowEvent::CursorLeft { .. } | WindowEvent::Focused(false) => self.menu = None,
+            WindowEvent::KeyboardInput {
+                event:
+                    KeyEvent {
+                        physical_key: PhysicalKey::Code(KeyCode::Escape),
+                        ..
+                    },
+                ..
+            } => self.menu = None,
+            WindowEvent::MouseInput {
+                button: MouseButton::Left,
+                state: ElementState::Released,
+                ..
+            } => {
+                let choice = m.hovered.map(|i| ITEMS[i].0);
+                self.menu = None;
+                match choice {
+                    Some(MenuItem::Talk) => {
+                        let line = self.brain.on_click();
+                        self.say(event_loop, &line, true);
+                    }
+                    Some(MenuItem::Quit) => event_loop.exit(),
+                    None => {}
+                }
+            }
+            _ => {}
+        }
     }
 
     // ---- speech bubble -------------------------------------------------------
@@ -421,6 +527,14 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         if self
+            .menu
+            .as_ref()
+            .is_some_and(|m| m.overlay.window.id() == id)
+        {
+            self.menu_event(event_loop, event);
+            return;
+        }
+        if self
             .bubble
             .as_ref()
             .is_some_and(|b| b.overlay.window.id() == id)
@@ -460,7 +574,10 @@ impl ApplicationHandler<UserEvent> for App {
                 ..
             } => match key {
                 KeyCode::KeyQ if self.modifiers.control_key() => event_loop.exit(),
-                KeyCode::Escape => self.close_bubble(),
+                KeyCode::Escape => {
+                    self.menu = None;
+                    self.close_bubble();
+                }
                 _ => {}
             },
             _ => {}
@@ -476,6 +593,14 @@ impl ApplicationHandler<UserEvent> for App {
         if self.bubble.as_ref().is_some_and(|b| now >= b.close_at) {
             self.close_bubble();
         }
+        let menu_wake = match &self.menu {
+            Some(m) if !m.entered && now >= m.opened + MENU_UNTOUCHED => {
+                self.menu = None;
+                None
+            }
+            Some(m) if !m.entered => Some(m.opened + MENU_UNTOUCHED),
+            _ => None,
+        };
         let bubble_wake = self.type_bubble(now);
         let Some(robot) = self.robot.as_mut() else {
             return;
@@ -494,7 +619,10 @@ impl ApplicationHandler<UserEvent> for App {
             }
             robot.next_frame = robot.animator.next_frame(now);
         }
-        let wake = bubble_wake.map_or(robot.next_frame, |b| b.min(robot.next_frame));
+        let wake = [bubble_wake, menu_wake]
+            .into_iter()
+            .flatten()
+            .fold(robot.next_frame, Instant::min);
         event_loop.set_control_flow(ControlFlow::WaitUntil(wake));
     }
 

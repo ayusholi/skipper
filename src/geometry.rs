@@ -120,9 +120,49 @@ pub fn place_bubble(robot: Rect, bubble: (i32, i32), area: Rect) -> BubblePlacem
     }
 }
 
+/// Top-left for a context menu of `size` opened at `at` (root px): down-right of the
+/// cursor when it fits, flipped up/left when it doesn't, always inside `area`.
+pub fn place_menu(at: (i32, i32), size: (i32, i32), area: Rect) -> (i32, i32) {
+    let (w, h) = size;
+    let x = if at.0 + w > area.x + area.w {
+        at.0 - w
+    } else {
+        at.0
+    };
+    let y = if at.1 + h > area.y + area.h {
+        at.1 - h
+    } else {
+        at.1
+    };
+    (
+        x.clamp(area.x, (area.x + area.w - w).max(area.x)),
+        y.clamp(area.y, (area.y + area.h - h).max(area.y)),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn menu_opens_at_cursor_and_stays_in_work_area() {
+        let area = Rect::new(0, 0, 1000, 800);
+        assert_eq!(
+            place_menu((100, 100), (200, 80), area),
+            (100, 100),
+            "room: opens down-right"
+        );
+        assert_eq!(
+            place_menu((950, 780), (200, 80), area),
+            (750, 700),
+            "corner: opens up-left"
+        );
+        assert_eq!(
+            place_menu((-50, 900), (200, 80), area),
+            (0, 720),
+            "never off the area"
+        );
+    }
 
     const LAPTOP_AREA: Rect = Rect {
         x: 5254,

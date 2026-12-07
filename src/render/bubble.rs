@@ -127,19 +127,26 @@ fn cursor_width(px: f32) -> f32 {
     (px * 0.5).round()
 }
 
-/// The panel outline: cut corners, tail notched into the edge facing the robot.
-fn outline(w: f32, h: f32, tail: Tail, s: f32) -> Option<(Path, f32, f32)> {
+/// The panel outline: cut corners, plus (optionally) a tail notched into the edge
+/// facing the robot.
+fn outline(w: f32, h: f32, tail: Option<Tail>, s: f32) -> Option<(Path, f32, f32)> {
     let b = BORDER * s;
-    let (tail_h, c, n, half) = (TAIL * s, CHAMFER * s, NICK * s, 7.0 * s);
-    let top = if tail.up { tail_h } else { 0.0 } + b;
-    let bottom = if tail.up { h } else { h - tail_h } - b;
+    let (c, n, half) = (CHAMFER * s, NICK * s, 7.0 * s);
+    let tail_h = if tail.is_some() { TAIL * s } else { 0.0 };
+    let up = tail.is_some_and(|t| t.up);
+    let top = if up { tail_h } else { 0.0 } + b;
+    let bottom = if up { h } else { h - tail_h } - b;
     let (left, right) = (b, w - b);
-    let tx = tail.x.clamp(left + c + half, right - c - half);
-    let tip = tail.x.clamp(left + c, right - c);
+    let notch = tail.map(|t| {
+        (
+            t.x.clamp(left + c + half, right - c - half),
+            t.x.clamp(left + c, right - c),
+        )
+    });
 
     let mut pb = PathBuilder::new();
     pb.move_to(left + c, top);
-    if tail.up {
+    if let (Some((tx, tip)), true) = (notch, up) {
         pb.line_to(tx - half, top);
         pb.line_to(tip, b);
         pb.line_to(tx + half, top);
@@ -148,7 +155,7 @@ fn outline(w: f32, h: f32, tail: Tail, s: f32) -> Option<(Path, f32, f32)> {
     pb.line_to(right, top + n);
     pb.line_to(right, bottom - c);
     pb.line_to(right - c, bottom);
-    if !tail.up {
+    if let (Some((tx, tip)), false) = (notch, up) {
         pb.line_to(tx + half, bottom);
         pb.line_to(tip, h - b);
         pb.line_to(tx - half, bottom);
@@ -160,21 +167,13 @@ fn outline(w: f32, h: f32, tail: Tail, s: f32) -> Option<(Path, f32, f32)> {
     Some((pb.finish()?, top, bottom))
 }
 
-pub fn draw_bubble(
-    pm: &mut Pixmap,
-    text: &Text,
-    l: &BubbleLayout,
-    tail: Tail,
-    scale: f32,
-    reveal: Reveal,
-) {
+/// Clear `pm` and paint the holo panel filling it: dark glass, scanlines, glowing frame,
+/// corner brackets. Returns the panel's top and bottom edges (physical px).
+pub(super) fn draw_panel(pm: &mut Pixmap, tail: Option<Tail>, s: f32) -> Option<(f32, f32)> {
     pm.fill(tiny_skia::Color::TRANSPARENT);
-    let s = scale;
     let id = Transform::identity();
-    let (w, h) = (l.width as f32, l.height as f32);
-    let Some((path, top, bottom)) = outline(w, h, tail, s) else {
-        return;
-    };
+    let (w, h) = (pm.width() as f32, pm.height() as f32);
+    let (path, top, bottom) = outline(w, h, tail, s)?;
     let (left, right) = (BORDER * s, w - BORDER * s);
 
     // Dark glass.
@@ -183,7 +182,7 @@ pub fn draw_bubble(
     fill(pm, &path, vgrad(top, bottom, glass_top, glass_bottom), id);
 
     // Scanlines, clipped to the panel.
-    if let Some(mut mask) = Mask::new(l.width, l.height) {
+    if let Some(mut mask) = Mask::new(pm.width(), pm.height()) {
         mask.fill_path(&path, FillRule::Winding, true, id);
         let mut paint = Paint::default();
         paint.set_color(with_alpha(GLOW, 0.05));
@@ -210,6 +209,23 @@ pub fn draw_bubble(
     if let Some(br) = br.finish() {
         stroke(pm, &br, GLOW, 2.5 * s, id);
     }
+    Some((top, bottom))
+}
+
+pub fn draw_bubble(
+    pm: &mut Pixmap,
+    text: &Text,
+    l: &BubbleLayout,
+    tail: Tail,
+    scale: f32,
+    reveal: Reveal,
+) {
+    let s = scale;
+    let id = Transform::identity();
+    let Some((top, _)) = draw_panel(pm, Some(tail), s) else {
+        return;
+    };
+    let (left, right) = (BORDER * s, l.width as f32 - BORDER * s);
 
     // Header: tag on the left, three status pips on the right, divider underneath.
     let (x0, x1) = (left + PAD_X * s, right - PAD_X * s);
