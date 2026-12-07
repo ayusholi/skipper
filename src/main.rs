@@ -1,6 +1,8 @@
+mod animation;
 mod app;
 mod geometry;
 mod platform;
+mod render;
 
 use winit::event_loop::EventLoop;
 use winit::platform::x11::EventLoopBuilderExtX11;

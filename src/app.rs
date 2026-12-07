@@ -1,6 +1,6 @@
 //! winit application: owns the windows and wires input, drawing and platform code.
 
-use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Transform};
+use tiny_skia::Pixmap;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{ElementState, KeyEvent, WindowEvent};
@@ -10,8 +10,10 @@ use winit::platform::x11::{WindowAttributesExtX11, WindowType};
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::{Window, WindowAttributes, WindowId, WindowLevel};
 
+use crate::animation::Pose;
 use crate::geometry::{bottom_right, pick_work_area};
 use crate::platform::x11::{Presenter, X11};
+use crate::render::robot::draw_robot;
 
 /// Robot window size in logical px.
 const ROBOT_SIZE: f64 = 120.0;
@@ -19,7 +21,6 @@ const ROBOT_SIZE: f64 = 120.0;
 const MARGIN: f64 = 16.0;
 
 struct Robot {
-    #[expect(dead_code, reason = "keeps the window alive; read from milestone 4 on")]
     window: Window,
     presenter: Presenter,
     pixmap: Pixmap,
@@ -79,7 +80,8 @@ impl App {
         let (Some(robot), Some(x11)) = (self.robot.as_mut(), self.x11.as_ref()) else {
             return;
         };
-        draw_placeholder(&mut robot.pixmap);
+        let scale = robot.window.scale_factor() as f32;
+        draw_robot(&mut robot.pixmap, &Pose::rest(), scale);
         if let Err(e) = robot.presenter.present(x11, &robot.pixmap) {
             eprintln!("skipper: present failed: {e}");
         }
@@ -122,17 +124,4 @@ fn x11_window_id(window: &Window) -> Option<u32> {
         RawWindowHandle::Xcb(h) => Some(h.window.get()),
         _ => None,
     }
-}
-
-/// Milestone-1 stand-in: a translucent teal disc, to prove per-pixel alpha works.
-fn draw_placeholder(pm: &mut Pixmap) {
-    pm.fill(Color::TRANSPARENT);
-    let (w, h) = (pm.width() as f32, pm.height() as f32);
-    let Some(path) = PathBuilder::from_circle(w / 2.0, h / 2.0, w * 0.4) else {
-        return;
-    };
-    let mut paint = Paint::default();
-    paint.set_color_rgba8(0, 170, 170, 160);
-    paint.anti_alias = true;
-    pm.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
 }
