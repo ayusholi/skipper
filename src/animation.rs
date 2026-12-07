@@ -104,6 +104,14 @@ const DOUBLE_GAP: Duration = Duration::from_millis(300);
 /// One blink in this many is a double blink.
 const DOUBLE_ODDS: u32 = 6;
 const FRAME: Duration = Duration::from_millis(33);
+/// Startled hop.
+const HOP_PX: f32 = 4.0;
+const HOP_S: f32 = 0.4;
+/// Panic shake.
+const SHAKE_PX: f32 = 1.5;
+const SHAKE_HZ: f32 = 9.0;
+const SHAKE_FOR_S: f32 = 0.6;
+const SHAKE_EVERY_S: f32 = 3.0;
 
 /// Idle animation clock: breathing bob plus randomised blinking.
 pub struct Animator {
@@ -115,6 +123,10 @@ pub struct Animator {
     double_pending: bool,
     /// Talking from .0 until .1.
     talking: Option<(Instant, Instant)>,
+    /// A timed reaction: expression, start, end.
+    reaction: Option<(Expression, Instant, Instant)>,
+    /// Lasting mood shown when nothing else is going on (e.g. low battery).
+    mood: Option<Expression>,
 }
 
 impl Animator {
@@ -128,6 +140,8 @@ impl Animator {
             next_blink,
             double_pending: false,
             talking: None,
+            reaction: None,
+            mood: None,
         }
     }
 
@@ -148,18 +162,39 @@ impl Animator {
 
         let t = now.saturating_duration_since(self.start).as_secs_f32();
         let bob = BOB_PX * (std::f32::consts::TAU * t / BOB_PERIOD_S).sin();
-        let (expression, mouth) = match self.talking {
-            Some((from, until)) if now < until => {
+        // Priority: talking > timed reaction > mood > smug.
+        let reaction = self.reaction.filter(|(_, _, until)| now < *until);
+        let (expression, mouth) = match (self.talking, reaction) {
+            (Some((from, until)), _) if now < until => {
                 // ~4 syllables a second, starting shut.
                 let t = now.saturating_duration_since(from).as_secs_f32();
                 let flap = 0.5 - 0.5 * (std::f32::consts::TAU * 4.0 * t).cos();
                 (Expression::Talking, flap)
             }
-            _ => (Expression::Smug, 0.0),
+            (_, Some((e, _, _))) => (e, 0.0),
+            _ => (self.mood.unwrap_or_default(), 0.0),
         };
+
+        let mut bob = bob;
+        if let Some((Expression::Startled, from, _)) = reaction {
+            // A little hop: up and back down over HOP_S.
+            let t = now.saturating_duration_since(from).as_secs_f32();
+            if t < HOP_S {
+                bob -= HOP_PX * (std::f32::consts::PI * t / HOP_S).sin();
+            }
+        }
+        let mut head = (0.0, 0.0);
+        if expression == Expression::Panic {
+            // Nervous shake in short bursts (keeps CPU low between bursts).
+            let t = now.saturating_duration_since(self.start).as_secs_f32();
+            if t % SHAKE_EVERY_S < SHAKE_FOR_S {
+                head.0 = SHAKE_PX * (std::f32::consts::TAU * SHAKE_HZ * t).sin();
+            }
+        }
         Pose {
             eye_open: self.eye_open(now),
             bob,
+            head,
             expression,
             mouth,
             ..Pose::rest()
@@ -174,6 +209,15 @@ impl Animator {
     /// Stop talking immediately.
     pub fn hush(&mut self) {
         self.talking = None;
+    }
+
+    /// Show `expression` for `duration` (replaces any running reaction).
+    pub fn react(&mut self, now: Instant, expression: Expression, duration: Duration) {
+        self.reaction = Some((expression, now, now + duration));
+    }
+
+    pub fn set_mood(&mut self, mood: Option<Expression>) {
+        self.mood = mood;
     }
 
     pub fn next_frame(&self, now: Instant) -> Instant {
@@ -461,5 +505,64 @@ mod talk_tests {
             a.pose(t0 + Duration::from_millis(10)).expression,
             Expression::Smug
         );
+    }
+}
+
+#[cfg(test)]
+mod reaction_tests {
+    use super::*;
+
+    #[test]
+    fn talking_beats_reaction_beats_mood() {
+        let t0 = Instant::now();
+        let mut a = Animator::new(t0, 9);
+        a.set_mood(Some(Expression::Tired));
+        assert_eq!(a.pose(t0).expression, Expression::Tired);
+        a.react(t0, Expression::Charged, Duration::from_secs(3));
+        assert_eq!(a.pose(t0).expression, Expression::Charged);
+        a.talk(t0, Duration::from_secs(1));
+        assert_eq!(a.pose(t0).expression, Expression::Talking);
+        let later = t0 + Duration::from_millis(1500);
+        assert_eq!(
+            a.pose(later).expression,
+            Expression::Charged,
+            "talking ended"
+        );
+        let much_later = t0 + Duration::from_secs(4);
+        assert_eq!(
+            a.pose(much_later).expression,
+            Expression::Tired,
+            "reaction ended, mood stays"
+        );
+        a.set_mood(None);
+        assert_eq!(a.pose(much_later).expression, Expression::Smug);
+    }
+
+    #[test]
+    fn startled_jumps_then_lands() {
+        let t0 = Instant::now();
+        let mut a = Animator::new(t0, 9);
+        let calm = a.pose(t0).bob;
+        a.react(t0, Expression::Startled, Duration::from_secs(3));
+        let jump = a.pose(t0 + Duration::from_millis(150)).bob;
+        assert!(jump < calm - 2.0, "should hop up: {calm} -> {jump}");
+        let landed = a.pose(t0 + Duration::from_secs(1)).bob;
+        assert!(landed.abs() <= 2.0, "back to normal bob: {landed}");
+    }
+
+    #[test]
+    fn panic_shakes() {
+        let t0 = Instant::now();
+        let mut a = Animator::new(t0, 9);
+        a.set_mood(Some(Expression::Panic));
+        let xs: Vec<f32> = (0..20)
+            .map(|i| a.pose(t0 + Duration::from_millis(i * 20)).head.0)
+            .collect();
+        assert!(
+            xs.iter().any(|x| *x > 0.5) && xs.iter().any(|x| *x < -0.5),
+            "{xs:?}"
+        );
+        a.set_mood(None);
+        assert_eq!(a.pose(t0).head, (0.0, 0.0));
     }
 }
