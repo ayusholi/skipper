@@ -1,0 +1,9 @@
+[package]
+name = "skipper"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+tiny-skia = "0.12"
+winit = { version = "0.30", default-features = false, features = ["x11", "rwh_06"] }
+x11rb = { version = "0.14", features = ["randr"] }
