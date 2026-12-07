@@ -6,6 +6,7 @@
 use std::error::Error;
 
 use tiny_skia::Pixmap;
+use x11rb::CURRENT_TIME;
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::protocol::xproto::{
@@ -13,7 +14,6 @@ use x11rb::protocol::xproto::{
 };
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
-use x11rb::CURRENT_TIME;
 
 use crate::geometry::Rect;
 
@@ -47,9 +47,26 @@ impl X11 {
 
     /// Bounds of the primary RandR output in root coordinates (physical px).
     pub fn primary_output(&self) -> Option<Rect> {
-        let output = self.conn.randr_get_output_primary(self.root).ok()?.reply().ok()?.output;
-        let crtc = self.conn.randr_get_output_info(output, CURRENT_TIME).ok()?.reply().ok()?.crtc;
-        let c = self.conn.randr_get_crtc_info(crtc, CURRENT_TIME).ok()?.reply().ok()?;
+        let output = self
+            .conn
+            .randr_get_output_primary(self.root)
+            .ok()?
+            .reply()
+            .ok()?
+            .output;
+        let crtc = self
+            .conn
+            .randr_get_output_info(output, CURRENT_TIME)
+            .ok()?
+            .reply()
+            .ok()?
+            .crtc;
+        let c = self
+            .conn
+            .randr_get_crtc_info(crtc, CURRENT_TIME)
+            .ok()?
+            .reply()
+            .ok()?;
         (c.width > 0).then(|| Rect::new(c.x.into(), c.y.into(), c.width.into(), c.height.into()))
     }
 
@@ -82,8 +99,13 @@ impl X11 {
             a._NET_WM_STATE_ABOVE,
             a._NET_WM_STATE_STICKY,
         ];
-        self.conn
-            .change_property32(PropMode::REPLACE, win, a._NET_WM_STATE, AtomEnum::ATOM, &state)?;
+        self.conn.change_property32(
+            PropMode::REPLACE,
+            win,
+            a._NET_WM_STATE,
+            AtomEnum::ATOM,
+            &state,
+        )?;
         self.conn.change_property32(
             PropMode::REPLACE,
             win,
@@ -101,8 +123,15 @@ impl X11 {
     }
 
     fn intern(&self, name: &str) -> Option<u32> {
-        Some(self.conn.intern_atom(true, name.as_bytes()).ok()?.reply().ok()?.atom)
-            .filter(|&a| a != 0)
+        Some(
+            self.conn
+                .intern_atom(true, name.as_bytes())
+                .ok()?
+                .reply()
+                .ok()?
+                .atom,
+        )
+        .filter(|&a| a != 0)
     }
 
     fn cardinals(&self, atom: u32) -> Option<Vec<u32>> {
@@ -127,8 +156,14 @@ pub struct Presenter {
 impl Presenter {
     pub fn new(x: &X11, win: Window) -> Result<Presenter> {
         let gc = x.conn.generate_id()?;
-        x.conn.create_gc(gc, win, &CreateGCAux::new().graphics_exposures(0))?;
-        Ok(Presenter { win, gc, depth: x.depth(win)?, scratch: Vec::new() })
+        x.conn
+            .create_gc(gc, win, &CreateGCAux::new().graphics_exposures(0))?;
+        Ok(Presenter {
+            win,
+            gc,
+            depth: x.depth(win)?,
+            scratch: Vec::new(),
+        })
     }
 
     pub fn depth(&self) -> u8 {

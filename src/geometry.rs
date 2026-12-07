@@ -58,9 +58,24 @@ pub fn bottom_right(area: Rect, w: i32, h: i32, margin: i32) -> (i32, i32) {
 mod tests {
     use super::*;
 
-    const LAPTOP_AREA: Rect = Rect { x: 5254, y: 2310, w: 3322, h: 2096 };
-    const EXTERNAL_AREA: Rect = Rect { x: 0, y: 0, w: 5120, h: 2880 };
-    const LAPTOP_OUTPUT: Rect = Rect { x: 5120, y: 2246, w: 3456, h: 2160 };
+    const LAPTOP_AREA: Rect = Rect {
+        x: 5254,
+        y: 2310,
+        w: 3322,
+        h: 2096,
+    };
+    const EXTERNAL_AREA: Rect = Rect {
+        x: 0,
+        y: 0,
+        w: 5120,
+        h: 2880,
+    };
+    const LAPTOP_OUTPUT: Rect = Rect {
+        x: 5120,
+        y: 2246,
+        w: 3456,
+        h: 2160,
+    };
 
     #[test]
     fn pick_work_area_prefers_primary() {
@@ -72,7 +87,12 @@ mod tests {
     fn pick_work_area_falls_back_to_output() {
         assert_eq!(pick_work_area(&[], LAPTOP_OUTPUT), LAPTOP_OUTPUT);
         // Areas that don't touch the primary output also fall back.
-        let far = Rect { x: 0, y: 0, w: 100, h: 100 };
+        let far = Rect {
+            x: 0,
+            y: 0,
+            w: 100,
+            h: 100,
+        };
         assert_eq!(pick_work_area(&[far], LAPTOP_OUTPUT), LAPTOP_OUTPUT);
     }
 
@@ -86,7 +106,12 @@ mod tests {
 
     #[test]
     fn contains_rect_works() {
-        let inner = Rect { x: 6000, y: 3000, w: 240, h: 240 };
+        let inner = Rect {
+            x: 6000,
+            y: 3000,
+            w: 240,
+            h: 240,
+        };
         assert!(LAPTOP_AREA.contains_rect(&inner));
         assert!(!EXTERNAL_AREA.contains_rect(&inner));
     }
