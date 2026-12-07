@@ -11,7 +11,7 @@ use tiny_skia::{
     Pixmap, Point, RadialGradient, Shader, SpreadMode, Stroke, Transform,
 };
 
-use crate::animation::Pose;
+use crate::animation::{Expression, Pose};
 
 // Palette.
 const OUTLINE: Color = rgb(0x1b, 0x24, 0x30);
@@ -69,13 +69,22 @@ pub struct FrameKey {
     tread_px: i32,
     eye: i32,
     look: (i32, i32),
+    expression: Expression,
+    mouth: i32,
 }
 
-type SpriteKey = (i32, (i32, i32), i32);
+/// Everything about a frame except its vertical bob (the blit handles that).
+type SpriteKey = (i32, (i32, i32), i32, Expression, i32);
 
 impl FrameKey {
     fn sprite(self) -> SpriteKey {
-        (self.eye, self.look, self.tread_px)
+        (
+            self.eye,
+            self.look,
+            self.tread_px,
+            self.expression,
+            self.mouth,
+        )
     }
 }
 
@@ -104,6 +113,8 @@ impl RobotRenderer {
             tread_px: q(pose.tread, self.scale).rem_euclid(spacing_px),
             eye: q(pose.eye_open, 20.0),
             look: (q(pose.look.0, 10.0), q(pose.look.1, 10.0)),
+            expression: pose.expression,
+            mouth: q(pose.mouth, 10.0),
         }
     }
 
@@ -116,6 +127,8 @@ impl RobotRenderer {
             bob: key.bob_px as f32 / s,
             head: (key.head_px.0 as f32 / s, key.head_px.1 as f32 / s),
             tread: key.tread_px as f32 / s,
+            expression: key.expression,
+            mouth: key.mouth as f32 / 10.0,
         }
     }
 
@@ -387,14 +400,35 @@ fn draw_face(pm: &mut Pixmap, pose: &Pose, ts: Transform) {
     let lid_y = RIGHT_EYE.1 - EYE_H / 2.0 + EYE_H * RIGHT_LID;
     glow_stroke(pm, &line(68.0, lid_y - 3.0, 85.0, lid_y - 1.5), 2.2, face);
 
-    // Lopsided smirk, pulled up on the right, with a little dimple tick.
+    match pose.expression {
+        Expression::Smug => draw_smirk(pm, face),
+        Expression::Talking => draw_talking_mouth(pm, pose.mouth, face),
+    }
+}
+
+/// Lopsided smirk, pulled up on the right, with a little dimple tick.
+fn draw_smirk(pm: &mut Pixmap, ts: Transform) {
     let mut mouth = PathBuilder::new();
     mouth.move_to(52.0, 73.5);
     mouth.cubic_to(56.0, 76.0, 63.0, 76.0, 68.5, 71.5);
     if let Some(p) = mouth.finish() {
-        glow_stroke(pm, &p, 2.2, face);
+        glow_stroke(pm, &p, 2.2, ts);
     }
-    glow_stroke(pm, &line(68.5, 71.5, 70.5, 69.8), 1.5, face);
+    glow_stroke(pm, &line(68.5, 71.5, 70.5, 69.8), 1.5, ts);
+}
+
+/// Open, slightly off-centre mouth; `open` 0 = shut line, 1 = wide.
+fn draw_talking_mouth(pm: &mut Pixmap, open: f32, ts: Transform) {
+    let open = open.clamp(0.0, 1.0);
+    let (cx, cy, w) = (61.5, 73.0, 14.0);
+    let h = 2.0 + 8.0 * open;
+    if h < 3.0 {
+        glow_stroke(pm, &line(cx - w / 2.0, cy, cx + w / 2.0, cy - 1.0), 2.2, ts);
+        return;
+    }
+    let m = rrect(cx - w / 2.0, cy - h / 2.0, w, h, (h / 2.0).min(5.0));
+    fill(pm, &m, solid(with_alpha(GLOW, 0.35)), ts);
+    glow_stroke(pm, &m, 2.0, ts);
 }
 
 /// A glowing screen-eye. `lid` hides the top fraction; `open` closes it from the top.
@@ -617,6 +651,30 @@ mod tests {
         assert_ne!(rest.data(), moved.data(), "head should move");
         // Torso pixel (logical 34,98) is untouched.
         assert_eq!(rest.pixel(68, 196), moved.pixel(68, 196));
+    }
+
+    #[test]
+    fn talking_mouth_opens() {
+        let talk = |mouth| {
+            render(Pose {
+                expression: Expression::Talking,
+                mouth,
+                ..Pose::rest()
+            })
+        };
+        let glow = |pm: &Pixmap| {
+            pm.pixels()
+                .iter()
+                .filter(|p| p.green() > 200 && p.red() < 160)
+                .count()
+        };
+        let (smug, shut, open) = (render(Pose::rest()), talk(0.0), talk(1.0));
+        assert_ne!(
+            smug.data(),
+            shut.data(),
+            "talking face differs from the smirk"
+        );
+        assert!(glow(&open) > glow(&shut), "an open mouth shows more glow");
     }
 
     #[test]

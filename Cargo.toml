@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 directories = "6"
 fastrand = "2"
+fontdue = "0.9"
 serde = { version = "1", features = ["derive"] }
 tiny-skia = "0.12"
 toml = "1"

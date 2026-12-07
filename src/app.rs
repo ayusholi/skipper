@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use tiny_skia::Pixmap;
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalSize, PhysicalPosition};
+use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize, Size};
 use winit::event::{ElementState, KeyEvent, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
@@ -14,10 +14,17 @@ use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::{Window, WindowAttributes, WindowId, WindowLevel};
 
 use crate::animation::{Animator, Motion, Pose};
+use crate::brain::{Brain, LocalLines};
 use crate::config::{self, Config};
-use crate::geometry::{bottom_right, is_drag, pick_work_area, restore_position};
+use crate::geometry::{
+    BubblePlacement, Rect, bottom_right, is_drag, pick_work_area, place_bubble, restore_position,
+};
 use crate::platform::x11::{Presenter, X11};
+use crate::render::bubble::{self, BubbleLayout, Tail};
 use crate::render::robot::{FrameKey, RobotRenderer};
+use crate::render::text::Text;
+
+type Error = Box<dyn std::error::Error>;
 
 /// Robot window size in logical px.
 const ROBOT_SIZE: f64 = 120.0;
@@ -26,10 +33,74 @@ const MARGIN: f64 = 16.0;
 /// Save the position this long after the last move event.
 const SAVE_DELAY: Duration = Duration::from_millis(500);
 
-struct Robot {
+/// A borderless, transparent, always-on-top X11 window we paint ourselves.
+struct Overlay {
     window: Window,
     presenter: Presenter,
     pixmap: Pixmap,
+}
+
+impl Overlay {
+    /// Created hidden; call `show()` once it's positioned.
+    fn create(
+        event_loop: &ActiveEventLoop,
+        x11: &X11,
+        title: &str,
+        size: Size,
+        kind: WindowType,
+    ) -> Result<Overlay, Error> {
+        let attrs = WindowAttributes::default()
+            .with_title(title)
+            .with_inner_size(size)
+            .with_transparent(true)
+            .with_decorations(false)
+            .with_resizable(false)
+            .with_visible(false)
+            .with_active(false)
+            .with_window_level(WindowLevel::AlwaysOnTop)
+            .with_x11_window_type(vec![kind])
+            .with_name("skipper", "skipper");
+        let window = event_loop.create_window(attrs)?;
+        let xid = x11_window_id(&window).ok_or("not an X11 window")?;
+        x11.apply_companion_hints(xid)?;
+        let presenter = Presenter::new(x11, xid)?;
+        if presenter.depth() != 32 {
+            eprintln!(
+                "skipper: window depth is {}, transparency will not work",
+                presenter.depth()
+            );
+        }
+        let size = window.inner_size();
+        let pixmap = Pixmap::new(size.width, size.height).ok_or("bad window size")?;
+        Ok(Overlay {
+            window,
+            presenter,
+            pixmap,
+        })
+    }
+
+    fn show(&self, x: i32, y: i32) {
+        self.window.set_outer_position(PhysicalPosition::new(x, y));
+        self.window.set_visible(true);
+        self.window.request_redraw();
+    }
+
+    fn present(&mut self, x11: &X11) {
+        if let Err(e) = self.presenter.present(x11, &self.pixmap) {
+            eprintln!("skipper: present failed: {e}");
+        }
+    }
+
+    /// Window rectangle in X root coordinates (physical px).
+    fn rect(&self) -> Rect {
+        let p = self.window.outer_position().unwrap_or_default();
+        let s = self.window.inner_size();
+        Rect::new(p.x, p.y, s.width as i32, s.height as i32)
+    }
+}
+
+struct Robot {
+    overlay: Overlay,
     animator: Animator,
     motion: Motion,
     next_frame: Instant,
@@ -40,9 +111,19 @@ struct Robot {
     drawn_key: Option<FrameKey>,
 }
 
+struct Bubble {
+    overlay: Overlay,
+    layout: BubbleLayout,
+    placement: BubblePlacement,
+    close_at: Instant,
+}
+
 pub struct App {
     x11: Option<X11>,
     robot: Option<Robot>,
+    bubble: Option<Bubble>,
+    brain: Box<dyn Brain>,
+    text: Option<Text>,
     modifiers: ModifiersState,
     config_path: PathBuf,
     config: Config,
@@ -58,9 +139,16 @@ pub struct App {
 impl App {
     pub fn new(config_path: PathBuf) -> App {
         let config = Config::load_from(&config_path);
+        let text = Text::load_system();
+        if text.is_none() {
+            eprintln!("skipper: no usable font found; speech bubbles are disabled");
+        }
         App {
             x11: None,
             robot: None,
+            bubble: None,
+            brain: Box::new(LocalLines::new(seed())),
+            text,
             modifiers: ModifiersState::default(),
             config_path,
             config,
@@ -75,98 +163,32 @@ impl App {
         App::new(config::default_path())
     }
 
-    fn save_config(&mut self) {
-        self.save_due = None;
-        if let Err(e) = self.config.save_to(&self.config_path) {
-            eprintln!("skipper: couldn't save {}: {e}", self.config_path.display());
-        }
-    }
-
-    fn on_mouse(&mut self, button: MouseButton, state: ElementState) {
-        match (button, state) {
-            (MouseButton::Left, ElementState::Pressed) => self.press = Some(self.cursor),
-            // A click without a drag. Milestone 5 opens the speech bubble here.
-            (MouseButton::Left, ElementState::Released) => self.press = None,
-            _ => {}
-        }
-    }
-
-    fn on_cursor(&mut self, pos: (f64, f64)) {
-        self.cursor = pos;
-        let (Some(start), Some(robot)) = (self.press, self.robot.as_ref()) else {
-            return;
-        };
-        if is_drag(start, pos, robot.window.scale_factor()) {
-            // Hand the move to the window manager. It swallows the button release,
-            // so forget the press now.
-            self.press = None;
-            self.moved_by_user = true;
-            if let Err(e) = robot.window.drag_window() {
-                eprintln!("skipper: drag failed: {e}");
-            }
-        }
-    }
-}
-
-impl App {
-    fn create_robot(
-        &mut self,
-        event_loop: &ActiveEventLoop,
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    fn create_robot(&mut self, event_loop: &ActiveEventLoop) -> Result<(), Error> {
         let x11 = X11::connect()?;
-        let attrs = WindowAttributes::default()
-            .with_title("Skipper")
-            .with_inner_size(LogicalSize::new(ROBOT_SIZE, ROBOT_SIZE))
-            .with_transparent(true)
-            .with_decorations(false)
-            .with_resizable(false)
-            .with_visible(false)
-            .with_window_level(WindowLevel::AlwaysOnTop)
-            .with_x11_window_type(vec![WindowType::Utility])
-            .with_name("skipper", "skipper");
-        let window = event_loop.create_window(attrs)?;
-        let xid = x11_window_id(&window).ok_or("not an X11 window")?;
+        let size = LogicalSize::new(ROBOT_SIZE, ROBOT_SIZE).into();
+        let overlay = Overlay::create(event_loop, &x11, "Skipper", size, WindowType::Utility)?;
 
         // Where the user left it, if that spot still exists; else bottom-right of
         // the primary monitor's work area.
-        let size = window.inner_size();
-        let (w, h) = (size.width as i32, size.height as i32);
-        let scale = window.scale_factor();
+        let scale = overlay.window.scale_factor();
+        let (w, h) = (
+            overlay.pixmap.width() as i32,
+            overlay.pixmap.height() as i32,
+        );
         let output = x11.primary_output().ok_or("no primary monitor found")?;
         let mut areas = x11.work_areas();
-        let corner = bottom_right(
-            pick_work_area(&areas, output),
-            w,
-            h,
-            (MARGIN * scale).round() as i32,
-        );
+        let margin = (MARGIN * scale).round() as i32;
+        let corner = bottom_right(pick_work_area(&areas, output), w, h, margin);
         if areas.is_empty() {
             areas.push(output);
         }
         let (x, y) = restore_position(self.config.position, (w, h), &areas, corner);
-        window.set_outer_position(PhysicalPosition::new(x, y));
+        overlay.show(x, y);
 
-        x11.apply_companion_hints(xid)?;
-        let presenter = Presenter::new(&x11, xid)?;
-        if presenter.depth() != 32 {
-            eprintln!(
-                "skipper: window depth is {}, transparency will not work",
-                presenter.depth()
-            );
-        }
-        let pixmap = Pixmap::new(size.width, size.height).ok_or("bad window size")?;
-
-        window.set_visible(true);
-        window.request_redraw();
         let now = Instant::now();
-        let seed = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos() as u64);
         self.robot = Some(Robot {
-            window,
-            presenter,
-            pixmap,
-            animator: Animator::new(now, seed),
+            overlay,
+            animator: Animator::new(now, seed()),
             motion: Motion::new(now),
             next_frame: now,
             pose: Pose::rest(),
@@ -177,15 +199,138 @@ impl App {
         Ok(())
     }
 
-    fn redraw(&mut self) {
+    fn save_config(&mut self) {
+        self.save_due = None;
+        if let Err(e) = self.config.save_to(&self.config_path) {
+            eprintln!("skipper: couldn't save {}: {e}", self.config_path.display());
+        }
+    }
+
+    // ---- robot input ---------------------------------------------------------
+
+    fn on_mouse(&mut self, event_loop: &ActiveEventLoop, button: MouseButton, state: ElementState) {
+        match (button, state) {
+            (MouseButton::Left, ElementState::Pressed) => self.press = Some(self.cursor),
+            // Released without having become a drag: that's a click.
+            (MouseButton::Left, ElementState::Released) if self.press.take().is_some() => {
+                self.toggle_bubble(event_loop);
+            }
+            _ => {}
+        }
+    }
+
+    fn on_cursor(&mut self, pos: (f64, f64)) {
+        self.cursor = pos;
+        let (Some(start), Some(robot)) = (self.press, self.robot.as_ref()) else {
+            return;
+        };
+        if is_drag(start, pos, robot.overlay.window.scale_factor()) {
+            // Hand the move to the window manager. It swallows the button release,
+            // so forget the press now.
+            self.press = None;
+            self.moved_by_user = true;
+            if let Err(e) = robot.overlay.window.drag_window() {
+                eprintln!("skipper: drag failed: {e}");
+            }
+        }
+    }
+
+    fn on_robot_moved(&mut self, p: PhysicalPosition<i32>) {
+        if let Some(robot) = self.robot.as_mut() {
+            let s = robot.overlay.window.scale_factor();
+            robot
+                .motion
+                .on_moved(((p.x as f64 / s) as f32, (p.y as f64 / s) as f32));
+        }
+        if self.moved_by_user {
+            self.config.position = Some((p.x, p.y));
+            self.save_due = Some(Instant::now() + SAVE_DELAY);
+        }
+        self.follow_robot();
+    }
+
+    // ---- speech bubble -------------------------------------------------------
+
+    fn toggle_bubble(&mut self, event_loop: &ActiveEventLoop) {
+        if self.bubble.is_some() {
+            self.close_bubble();
+        } else if let Err(e) = self.open_bubble(event_loop) {
+            eprintln!("skipper: couldn't open speech bubble: {e}");
+        }
+    }
+
+    fn open_bubble(&mut self, event_loop: &ActiveEventLoop) -> Result<(), Error> {
+        let (Some(x11), Some(robot), Some(text)) = (&self.x11, &mut self.robot, &self.text) else {
+            return Ok(());
+        };
+        let line = self.brain.on_click();
+        let scale = robot.overlay.window.scale_factor() as f32;
+        let layout = bubble::layout(text, &line, scale);
+        let size = (layout.width as i32, layout.height as i32);
+        let placement = place_bubble(robot.overlay.rect(), size, robot_area(x11, robot));
+
+        let px = PhysicalSize::new(layout.width, layout.height).into();
+        let mut overlay =
+            Overlay::create(event_loop, x11, "Skipper says", px, WindowType::Tooltip)?;
+        draw_bubble_into(&mut overlay, text, &layout, placement, scale);
+        overlay.show(placement.x, placement.y);
+
+        let now = Instant::now();
+        let chars = line.chars().count() as u32;
+        robot.animator.talk(
+            now,
+            (Duration::from_millis(45) * chars).clamp(ms(800), ms(3000)),
+        );
+        let read_time = (ms(2500) + Duration::from_millis(55) * chars).clamp(ms(3500), ms(9000));
+        self.bubble = Some(Bubble {
+            overlay,
+            layout,
+            placement,
+            close_at: now + read_time,
+        });
+        Ok(())
+    }
+
+    fn close_bubble(&mut self) {
+        self.bubble = None; // dropping the window destroys it
+        if let Some(robot) = self.robot.as_mut() {
+            robot.animator.hush();
+        }
+    }
+
+    /// Keep the bubble next to the robot while it's dragged.
+    fn follow_robot(&mut self) {
+        let (Some(x11), Some(robot), Some(bubble), Some(text)) =
+            (&self.x11, &self.robot, &mut self.bubble, &self.text)
+        else {
+            return;
+        };
+        let size = (bubble.layout.width as i32, bubble.layout.height as i32);
+        let placement = place_bubble(robot.overlay.rect(), size, robot_area(x11, robot));
+        if placement == bubble.placement {
+            return;
+        }
+        let w = &bubble.overlay.window;
+        w.set_outer_position(PhysicalPosition::new(placement.x, placement.y));
+        if (placement.tail_x, placement.tail_up)
+            != (bubble.placement.tail_x, bubble.placement.tail_up)
+        {
+            let scale = w.scale_factor() as f32;
+            draw_bubble_into(&mut bubble.overlay, text, &bubble.layout, placement, scale);
+            bubble.overlay.window.request_redraw();
+        }
+        bubble.placement = placement;
+    }
+
+    fn redraw_robot(&mut self) {
         let (Some(robot), Some(x11)) = (self.robot.as_mut(), self.x11.as_ref()) else {
             return;
         };
-        robot.renderer.render(&mut robot.pixmap, &robot.pose);
+        robot
+            .renderer
+            .render(&mut robot.overlay.pixmap, &robot.pose);
         robot.drawn_key = Some(robot.renderer.key(&robot.pose));
-        if let Err(e) = robot.presenter.present(x11, &robot.pixmap) {
-            eprintln!("skipper: present failed: {e}");
-        }
+        robot.overlay.present(x11);
     }
 }
 
@@ -200,43 +345,62 @@ impl ApplicationHandler for App {
         }
     }
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if self
+            .bubble
+            .as_ref()
+            .is_some_and(|b| b.overlay.window.id() == id)
+        {
+            match event {
+                WindowEvent::RedrawRequested => {
+                    if let (Some(b), Some(x11)) = (self.bubble.as_mut(), self.x11.as_ref()) {
+                        b.overlay.present(x11);
+                    }
+                }
+                // Clicking the bubble dismisses it.
+                WindowEvent::MouseInput {
+                    state: ElementState::Released,
+                    ..
+                } => self.close_bubble(),
+                _ => {}
+            }
+            return;
+        }
+
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::RedrawRequested => self.redraw(),
+            WindowEvent::RedrawRequested => self.redraw_robot(),
             WindowEvent::ModifiersChanged(m) => self.modifiers = m.state(),
             WindowEvent::CursorMoved { position, .. } => self.on_cursor((position.x, position.y)),
-            WindowEvent::MouseInput { button, state, .. } => self.on_mouse(button, state),
-            WindowEvent::Moved(p) => {
-                if let Some(robot) = self.robot.as_mut() {
-                    let s = robot.window.scale_factor();
-                    robot
-                        .motion
-                        .on_moved(((p.x as f64 / s) as f32, (p.y as f64 / s) as f32));
-                }
-                if self.moved_by_user {
-                    self.config.position = Some((p.x, p.y));
-                    self.save_due = Some(Instant::now() + SAVE_DELAY);
-                }
+            WindowEvent::MouseInput { button, state, .. } => {
+                self.on_mouse(event_loop, button, state)
             }
+            WindowEvent::Moved(p) => self.on_robot_moved(p),
             WindowEvent::KeyboardInput {
                 event:
                     KeyEvent {
-                        physical_key: PhysicalKey::Code(KeyCode::KeyQ),
+                        physical_key: PhysicalKey::Code(key),
                         state: ElementState::Pressed,
                         ..
                     },
                 ..
-            } if self.modifiers.control_key() => event_loop.exit(),
+            } => match key {
+                KeyCode::KeyQ if self.modifiers.control_key() => event_loop.exit(),
+                KeyCode::Escape => self.close_bubble(),
+                _ => {}
+            },
             _ => {}
         }
     }
 
-    /// Drive the animation: wake ~30×/s, redraw, then sleep (never busy-poll).
+    /// Drive the animation: wake ~30×/s, redraw only if something changed, then sleep.
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
         if self.save_due.is_some_and(|t| now >= t) {
             self.save_config();
+        }
+        if self.bubble.as_ref().is_some_and(|b| now >= b.close_at) {
+            self.close_bubble();
         }
         let Some(robot) = self.robot.as_mut() else {
             return;
@@ -249,7 +413,7 @@ impl ApplicationHandler for App {
                 ..robot.animator.pose(now)
             };
             if robot.drawn_key != Some(robot.renderer.key(&robot.pose)) {
-                robot.window.request_redraw();
+                robot.overlay.window.request_redraw();
             }
             robot.next_frame = robot.animator.next_frame(now);
         }
@@ -261,6 +425,40 @@ impl ApplicationHandler for App {
             self.save_config();
         }
     }
+}
+
+fn draw_bubble_into(
+    o: &mut Overlay,
+    text: &Text,
+    l: &BubbleLayout,
+    p: BubblePlacement,
+    scale: f32,
+) {
+    let tail = Tail {
+        x: p.tail_x as f32,
+        up: p.tail_up,
+    };
+    bubble::draw_bubble(&mut o.pixmap, text, l, tail, scale);
+}
+
+/// Work area of the monitor the robot is on (primary output as a last resort).
+fn robot_area(x11: &X11, robot: &Robot) -> Rect {
+    let r = robot.overlay.rect();
+    let mut areas = x11.work_areas();
+    if areas.is_empty() {
+        areas.extend(x11.primary_output());
+    }
+    pick_work_area(&areas, r)
+}
+
+fn ms(n: u64) -> Duration {
+    Duration::from_millis(n)
+}
+
+fn seed() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos() as u64)
 }
 
 fn x11_window_id(window: &Window) -> Option<u32> {

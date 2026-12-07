@@ -15,6 +15,20 @@ pub struct Pose {
     pub head: (f32, f32),
     /// Horizontal distance travelled, logical px; scrolls the tread band.
     pub tread: f32,
+    /// What the face screen shows.
+    pub expression: Expression,
+    /// Mouth openness 0..=1 (used by [`Expression::Talking`]).
+    pub mouth: f32,
+}
+
+/// Face-screen moods. Each one may redraw the whole screen, not just the eyes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Expression {
+    /// Default: one eyebrow cocked, one eye half-lidded, lopsided smirk.
+    #[default]
+    Smug,
+    /// Saying something: same attitude, mouth flapping.
+    Talking,
 }
 
 impl Pose {
@@ -25,6 +39,8 @@ impl Pose {
             look: (0.0, 0.0),
             head: (0.0, 0.0),
             tread: 0.0,
+            expression: Expression::Smug,
+            mouth: 0.0,
         }
     }
 }
@@ -52,6 +68,8 @@ pub struct Animator {
     next_blink: Instant,
     /// True when `next_blink` is the second half of a double blink.
     double_pending: bool,
+    /// Talking from .0 until .1.
+    talking: Option<(Instant, Instant)>,
 }
 
 impl Animator {
@@ -64,6 +82,7 @@ impl Animator {
             blink_start: None,
             next_blink,
             double_pending: false,
+            talking: None,
         }
     }
 
@@ -84,11 +103,32 @@ impl Animator {
 
         let t = now.saturating_duration_since(self.start).as_secs_f32();
         let bob = BOB_PX * (std::f32::consts::TAU * t / BOB_PERIOD_S).sin();
+        let (expression, mouth) = match self.talking {
+            Some((from, until)) if now < until => {
+                // ~4 syllables a second, starting shut.
+                let t = now.saturating_duration_since(from).as_secs_f32();
+                let flap = 0.5 - 0.5 * (std::f32::consts::TAU * 4.0 * t).cos();
+                (Expression::Talking, flap)
+            }
+            _ => (Expression::Smug, 0.0),
+        };
         Pose {
             eye_open: self.eye_open(now),
             bob,
+            expression,
+            mouth,
             ..Pose::rest()
         }
+    }
+
+    /// Flap the mouth for `duration` from `now`.
+    pub fn talk(&mut self, now: Instant, duration: Duration) {
+        self.talking = Some((now, now + duration));
+    }
+
+    /// Stop talking immediately.
+    pub fn hush(&mut self) {
+        self.talking = None;
     }
 
     pub fn next_frame(&self, now: Instant) -> Instant {
@@ -336,5 +376,45 @@ mod motion_tests {
         assert_eq!(m.tread(), 30.0);
         m.on_moved((120.0, 100.0));
         assert_eq!(m.tread(), 20.0);
+    }
+}
+
+#[cfg(test)]
+mod talk_tests {
+    use super::*;
+
+    #[test]
+    fn talking_flaps_mouth_then_returns_to_smug() {
+        let t0 = Instant::now();
+        let mut a = Animator::new(t0, 5);
+        assert_eq!(a.pose(t0).expression, Expression::Smug);
+        a.talk(t0, Duration::from_millis(1000));
+        let mouths: Vec<f32> = (0..30)
+            .map(|i| {
+                let p = a.pose(t0 + Duration::from_millis(i * 33));
+                assert_eq!(p.expression, Expression::Talking);
+                p.mouth
+            })
+            .collect();
+        let (lo, hi) = mouths
+            .iter()
+            .fold((1f32, 0f32), |(l, h), m| (l.min(*m), h.max(*m)));
+        assert!(lo < 0.3 && hi > 0.7, "mouth should flap: {lo}..{hi}");
+        assert_eq!(
+            a.pose(t0 + Duration::from_millis(1100)).expression,
+            Expression::Smug
+        );
+    }
+
+    #[test]
+    fn hush_stops_talking_now() {
+        let t0 = Instant::now();
+        let mut a = Animator::new(t0, 5);
+        a.talk(t0, Duration::from_secs(5));
+        a.hush();
+        assert_eq!(
+            a.pose(t0 + Duration::from_millis(10)).expression,
+            Expression::Smug
+        );
     }
 }

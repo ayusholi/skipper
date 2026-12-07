@@ -82,6 +82,44 @@ pub fn is_drag(start: (f64, f64), now: (f64, f64), scale: f64) -> bool {
     dx.hypot(dy) > DRAG_THRESHOLD_PX
 }
 
+/// Where the speech bubble window goes, and where its tail points.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BubblePlacement {
+    pub x: i32,
+    pub y: i32,
+    /// Tail tip x, relative to the bubble's left edge.
+    pub tail_x: i32,
+    /// True when the bubble sits below the robot and the tail points up.
+    pub tail_up: bool,
+}
+
+/// Put a `bubble`-sized window above-left of the robot's head, tail aimed at the head.
+/// If there's no room above, flip below. Always clamped inside `area`.
+pub fn place_bubble(robot: Rect, bubble: (i32, i32), area: Rect) -> BubblePlacement {
+    let (w, h) = bubble;
+    // Aim at the head's upper-left, near the antenna.
+    let aim_x = robot.x + robot.w * 2 / 5;
+    let above_y = robot.y + robot.h / 5 - h;
+    let tail_up = above_y < area.y;
+    let y = if tail_up {
+        robot.y + robot.h * 4 / 5
+    } else {
+        above_y
+    };
+    // Tail sits near the bubble's right end, so the bubble extends to the left.
+    let x = aim_x - w * 4 / 5;
+    let x = x.clamp(area.x, (area.x + area.w - w).max(area.x));
+    let y = y.clamp(area.y, (area.y + area.h - h).max(area.y));
+    let margin = w / 8;
+    let tail_x = (aim_x - x).clamp(margin, w - margin);
+    BubblePlacement {
+        x,
+        y,
+        tail_x,
+        tail_up,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -193,5 +231,55 @@ mod placement_tests {
             "5 logical px is a drag"
         );
         assert!(is_drag((100.0, 100.0), (100.0, 90.0), 2.0));
+    }
+}
+
+#[cfg(test)]
+mod bubble_tests {
+    use super::*;
+
+    const AREA: Rect = Rect {
+        x: 5254,
+        y: 2310,
+        w: 3322,
+        h: 2096,
+    };
+
+    fn inside(area: Rect, p: &BubblePlacement, size: (i32, i32)) -> bool {
+        area.contains_rect(&Rect::new(p.x, p.y, size.0, size.1))
+    }
+
+    #[test]
+    fn bubble_above_left_by_default() {
+        let robot = Rect::new(8304, 4134, 240, 240); // bottom-right corner
+        let size = (400, 140);
+        let p = place_bubble(robot, size, AREA);
+        assert!(!p.tail_up);
+        assert!(p.x < robot.x, "bubble sits to the left");
+        assert!(
+            p.y + size.1 <= robot.y + robot.h / 4,
+            "bubble sits above the head"
+        );
+        assert!(inside(AREA, &p, size));
+        // Tail tip lands on the robot horizontally.
+        let tip = p.x + p.tail_x;
+        assert!(
+            (robot.x..robot.x + robot.w).contains(&tip),
+            "tail tip {tip}"
+        );
+    }
+
+    #[test]
+    fn bubble_clamped_to_work_area() {
+        let robot = Rect::new(AREA.x, AREA.y, 240, 240); // dragged to top-left
+        let size = (400, 140);
+        let p = place_bubble(robot, size, AREA);
+        assert!(inside(AREA, &p, size), "{p:?}");
+        assert!(
+            p.tail_up,
+            "no room above, so it flips below with the tail up"
+        );
+        assert!(p.y >= robot.y + robot.h / 2);
+        assert!(p.tail_x > 0 && p.tail_x < size.0);
     }
 }

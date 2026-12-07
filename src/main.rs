@@ -1,7 +1,9 @@
 mod animation;
 mod app;
+mod brain;
 mod config;
 mod geometry;
+mod lines;
 mod platform;
 mod render;
 
