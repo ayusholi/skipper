@@ -1,12 +1,18 @@
-//! Minimal text: one system font (fontdue), greedy word wrap, alpha-blended glyphs.
+//! Minimal text: a system font (fontdue), greedy word wrap, alpha-blended glyphs.
 
 use tiny_skia::Pixmap;
 
-/// Fonts tried in order; the last resort asks fontconfig for any sans.
-const FONT_CANDIDATES: [&str; 3] = [
+/// Fonts tried in order; the last resort asks fontconfig.
+const SANS: [&str; 3] = [
     "/usr/share/fonts/truetype/noto/NotoSans-Medium.ttf",
     "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+];
+/// Terminal-style faces for the speech bubble.
+const MONO: [&str; 3] = [
+    "/usr/share/fonts/truetype/ubuntu/UbuntuMono-B.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
 ];
 
 pub struct Text {
@@ -14,17 +20,14 @@ pub struct Text {
 }
 
 impl Text {
+    #[cfg(test)]
     pub fn load_system() -> Option<Text> {
-        let fc = std::process::Command::new("fc-match")
-            .args(["-f", "%{file}", "sans"])
-            .output()
-            .ok()
-            .and_then(|o| String::from_utf8(o.stdout).ok());
-        FONT_CANDIDATES
-            .iter()
-            .map(|p| p.to_string())
-            .chain(fc)
-            .find_map(|path| Text::from_bytes(&std::fs::read(path).ok()?))
+        load_first(&SANS, "sans")
+    }
+
+    /// A monospace font, falling back to any sans.
+    pub fn load_mono() -> Option<Text> {
+        load_first(&MONO, "monospace").or_else(|| load_first(&SANS, "sans"))
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Option<Text> {
@@ -117,6 +120,19 @@ impl Text {
             pen += m.advance_width;
         }
     }
+}
+
+fn load_first(candidates: &[&str], fc_pattern: &str) -> Option<Text> {
+    let fc = std::process::Command::new("fc-match")
+        .args(["-f", "%{file}", fc_pattern])
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok());
+    candidates
+        .iter()
+        .map(|p| p.to_string())
+        .chain(fc)
+        .find_map(|path| Text::from_bytes(&std::fs::read(path).ok()?))
 }
 
 #[cfg(test)]

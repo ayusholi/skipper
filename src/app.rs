@@ -21,7 +21,7 @@ use crate::geometry::{
 };
 use crate::platform::x11::{Presenter, X11};
 use crate::reactions::reaction_for;
-use crate::render::bubble::{self, BubbleLayout, Tail};
+use crate::render::bubble::{self, BubbleLayout, Reveal, Tail};
 use crate::render::robot::{FrameKey, RobotRenderer};
 use crate::render::text::Text;
 use crate::system::SystemEvent;
@@ -124,6 +124,9 @@ struct Bubble {
     overlay: Overlay,
     layout: BubbleLayout,
     placement: BubblePlacement,
+    opened: Instant,
+    /// What's currently drawn (typing progress + cursor).
+    shown: Reveal,
     close_at: Instant,
 }
 
@@ -148,7 +151,7 @@ pub struct App {
 impl App {
     pub fn new(config_path: PathBuf) -> App {
         let config = Config::load_from(&config_path);
-        let text = Text::load_system();
+        let text = Text::load_mono();
         if text.is_none() {
             eprintln!("skipper: no usable font found; speech bubbles are disabled");
         }
@@ -295,23 +298,44 @@ impl App {
         let px = PhysicalSize::new(layout.width, layout.height).into();
         let mut overlay =
             Overlay::create(event_loop, x11, "Skipper says", px, WindowType::Tooltip)?;
-        draw_bubble_into(&mut overlay, text, &layout, placement, scale);
+        let shown = layout.reveal_at(Duration::ZERO);
+        draw_bubble_into(&mut overlay, text, &layout, placement, scale, shown);
         overlay.show(placement.x, placement.y);
 
         let now = Instant::now();
         let chars = line.chars().count() as u32;
+        let typing = layout.typing_time();
         if talk {
-            let flap = (Duration::from_millis(45) * chars).clamp(ms(800), ms(3000));
-            robot.animator.talk(now, flap);
+            // Mouth flaps while the text types out.
+            robot.animator.talk(now, typing.max(ms(600)));
         }
         let read_time = (ms(2500) + Duration::from_millis(55) * chars).clamp(ms(3500), ms(9000));
         self.bubble = Some(Bubble {
             overlay,
             layout,
             placement,
-            close_at: now + read_time,
+            opened: now,
+            shown,
+            close_at: now + typing + read_time,
         });
         Ok(())
+    }
+
+    /// Advance the bubble's typing/cursor; returns when it next needs a redraw.
+    fn type_bubble(&mut self, now: Instant) -> Option<Instant> {
+        let (Some(b), Some(text), Some(robot)) = (self.bubble.as_mut(), &self.text, &self.robot)
+        else {
+            return None;
+        };
+        let elapsed = now.saturating_duration_since(b.opened);
+        let reveal = b.layout.reveal_at(elapsed);
+        if reveal != b.shown {
+            b.shown = reveal;
+            let scale = robot.overlay.window.scale_factor() as f32;
+            draw_bubble_into(&mut b.overlay, text, &b.layout, b.placement, scale, reveal);
+            b.overlay.window.request_redraw();
+        }
+        Some(now + b.layout.next_change(elapsed))
     }
 
     fn close_bubble(&mut self) {
@@ -339,7 +363,14 @@ impl App {
             != (bubble.placement.tail_x, bubble.placement.tail_up)
         {
             let scale = w.scale_factor() as f32;
-            draw_bubble_into(&mut bubble.overlay, text, &bubble.layout, placement, scale);
+            draw_bubble_into(
+                &mut bubble.overlay,
+                text,
+                &bubble.layout,
+                placement,
+                scale,
+                bubble.shown,
+            );
             bubble.overlay.window.request_redraw();
         }
         bubble.placement = placement;
@@ -445,6 +476,7 @@ impl ApplicationHandler<UserEvent> for App {
         if self.bubble.as_ref().is_some_and(|b| now >= b.close_at) {
             self.close_bubble();
         }
+        let bubble_wake = self.type_bubble(now);
         let Some(robot) = self.robot.as_mut() else {
             return;
         };
@@ -462,7 +494,8 @@ impl ApplicationHandler<UserEvent> for App {
             }
             robot.next_frame = robot.animator.next_frame(now);
         }
-        event_loop.set_control_flow(ControlFlow::WaitUntil(robot.next_frame));
+        let wake = bubble_wake.map_or(robot.next_frame, |b| b.min(robot.next_frame));
+        event_loop.set_control_flow(ControlFlow::WaitUntil(wake));
     }
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
@@ -478,12 +511,13 @@ fn draw_bubble_into(
     l: &BubbleLayout,
     p: BubblePlacement,
     scale: f32,
+    reveal: Reveal,
 ) {
     let tail = Tail {
         x: p.tail_x as f32,
         up: p.tail_up,
     };
-    bubble::draw_bubble(&mut o.pixmap, text, l, tail, scale);
+    bubble::draw_bubble(&mut o.pixmap, text, l, tail, scale, reveal);
 }
 
 /// Work area of the monitor the robot is on (primary output as a last resort).
