@@ -17,7 +17,6 @@ pub(crate) const AMBER: Color = rgb(0xff, 0xb2, 0x38);
 pub(crate) const AMBER_HOT: Color = rgb(0xff, 0xe8, 0xb0);
 pub(crate) const ALERT: Color = rgb(0xff, 0x5a, 0x4f);
 pub(crate) const BOLT: Color = rgb(0xff, 0xd2, 0x3f);
-pub(crate) const SWEAT: Color = rgb(0x8f, 0xd3, 0xff);
 
 pub(crate) const fn rgb(r: u8, g: u8, b: u8) -> Color {
     // SAFETY: every component is u8/255, so always within 0.0..=1.0.
@@ -66,12 +65,6 @@ pub(crate) fn stroke(pm: &mut Pixmap, path: &Path, color: Color, width: f32, ts:
         ..Stroke::default()
     };
     pm.stroke_path(path, &paint, &s, ts, None);
-}
-
-/// A stroke with a soft glow underneath, for the face screen.
-pub(crate) fn glow_stroke(pm: &mut Pixmap, path: &Path, width: f32, ts: Transform) {
-    stroke(pm, path, with_alpha(GLOW, 0.2), width + 3.5, ts);
-    stroke(pm, path, GLOW, width, ts);
 }
 
 pub(crate) fn line(x0: f32, y0: f32, x1: f32, y1: f32) -> Path {

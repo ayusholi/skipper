@@ -44,10 +44,11 @@ pub struct FrameKey {
     look: (i32, i32),
     expression: Expression,
     mouth: i32,
+    frame: u8,
 }
 
 /// Everything about a frame except its vertical bob (the blit handles that).
-type SpriteKey = (i32, (i32, i32), i32, Expression, i32);
+type SpriteKey = (i32, (i32, i32), i32, Expression, i32, u8);
 
 impl FrameKey {
     fn sprite(self) -> SpriteKey {
@@ -57,6 +58,7 @@ impl FrameKey {
             self.tread_px,
             self.expression,
             self.mouth,
+            self.frame,
         )
     }
 }
@@ -88,6 +90,7 @@ impl RobotRenderer {
             look: (q(pose.look.0, 10.0), q(pose.look.1, 10.0)),
             expression: pose.expression,
             mouth: q(pose.mouth, 10.0),
+            frame: pose.frame,
         }
     }
 
@@ -102,6 +105,7 @@ impl RobotRenderer {
             tread: key.tread_px as f32 / s,
             expression: key.expression,
             mouth: key.mouth as f32 / 10.0,
+            frame: key.frame,
         }
     }
 

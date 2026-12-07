@@ -19,61 +19,51 @@ pub struct Pose {
     pub expression: Expression,
     /// Mouth openness 0..=1 (used by [`Expression::Talking`]).
     pub mouth: f32,
+    /// Animation frame of the current reaction (advances every [`FRAME_STEP`]).
+    pub frame: u8,
 }
 
-/// Face-screen moods. Each one may redraw the whole screen, not just the eyes.
+/// What the dot-matrix face screen shows. Every face uses at most three items
+/// (two eyes + mouth, or icon(s) + mouth).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Expression {
-    /// Default: one eyebrow cocked, one eye half-lidded, lopsided smirk.
+    /// Default: cocked brow over a wide eye, half-lidded eye, lopsided smirk.
     #[default]
     Smug,
-    /// Saying something: same attitude, mouth flapping.
+    /// Saying something: smug eyes, mouth flapping.
     Talking,
-    /// Charger plugged in: lightning-bolt eyes, big grin.
-    Charged,
-    /// Charger pulled: wide round eyes, little "o" mouth.
-    Startled,
-    /// Battery low: droopy lids, wobbly mouth, sweat drop, low-battery icon.
-    Tired,
-    /// Battery critical: pinprick eyes, zigzag mouth, red battery icon.
-    Panic,
-    /// Good news: ^ ^ eyes and a real smile.
-    Happy,
-    /// Lost the internet: X X eyes, squiggly mouth, crossed-out Wi-Fi.
-    Dizzy,
-    /// Noticed something: smug glance toward a status icon.
-    Notice(Icon),
-}
-
-/// Little status icons drawn in the corner of the face screen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Icon {
-    BatteryFull,
-    Wifi,
+    /// Charger plugged in: bolt eyes charge up, grin.
+    Charging,
+    /// Charger pulled: plug slides out of the socket, shocked "o".
+    Unplugged,
+    /// Battery at 20%: battery icon with a blinking last bar, wobbly mouth.
+    BatteryLow,
+    /// Battery at 10%: empty red battery blinking, zigzag mouth, shaking.
+    BatteryCritical,
+    /// Wi-Fi switched on: arcs light up one by one, smile.
+    WifiOn,
+    /// Wi-Fi switched off: slashed Wi-Fi, flat mouth.
     WifiOff,
-    Bluetooth,
+    /// Bluetooth switched on: rune, smile.
+    BluetoothOn,
+    /// Bluetooth switched off: slashed rune, flat mouth.
     BluetoothOff,
-    Plane,
 }
 
 impl Expression {
     /// Every expression (used by tests and the contact sheet).
     #[cfg(test)]
-    pub const ALL: [Expression; 14] = [
+    pub const ALL: [Expression; 10] = [
         Expression::Smug,
         Expression::Talking,
-        Expression::Charged,
-        Expression::Startled,
-        Expression::Tired,
-        Expression::Panic,
-        Expression::Happy,
-        Expression::Dizzy,
-        Expression::Notice(Icon::BatteryFull),
-        Expression::Notice(Icon::Wifi),
-        Expression::Notice(Icon::WifiOff),
-        Expression::Notice(Icon::Bluetooth),
-        Expression::Notice(Icon::BluetoothOff),
-        Expression::Notice(Icon::Plane),
+        Expression::Charging,
+        Expression::Unplugged,
+        Expression::BatteryLow,
+        Expression::BatteryCritical,
+        Expression::WifiOn,
+        Expression::WifiOff,
+        Expression::BluetoothOn,
+        Expression::BluetoothOff,
     ];
 }
 
@@ -87,6 +77,7 @@ impl Pose {
             tread: 0.0,
             expression: Expression::Smug,
             mouth: 0.0,
+            frame: 0,
         }
     }
 }
@@ -105,14 +96,16 @@ const DOUBLE_GAP: Duration = Duration::from_millis(300);
 /// One blink in this many is a double blink.
 const DOUBLE_ODDS: u32 = 6;
 const FRAME: Duration = Duration::from_millis(33);
-/// Startled hop.
+/// Reaction animation frame length.
+pub const FRAME_STEP: Duration = Duration::from_millis(120);
+const MAX_FRAME: u8 = 63;
+/// Unplugged: a little startled hop.
 const HOP_PX: f32 = 4.0;
 const HOP_S: f32 = 0.4;
-/// Panic shake.
+/// Critical battery: nervous shake at the start of the reaction.
 const SHAKE_PX: f32 = 1.5;
 const SHAKE_HZ: f32 = 9.0;
-const SHAKE_FOR_S: f32 = 0.6;
-const SHAKE_EVERY_S: f32 = 3.0;
+const SHAKE_FOR_S: f32 = 0.8;
 
 /// Idle animation clock: breathing bob plus randomised blinking.
 pub struct Animator {
@@ -126,8 +119,6 @@ pub struct Animator {
     talking: Option<(Instant, Instant)>,
     /// A timed reaction: expression, start, end.
     reaction: Option<(Expression, Instant, Instant)>,
-    /// Lasting mood shown when nothing else is going on (e.g. low battery).
-    mood: Option<Expression>,
 }
 
 impl Animator {
@@ -142,7 +133,6 @@ impl Animator {
             double_pending: false,
             talking: None,
             reaction: None,
-            mood: None,
         }
     }
 
@@ -163,7 +153,7 @@ impl Animator {
 
         let t = now.saturating_duration_since(self.start).as_secs_f32();
         let bob = BOB_PX * (std::f32::consts::TAU * t / BOB_PERIOD_S).sin();
-        // Priority: talking > timed reaction > mood > smug.
+        // Priority: talking > timed reaction > smug.
         let reaction = self.reaction.filter(|(_, _, until)| now < *until);
         let (expression, mouth) = match (self.talking, reaction) {
             (Some((from, until)), _) if now < until => {
@@ -173,22 +163,22 @@ impl Animator {
                 (Expression::Talking, flap)
             }
             (_, Some((e, _, _))) => (e, 0.0),
-            _ => (self.mood.unwrap_or_default(), 0.0),
+            _ => (Expression::Smug, 0.0),
         };
 
         let mut bob = bob;
-        if let Some((Expression::Startled, from, _)) = reaction {
-            // A little hop: up and back down over HOP_S.
-            let t = now.saturating_duration_since(from).as_secs_f32();
-            if t < HOP_S {
+        let mut head = (0.0, 0.0);
+        let mut frame = 0;
+        if let Some((e, from, _)) = reaction
+            && e == expression
+        {
+            let t = now.saturating_duration_since(from);
+            frame = (t.as_millis() / FRAME_STEP.as_millis()).min(MAX_FRAME as u128) as u8;
+            let t = t.as_secs_f32();
+            if e == Expression::Unplugged && t < HOP_S {
                 bob -= HOP_PX * (std::f32::consts::PI * t / HOP_S).sin();
             }
-        }
-        let mut head = (0.0, 0.0);
-        if expression == Expression::Panic {
-            // Nervous shake in short bursts (keeps CPU low between bursts).
-            let t = now.saturating_duration_since(self.start).as_secs_f32();
-            if t % SHAKE_EVERY_S < SHAKE_FOR_S {
+            if e == Expression::BatteryCritical && t < SHAKE_FOR_S {
                 head.0 = SHAKE_PX * (std::f32::consts::TAU * SHAKE_HZ * t).sin();
             }
         }
@@ -198,6 +188,7 @@ impl Animator {
             head,
             expression,
             mouth,
+            frame,
             ..Pose::rest()
         }
     }
@@ -215,10 +206,6 @@ impl Animator {
     /// Show `expression` for `duration` (replaces any running reaction).
     pub fn react(&mut self, now: Instant, expression: Expression, duration: Duration) {
         self.reaction = Some((expression, now, now + duration));
-    }
-
-    pub fn set_mood(&mut self, mood: Option<Expression>) {
-        self.mood = mood;
     }
 
     pub fn next_frame(&self, now: Instant) -> Instant {
@@ -514,37 +501,47 @@ mod reaction_tests {
     use super::*;
 
     #[test]
-    fn talking_beats_reaction_beats_mood() {
+    fn talking_beats_reaction_then_back_to_smug() {
         let t0 = Instant::now();
         let mut a = Animator::new(t0, 9);
-        a.set_mood(Some(Expression::Tired));
-        assert_eq!(a.pose(t0).expression, Expression::Tired);
-        a.react(t0, Expression::Charged, Duration::from_secs(3));
-        assert_eq!(a.pose(t0).expression, Expression::Charged);
+        a.react(t0, Expression::Charging, Duration::from_secs(3));
+        assert_eq!(a.pose(t0).expression, Expression::Charging);
         a.talk(t0, Duration::from_secs(1));
         assert_eq!(a.pose(t0).expression, Expression::Talking);
         let later = t0 + Duration::from_millis(1500);
         assert_eq!(
             a.pose(later).expression,
-            Expression::Charged,
+            Expression::Charging,
             "talking ended"
         );
         let much_later = t0 + Duration::from_secs(4);
         assert_eq!(
             a.pose(much_later).expression,
-            Expression::Tired,
-            "reaction ended, mood stays"
+            Expression::Smug,
+            "reaction ended"
         );
-        a.set_mood(None);
-        assert_eq!(a.pose(much_later).expression, Expression::Smug);
     }
 
     #[test]
-    fn startled_jumps_then_lands() {
+    fn reaction_frames_advance() {
+        let t0 = Instant::now();
+        let mut a = Animator::new(t0, 9);
+        a.react(t0, Expression::WifiOn, Duration::from_secs(3));
+        assert_eq!(a.pose(t0).frame, 0);
+        assert_eq!(a.pose(t0 + FRAME_STEP * 3).frame, 3);
+        assert_eq!(
+            a.pose(t0 + Duration::from_secs(60)).frame,
+            0,
+            "expired reaction: rest"
+        );
+    }
+
+    #[test]
+    fn unplugged_hops_then_lands() {
         let t0 = Instant::now();
         let mut a = Animator::new(t0, 9);
         let calm = a.pose(t0).bob;
-        a.react(t0, Expression::Startled, Duration::from_secs(3));
+        a.react(t0, Expression::Unplugged, Duration::from_secs(3));
         let jump = a.pose(t0 + Duration::from_millis(150)).bob;
         assert!(jump < calm - 2.0, "should hop up: {calm} -> {jump}");
         let landed = a.pose(t0 + Duration::from_secs(1)).bob;
@@ -552,10 +549,10 @@ mod reaction_tests {
     }
 
     #[test]
-    fn panic_shakes() {
+    fn critical_battery_shakes_briefly() {
         let t0 = Instant::now();
         let mut a = Animator::new(t0, 9);
-        a.set_mood(Some(Expression::Panic));
+        a.react(t0, Expression::BatteryCritical, Duration::from_secs(4));
         let xs: Vec<f32> = (0..20)
             .map(|i| a.pose(t0 + Duration::from_millis(i * 20)).head.0)
             .collect();
@@ -563,7 +560,10 @@ mod reaction_tests {
             xs.iter().any(|x| *x > 0.5) && xs.iter().any(|x| *x < -0.5),
             "{xs:?}"
         );
-        a.set_mood(None);
-        assert_eq!(a.pose(t0).head, (0.0, 0.0));
+        assert_eq!(
+            a.pose(t0 + Duration::from_secs(2)).head,
+            (0.0, 0.0),
+            "shake is brief"
+        );
     }
 }

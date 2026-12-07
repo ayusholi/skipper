@@ -29,11 +29,7 @@ fn main() {
     };
 
     let proxy = event_loop.create_proxy();
-    let send = move |snapshot, events| {
-        proxy
-            .send_event(app::UserEvent::System(snapshot, events))
-            .is_ok()
-    };
+    let send = move |events| proxy.send_event(app::UserEvent::System(events)).is_ok();
     if demo {
         eprintln!("skipper: demo mode, cycling through every reaction every 4 s");
         system::spawn_demo(std::time::Duration::from_secs(4), send);

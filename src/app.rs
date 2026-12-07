@@ -20,19 +20,19 @@ use crate::geometry::{
     BubblePlacement, Rect, bottom_right, is_drag, pick_work_area, place_bubble, restore_position,
 };
 use crate::platform::x11::{Presenter, X11};
-use crate::reactions::{mood_expression, reaction_for};
+use crate::reactions::reaction_for;
 use crate::render::bubble::{self, BubbleLayout, Tail};
 use crate::render::robot::{FrameKey, RobotRenderer};
 use crate::render::text::Text;
-use crate::system::{Snapshot, SystemEvent, battery_mood};
+use crate::system::SystemEvent;
 
 type Error = Box<dyn std::error::Error>;
 
 /// Messages from background threads into the UI loop.
 #[derive(Debug)]
 pub enum UserEvent {
-    /// Fresh system state and whatever changed since the last one.
-    System(Snapshot, Vec<SystemEvent>),
+    /// Things that just happened on the system.
+    System(Vec<SystemEvent>),
 }
 
 /// Robot window size in logical px.
@@ -133,9 +133,6 @@ pub struct App {
     bubble: Option<Bubble>,
     brain: Box<dyn Brain>,
     text: Option<Text>,
-    rng: fastrand::Rng,
-    /// Lasting mood from the system (low battery); applied once the robot exists.
-    mood: Option<crate::animation::Expression>,
     modifiers: ModifiersState,
     config_path: PathBuf,
     config: Config,
@@ -161,8 +158,6 @@ impl App {
             bubble: None,
             brain: Box::new(LocalLines::new(seed())),
             text,
-            rng: fastrand::Rng::with_seed(seed()),
-            mood: None,
             modifiers: ModifiersState::default(),
             config_path,
             config,
@@ -200,8 +195,7 @@ impl App {
         overlay.show(x, y);
 
         let now = Instant::now();
-        let mut animator = Animator::new(now, seed());
-        animator.set_mood(self.mood);
+        let animator = Animator::new(now, seed());
         self.robot = Some(Robot {
             overlay,
             animator,
@@ -364,34 +358,23 @@ impl App {
 }
 
 impl App {
-    fn on_system(
-        &mut self,
-        event_loop: &ActiveEventLoop,
-        snapshot: Snapshot,
-        events: Vec<SystemEvent>,
-    ) {
-        self.mood = battery_mood(&snapshot).map(mood_expression);
+    /// Events change the face only; speech is for clicks.
+    fn on_system(&mut self, events: Vec<SystemEvent>) {
         let Some(robot) = self.robot.as_mut() else {
             return;
         };
-        robot.animator.set_mood(self.mood);
         let now = Instant::now();
-        let mut quip = None;
         for event in events {
-            let r = reaction_for(event, &mut self.rng);
+            let r = reaction_for(event);
             robot.animator.react(now, r.expression, r.duration);
-            quip = r.quip.or(quip);
-        }
-        if let Some(line) = quip {
-            self.say(event_loop, &line, false);
         }
     }
 }
 
 impl ApplicationHandler<UserEvent> for App {
-    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
+    fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: UserEvent) {
         match event {
-            UserEvent::System(snapshot, events) => self.on_system(event_loop, snapshot, events),
+            UserEvent::System(events) => self.on_system(events),
         }
     }
 

@@ -63,3 +63,14 @@ A reaction quip replaces any open bubble.
 Fixture sysfs trees in a temp dir for `read_snapshot`; pure `diff` tests for every event,
 suppression and hysteresis; animator priority tests; a renderer test that every expression
 draws something distinct; an ignored contact-sheet PNG test for eyeballing.
+
+## Revision 2 (user feedback, same day)
+- Face screen becomes a **mint dot-matrix display** (32×18 dots, faint unlit dots visible),
+  classic-Mac pixel-art style, for every expression including Smug and Talking.
+- **Max 3 items on screen.** Event faces = icon(s) in the eye zone + a mouth.
+  Accent colours allowed for meaning: bolt yellow, low-battery amber, critical red.
+- Events reduced to: charger connected/disconnected, battery low (20 %) and critical (10 %),
+  Wi-Fi on/off, Bluetooth on/off. Dropped: Wi-Fi link, BT devices, airplane, battery full.
+- **No lasting mood.** Low battery reacts only at the moment it crosses a threshold.
+- Reactions animate frame by frame (bolts charge up, Wi-Fi arcs appear, plug pulls out,
+  battery bar blinks).
