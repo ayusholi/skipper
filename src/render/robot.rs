@@ -42,39 +42,49 @@ const LEFT_EYE: (f32, f32) = (44.0, 59.0);
 const RIGHT_EYE: (f32, f32) = (76.0, 59.0);
 /// How far the smug right eyelid droops (fraction of eye height).
 const RIGHT_LID: f32 = 0.4;
+/// Distance between tread cleats, logical px. The tread pattern repeats every cleat.
+pub const TREAD_SPACING: f32 = 6.0;
+const TREAD_LEFT: f32 = 27.0;
+const TREAD_RIGHT: f32 = 93.0;
+/// Extra sideways sway of the antenna tip relative to the head's own lag.
+const ANTENNA_SWAY: f32 = 0.7;
+/// Max cached sprites (each is one full frame) before the cache is flushed.
+const SPRITE_CACHE_MAX: usize = 32;
 
 /// Reference renderer (tests and previews): draw Skipper into `pm` from scratch.
 #[cfg(test)]
 pub fn draw_robot(pm: &mut Pixmap, pose: &Pose, scale: f32) {
     pm.fill(Color::TRANSPARENT);
     draw_shadow(pm, pose.bob, scale, BlendMode::SourceOver);
-    draw_figure(
-        pm,
-        pose,
-        Transform::from_scale(scale, scale).pre_translate(0.0, pose.bob),
-    );
+    let ts = Transform::from_scale(scale, scale).pre_translate(0.0, pose.bob);
+    draw_figure(pm, pose, ts);
 }
 
-/// What changes on screen between frames: bob in whole physical px,
-/// eye openness in 5% steps, gaze in 10% steps.
+/// What changes on screen between frames: bob, head offset and tread position in
+/// whole physical px, eye openness in 5% steps, gaze in 10% steps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FrameKey {
     bob_px: i32,
+    head_px: (i32, i32),
+    tread_px: i32,
     eye: i32,
     look: (i32, i32),
 }
 
+type SpriteKey = (i32, (i32, i32), i32);
+
 impl FrameKey {
-    fn sprite(self) -> (i32, (i32, i32)) {
-        (self.eye, self.look)
+    fn sprite(self) -> SpriteKey {
+        (self.eye, self.look, self.tread_px)
     }
 }
 
-/// Fast path for the animation loop: the figure is rendered once per eye/gaze state
-/// and then copied at the bob offset, so an idle frame is a shadow plus one blit.
+/// Fast path for the animation loop: when the head is centred, the figure is rendered
+/// once per eye/gaze/tread state and then copied at the bob offset, so an idle frame
+/// is a shadow plus one blit. While the head is swinging we draw from scratch.
 pub struct RobotRenderer {
     scale: f32,
-    sprites: HashMap<(i32, (i32, i32)), Pixmap>,
+    sprites: HashMap<SpriteKey, Pixmap>,
 }
 
 impl RobotRenderer {
@@ -87,10 +97,25 @@ impl RobotRenderer {
 
     pub fn key(&self, pose: &Pose) -> FrameKey {
         let q = |v: f32, steps: f32| (v * steps).round() as i32;
+        let spacing_px = q(TREAD_SPACING, self.scale);
         FrameKey {
             bob_px: q(pose.bob, self.scale),
+            head_px: (q(pose.head.0, self.scale), q(pose.head.1, self.scale)),
+            tread_px: q(pose.tread, self.scale).rem_euclid(spacing_px),
             eye: q(pose.eye_open, 20.0),
             look: (q(pose.look.0, 10.0), q(pose.look.1, 10.0)),
+        }
+    }
+
+    /// The pose this key stands for (everything snapped to what's actually drawn).
+    fn snapped(&self, key: FrameKey) -> Pose {
+        let s = self.scale;
+        Pose {
+            eye_open: key.eye as f32 / 20.0,
+            look: (key.look.0 as f32 / 10.0, key.look.1 as f32 / 10.0),
+            bob: key.bob_px as f32 / s,
+            head: (key.head_px.0 as f32 / s, key.head_px.1 as f32 / s),
+            tread: key.tread_px as f32 / s,
         }
     }
 
@@ -98,14 +123,25 @@ impl RobotRenderer {
     pub fn render(&mut self, pm: &mut Pixmap, pose: &Pose) {
         let key = self.key(pose);
         let scale = self.scale;
+        let snapped = self.snapped(key);
+        if key.head_px != (0, 0) {
+            // Head mid-swing: changes every frame, not worth caching.
+            pm.fill(Color::TRANSPARENT);
+            draw_shadow(pm, snapped.bob, scale, BlendMode::SourceOver);
+            let ts = Transform::from_scale(scale, scale).pre_translate(0.0, snapped.bob);
+            draw_figure(pm, &snapped, ts);
+            return;
+        }
+        if self.sprites.len() >= SPRITE_CACHE_MAX && !self.sprites.contains_key(&key.sprite()) {
+            self.sprites.clear();
+        }
         let sprite = self.sprites.entry(key.sprite()).or_insert_with(|| {
             let mut sp = Pixmap::new(pm.width(), pm.height()).expect("pixmap size is non-zero");
-            let rest = Pose {
-                eye_open: key.eye as f32 / 20.0,
-                look: (key.look.0 as f32 / 10.0, key.look.1 as f32 / 10.0),
+            let unbobbed = Pose {
                 bob: 0.0,
+                ..snapped
             };
-            draw_figure(&mut sp, &rest, Transform::from_scale(scale, scale));
+            draw_figure(&mut sp, &unbobbed, Transform::from_scale(scale, scale));
             sp
         });
         shift_rows(sprite, pm, key.bob_px);
@@ -122,7 +158,7 @@ impl RobotRenderer {
 /// Ground shadow stays put; it grows a little as Skipper sinks toward it.
 fn draw_shadow(pm: &mut Pixmap, bob: f32, scale: f32, blend_mode: BlendMode) {
     let rx = 32.0 + bob;
-    if let Some(r) = tiny_skia::Rect::from_xywh(60.0 - rx, 111.5, rx * 2.0, 6.5)
+    if let Some(r) = tiny_skia::Rect::from_xywh(60.0 - rx, 112.0, rx * 2.0, 6.5)
         && let Some(p) = PathBuilder::from_oval(r)
     {
         let paint = Paint {
@@ -158,13 +194,15 @@ fn shift_rows(src: &Pixmap, dst: &mut Pixmap, dy: i32) {
 }
 
 fn draw_figure(pm: &mut Pixmap, pose: &Pose, ts: Transform) {
-    draw_body(pm, ts);
-    draw_antenna(pm, ts);
-    draw_head(pm, ts);
-    draw_face(pm, pose, ts);
+    draw_body(pm, pose.tread, ts);
+    // Head, antenna and face hang on the springy neck.
+    let head_ts = ts.pre_translate(pose.head.0, pose.head.1);
+    draw_antenna(pm, pose.head.0 * ANTENNA_SWAY, head_ts);
+    draw_head(pm, head_ts);
+    draw_face(pm, pose, head_ts);
 }
 
-fn draw_body(pm: &mut Pixmap, ts: Transform) {
+fn draw_body(pm: &mut Pixmap, tread: f32, ts: Transform) {
     // Torso: a sturdy little box, nearly as wide as the face screen.
     let torso = rrect(29.0, 88.0, 62.0, 24.0, 10.0);
     fill(pm, &torso, vgrad(88.0, 112.0, STEEL_DARK, STEEL_SHADOW), ts);
@@ -179,7 +217,7 @@ fn draw_body(pm: &mut Pixmap, ts: Transform) {
     stroke(pm, &torso, OUTLINE, 2.2, ts);
     // Vent slots.
     for i in 0..3 {
-        let y = 97.0 + i as f32 * 4.5;
+        let y = 94.5 + i as f32 * 3.6;
         stroke(
             pm,
             &line(38.0, y, 52.0, y),
@@ -189,17 +227,44 @@ fn draw_body(pm: &mut Pixmap, ts: Transform) {
         );
     }
     // Status LED.
-    if let Some(p) = PathBuilder::from_circle(79.0, 101.0, 2.8) {
+    if let Some(p) = PathBuilder::from_circle(79.0, 98.0, 2.6) {
         fill(pm, &p, solid(AMBER), ts);
         stroke(pm, &p, with_alpha(OUTLINE, 0.6), 1.0, ts);
     }
+    draw_tread(pm, tread, ts);
     // Neck.
     let neck = rrect(50.0, 84.0, 20.0, 7.0, 2.0);
     fill(pm, &neck, solid(STEEL_SHADOW), ts);
     stroke(pm, &neck, OUTLINE, 1.6, ts);
 }
 
-fn draw_antenna(pm: &mut Pixmap, ts: Transform) {
+/// Rubber tread band along the bottom; cleats scroll with horizontal travel.
+fn draw_tread(pm: &mut Pixmap, tread: f32, ts: Transform) {
+    let (top, h) = (104.0, 9.5);
+    let band = rrect(TREAD_LEFT, top, TREAD_RIGHT - TREAD_LEFT, h, h / 2.0);
+    fill(
+        pm,
+        &band,
+        vgrad(top, top + h, rgb(0x33, 0x3c, 0x48), rgb(0x1e, 0x25, 0x2e)),
+        ts,
+    );
+    // Cleats, fading out where the band curves round at each end.
+    let phase = tread.rem_euclid(TREAD_SPACING);
+    let mut x = TREAD_LEFT + phase - TREAD_SPACING;
+    while x < TREAD_RIGHT {
+        let edge = (x - TREAD_LEFT).min(TREAD_RIGHT - x);
+        let a = ((edge - 2.5) / 5.0).clamp(0.0, 1.0);
+        if a > 0.0 {
+            let cleat = line(x, top + 2.2, x, top + h - 2.2);
+            stroke(pm, &cleat, with_alpha(rgb(0x5a, 0x68, 0x78), a), 2.0, ts);
+        }
+        x += TREAD_SPACING;
+    }
+    stroke(pm, &band, OUTLINE, 2.0, ts);
+}
+
+/// `sway`: extra sideways offset of the bulb (logical px), so the antenna whips.
+fn draw_antenna(pm: &mut Pixmap, sway: f32, ts: Transform) {
     // Base cap.
     let cap = rrect(54.0, 24.0, 12.0, 6.0, 2.0);
     fill(pm, &cap, solid(STEEL_SHADOW), ts);
@@ -207,12 +272,12 @@ fn draw_antenna(pm: &mut Pixmap, ts: Transform) {
     // Slightly bent stalk, like it's been sat on once.
     let mut pb = PathBuilder::new();
     pb.move_to(60.0, 25.0);
-    pb.cubic_to(60.0, 19.0, 66.5, 18.0, 64.5, 13.0);
+    pb.cubic_to(60.0, 19.0, 66.5 + sway * 0.5, 18.0, 64.5 + sway, 13.0);
     if let Some(p) = pb.finish() {
         stroke(pm, &p, OUTLINE, 2.6, ts);
     }
     // Bulb with a warm glow.
-    let (bx, by) = (64.5, 10.5);
+    let (bx, by) = (64.5 + sway, 10.5 + sway.abs() * 0.15);
     if let Some(halo) = PathBuilder::from_circle(bx, by, 8.5) {
         let shader = RadialGradient::new(
             Point::from_xy(bx, by),
@@ -478,7 +543,14 @@ mod tests {
         let path = std::env::var("SKIPPER_PREVIEW").expect("set SKIPPER_PREVIEW");
         let mut pm = Pixmap::new(480, 480).unwrap();
         draw_robot(&mut pm, &Pose::rest(), 4.0);
-        pm.save_png(path).unwrap();
+        pm.save_png(&path).unwrap();
+        let swing = Pose {
+            head: (-6.0, 1.5),
+            tread: 3.0,
+            ..Pose::rest()
+        };
+        draw_robot(&mut pm, &swing, 4.0);
+        pm.save_png(path.replace(".png", "-moving.png")).unwrap();
     }
 
     #[test]
@@ -495,10 +567,23 @@ mod tests {
                 eye_open: 0.3,
                 ..Pose::rest()
             },
+            Pose {
+                tread: 3.2,
+                ..Pose::rest()
+            },
+            Pose {
+                head: (4.3, -1.2),
+                tread: -17.0,
+                bob: 1.0,
+                ..Pose::rest()
+            },
         ] {
+            let px = |v: f32| (v * 2.0).round() / 2.0;
             let snapped = Pose {
-                bob: (pose.bob * 2.0).round() / 2.0,
+                bob: px(pose.bob),
                 eye_open: (pose.eye_open * 20.0).round() / 20.0,
+                head: (px(pose.head.0), px(pose.head.1)),
+                tread: px(pose.tread),
                 ..pose
             };
             let mut direct = Pixmap::new(240, 240).unwrap();
@@ -514,6 +599,44 @@ mod tests {
                 .unwrap();
             assert!(worst <= 3, "cached frame differs by {worst} for {pose:?}");
         }
+    }
+
+    fn render(pose: Pose) -> Pixmap {
+        let mut pm = Pixmap::new(240, 240).unwrap();
+        draw_robot(&mut pm, &pose, 2.0);
+        pm
+    }
+
+    #[test]
+    fn head_offset_moves_head_not_body() {
+        let rest = render(Pose::rest());
+        let moved = render(Pose {
+            head: (5.0, 0.0),
+            ..Pose::rest()
+        });
+        assert_ne!(rest.data(), moved.data(), "head should move");
+        // Torso pixel (logical 34,98) is untouched.
+        assert_eq!(rest.pixel(68, 196), moved.pixel(68, 196));
+    }
+
+    #[test]
+    fn tread_scrolls_and_repeats() {
+        let a = render(Pose::rest());
+        let b = render(Pose {
+            tread: 3.0,
+            ..Pose::rest()
+        });
+        let c = render(Pose {
+            tread: TREAD_SPACING,
+            ..Pose::rest()
+        });
+        let d = render(Pose {
+            tread: -TREAD_SPACING * 7.0,
+            ..Pose::rest()
+        });
+        assert_ne!(a.data(), b.data(), "moving should scroll the tread");
+        assert_eq!(a.data(), c.data(), "one full cleat later looks the same");
+        assert_eq!(a.data(), d.data(), "backwards works too");
     }
 
     #[test]

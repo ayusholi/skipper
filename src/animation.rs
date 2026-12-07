@@ -11,6 +11,10 @@ pub struct Pose {
     pub bob: f32,
     /// Pupil/gaze offset, each axis in -1.0..=1.0.
     pub look: (f32, f32),
+    /// Head (and antenna) offset from the body in logical px, from [`Motion`].
+    pub head: (f32, f32),
+    /// Horizontal distance travelled, logical px; scrolls the tread band.
+    pub tread: f32,
 }
 
 impl Pose {
@@ -19,6 +23,8 @@ impl Pose {
             eye_open: 1.0,
             bob: 0.0,
             look: (0.0, 0.0),
+            head: (0.0, 0.0),
+            tread: 0.0,
         }
     }
 }
@@ -104,6 +110,103 @@ impl Animator {
     }
 }
 
+/// How far the head may trail the body, logical px.
+pub const MAX_HEAD_X: f32 = 6.0;
+pub const MAX_HEAD_Y: f32 = 3.0;
+/// Head spring: ~3.5 Hz, under-damped so it wobbles once or twice.
+const SPRING_HZ: f32 = 3.5;
+const DAMPING_RATIO: f32 = 0.3;
+const SUBSTEP: f32 = 0.004;
+
+/// Physics for being moved around: the head hangs on a springy neck and trails the
+/// body; the tread band remembers how far we've rolled. Positions in logical px.
+pub struct Motion {
+    last: Instant,
+    body: Option<(f32, f32)>,
+    head: (f32, f32),
+    vel: (f32, f32),
+    tread: f32,
+    settled: bool,
+}
+
+impl Motion {
+    pub fn new(now: Instant) -> Motion {
+        Motion {
+            last: now,
+            body: None,
+            head: (0.0, 0.0),
+            vel: (0.0, 0.0),
+            tread: 0.0,
+            settled: true,
+        }
+    }
+
+    /// The window moved to `pos` (logical px, any origin).
+    pub fn on_moved(&mut self, pos: (f32, f32)) {
+        let Some(prev) = self.body.replace(pos) else {
+            self.head = pos; // first sample: just where we start, no jolt
+            return;
+        };
+        self.tread += pos.0 - prev.0;
+        if pos != prev {
+            self.settled = false;
+        }
+    }
+
+    pub fn step(&mut self, now: Instant) {
+        let dt = now
+            .saturating_duration_since(self.last)
+            .as_secs_f32()
+            .min(0.1);
+        self.last = now;
+        let Some(body) = self.body else { return };
+        if self.settled {
+            self.head = body;
+            return;
+        }
+        let w = std::f32::consts::TAU * SPRING_HZ;
+        let (k, c) = (w * w, 2.0 * DAMPING_RATIO * w);
+        let mut left = dt;
+        while left > 0.0 {
+            let h = left.min(SUBSTEP);
+            left -= h;
+            for (b, p, v) in [
+                (body.0, &mut self.head.0, &mut self.vel.0),
+                (body.1, &mut self.head.1, &mut self.vel.1),
+            ] {
+                *v += (k * (b - *p) - c * *v) * h;
+                *p += *v * h;
+            }
+            // The neck only stretches so far.
+            self.head.0 = self.head.0.clamp(body.0 - MAX_HEAD_X, body.0 + MAX_HEAD_X);
+            self.head.1 = self.head.1.clamp(body.1 - MAX_HEAD_Y, body.1 + MAX_HEAD_Y);
+        }
+        let (ox, oy) = (self.head.0 - body.0, self.head.1 - body.1);
+        if ox.hypot(oy) < 0.05 && self.vel.0.hypot(self.vel.1) < 0.5 {
+            self.head = body;
+            self.vel = (0.0, 0.0);
+            self.settled = true;
+        }
+    }
+
+    pub fn head_offset(&self) -> (f32, f32) {
+        match self.body {
+            Some(b) => (self.head.0 - b.0, self.head.1 - b.1),
+            None => (0.0, 0.0),
+        }
+    }
+
+    pub fn tread(&self) -> f32 {
+        self.tread
+    }
+
+    /// Nothing left to animate.
+    #[cfg(test)]
+    pub fn is_settled(&self) -> bool {
+        self.settled
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -170,5 +273,68 @@ mod tests {
         let t0 = Instant::now();
         let a = Animator::new(t0, 1);
         assert_eq!(a.next_frame(t0), t0 + Duration::from_millis(33));
+    }
+}
+
+#[cfg(test)]
+mod motion_tests {
+    use super::*;
+
+    const DT: Duration = Duration::from_millis(33);
+
+    fn run(m: &mut Motion, t: &mut Instant, frames: u32) -> Vec<(f32, f32)> {
+        (0..frames)
+            .map(|_| {
+                *t += DT;
+                m.step(*t);
+                m.head_offset()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn still_window_stays_put() {
+        let mut t = Instant::now();
+        let mut m = Motion::new(t);
+        m.on_moved((500.0, 300.0)); // first sample is just the starting point
+        assert!(run(&mut m, &mut t, 60).iter().all(|o| *o == (0.0, 0.0)));
+        assert!(m.is_settled());
+        assert_eq!(m.tread(), 0.0);
+    }
+
+    #[test]
+    fn head_lags_then_settles() {
+        let mut t = Instant::now();
+        let mut m = Motion::new(t);
+        m.on_moved((500.0, 300.0));
+        m.on_moved((560.0, 300.0)); // yanked 60 px to the right
+        let trace = run(&mut m, &mut t, 120);
+        assert!(
+            trace[0].0 < -1.0,
+            "head should trail behind (left): {:?}",
+            trace[0]
+        );
+        assert!(
+            trace.iter().any(|o| o.0 > 0.2),
+            "should overshoot a little (wobble)"
+        );
+        assert!(
+            trace
+                .iter()
+                .all(|o| o.0.abs() <= MAX_HEAD_X && o.1.abs() <= MAX_HEAD_Y),
+            "offset must stay within limits"
+        );
+        assert_eq!(*trace.last().unwrap(), (0.0, 0.0), "settles back to centre");
+        assert!(m.is_settled());
+    }
+
+    #[test]
+    fn tread_follows_horizontal_travel() {
+        let mut m = Motion::new(Instant::now());
+        m.on_moved((100.0, 100.0));
+        m.on_moved((130.0, 140.0));
+        assert_eq!(m.tread(), 30.0);
+        m.on_moved((120.0, 100.0));
+        assert_eq!(m.tread(), 20.0);
     }
 }

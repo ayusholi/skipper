@@ -13,7 +13,7 @@ use winit::platform::x11::{WindowAttributesExtX11, WindowType};
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::{Window, WindowAttributes, WindowId, WindowLevel};
 
-use crate::animation::{Animator, Pose};
+use crate::animation::{Animator, Motion, Pose};
 use crate::config::{self, Config};
 use crate::geometry::{bottom_right, is_drag, pick_work_area, restore_position};
 use crate::platform::x11::{Presenter, X11};
@@ -31,6 +31,7 @@ struct Robot {
     presenter: Presenter,
     pixmap: Pixmap,
     animator: Animator,
+    motion: Motion,
     next_frame: Instant,
     /// Pose to draw on the next RedrawRequested (also used for Expose repaints).
     pose: Pose,
@@ -166,6 +167,7 @@ impl App {
             presenter,
             pixmap,
             animator: Animator::new(now, seed),
+            motion: Motion::new(now),
             next_frame: now,
             pose: Pose::rest(),
             renderer: RobotRenderer::new(scale as f32),
@@ -205,9 +207,17 @@ impl ApplicationHandler for App {
             WindowEvent::ModifiersChanged(m) => self.modifiers = m.state(),
             WindowEvent::CursorMoved { position, .. } => self.on_cursor((position.x, position.y)),
             WindowEvent::MouseInput { button, state, .. } => self.on_mouse(button, state),
-            WindowEvent::Moved(p) if self.moved_by_user => {
-                self.config.position = Some((p.x, p.y));
-                self.save_due = Some(Instant::now() + SAVE_DELAY);
+            WindowEvent::Moved(p) => {
+                if let Some(robot) = self.robot.as_mut() {
+                    let s = robot.window.scale_factor();
+                    robot
+                        .motion
+                        .on_moved(((p.x as f64 / s) as f32, (p.y as f64 / s) as f32));
+                }
+                if self.moved_by_user {
+                    self.config.position = Some((p.x, p.y));
+                    self.save_due = Some(Instant::now() + SAVE_DELAY);
+                }
             }
             WindowEvent::KeyboardInput {
                 event:
@@ -232,7 +242,12 @@ impl ApplicationHandler for App {
             return;
         };
         if now >= robot.next_frame {
-            robot.pose = robot.animator.pose(now);
+            robot.motion.step(now);
+            robot.pose = Pose {
+                head: robot.motion.head_offset(),
+                tread: robot.motion.tread(),
+                ..robot.animator.pose(now)
+            };
             if robot.drawn_key != Some(robot.renderer.key(&robot.pose)) {
                 robot.window.request_redraw();
             }
