@@ -261,6 +261,51 @@ pub fn spawn_watcher(
         .expect("spawn system watcher thread");
 }
 
+/// Demo mode: play every event in turn (with a matching snapshot so moods show too).
+pub fn spawn_demo(
+    every: Duration,
+    mut send: impl FnMut(Snapshot, Vec<SystemEvent>) -> bool + Send + 'static,
+) {
+    use SystemEvent::*;
+    let script = [
+        ChargerConnected,
+        BatteryFull,
+        ChargerDisconnected,
+        WifiDisconnected,
+        WifiConnected,
+        WifiRadioOff,
+        WifiRadioOn,
+        BluetoothDeviceConnected,
+        BluetoothOff,
+        BluetoothOn,
+        AirplaneOn,
+        AirplaneOff,
+        BatteryLow(18),
+        BatteryCritical(7),
+    ];
+    std::thread::Builder::new()
+        .name("skipper-demo".into())
+        .spawn(move || {
+            for event in script.iter().cycle() {
+                let battery = match event {
+                    BatteryLow(n) | BatteryCritical(n) => *n,
+                    _ => 80,
+                };
+                let snap = Snapshot {
+                    battery: Some(battery),
+                    on_power: Some(false),
+                    ..Snapshot::default()
+                };
+                eprintln!("skipper demo: {event:?}");
+                if !send(snap, vec![*event]) {
+                    return;
+                }
+                std::thread::sleep(every);
+            }
+        })
+        .expect("spawn demo thread");
+}
+
 fn read(path: &Path) -> Option<String> {
     fs::read_to_string(path).ok().map(|s| s.trim().to_string())
 }

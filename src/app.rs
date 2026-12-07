@@ -20,11 +20,20 @@ use crate::geometry::{
     BubblePlacement, Rect, bottom_right, is_drag, pick_work_area, place_bubble, restore_position,
 };
 use crate::platform::x11::{Presenter, X11};
+use crate::reactions::{mood_expression, reaction_for};
 use crate::render::bubble::{self, BubbleLayout, Tail};
 use crate::render::robot::{FrameKey, RobotRenderer};
 use crate::render::text::Text;
+use crate::system::{Snapshot, SystemEvent, battery_mood};
 
 type Error = Box<dyn std::error::Error>;
+
+/// Messages from background threads into the UI loop.
+#[derive(Debug)]
+pub enum UserEvent {
+    /// Fresh system state and whatever changed since the last one.
+    System(Snapshot, Vec<SystemEvent>),
+}
 
 /// Robot window size in logical px.
 const ROBOT_SIZE: f64 = 120.0;
@@ -124,6 +133,9 @@ pub struct App {
     bubble: Option<Bubble>,
     brain: Box<dyn Brain>,
     text: Option<Text>,
+    rng: fastrand::Rng,
+    /// Lasting mood from the system (low battery); applied once the robot exists.
+    mood: Option<crate::animation::Expression>,
     modifiers: ModifiersState,
     config_path: PathBuf,
     config: Config,
@@ -149,6 +161,8 @@ impl App {
             bubble: None,
             brain: Box::new(LocalLines::new(seed())),
             text,
+            rng: fastrand::Rng::with_seed(seed()),
+            mood: None,
             modifiers: ModifiersState::default(),
             config_path,
             config,
@@ -186,9 +200,11 @@ impl App {
         overlay.show(x, y);
 
         let now = Instant::now();
+        let mut animator = Animator::new(now, seed());
+        animator.set_mood(self.mood);
         self.robot = Some(Robot {
             overlay,
-            animator: Animator::new(now, seed()),
+            animator,
             motion: Motion::new(now),
             next_frame: now,
             pose: Pose::rest(),
@@ -254,18 +270,31 @@ impl App {
     fn toggle_bubble(&mut self, event_loop: &ActiveEventLoop) {
         if self.bubble.is_some() {
             self.close_bubble();
-        } else if let Err(e) = self.open_bubble(event_loop) {
+        } else {
+            let line = self.brain.on_click();
+            self.say(event_loop, &line, true);
+        }
+    }
+
+    /// Show `line` in a bubble (replacing any open one). `talk` flaps the mouth.
+    fn say(&mut self, event_loop: &ActiveEventLoop, line: &str, talk: bool) {
+        self.bubble = None;
+        if let Err(e) = self.open_bubble(event_loop, line, talk) {
             eprintln!("skipper: couldn't open speech bubble: {e}");
         }
     }
 
-    fn open_bubble(&mut self, event_loop: &ActiveEventLoop) -> Result<(), Error> {
+    fn open_bubble(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        line: &str,
+        talk: bool,
+    ) -> Result<(), Error> {
         let (Some(x11), Some(robot), Some(text)) = (&self.x11, &mut self.robot, &self.text) else {
             return Ok(());
         };
-        let line = self.brain.on_click();
         let scale = robot.overlay.window.scale_factor() as f32;
-        let layout = bubble::layout(text, &line, scale);
+        let layout = bubble::layout(text, line, scale);
         let size = (layout.width as i32, layout.height as i32);
         let placement = place_bubble(robot.overlay.rect(), size, robot_area(x11, robot));
 
@@ -277,10 +306,10 @@ impl App {
 
         let now = Instant::now();
         let chars = line.chars().count() as u32;
-        robot.animator.talk(
-            now,
-            (Duration::from_millis(45) * chars).clamp(ms(800), ms(3000)),
-        );
+        if talk {
+            let flap = (Duration::from_millis(45) * chars).clamp(ms(800), ms(3000));
+            robot.animator.talk(now, flap);
+        }
         let read_time = (ms(2500) + Duration::from_millis(55) * chars).clamp(ms(3500), ms(9000));
         self.bubble = Some(Bubble {
             overlay,
@@ -334,7 +363,38 @@ impl App {
     }
 }
 
-impl ApplicationHandler for App {
+impl App {
+    fn on_system(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        snapshot: Snapshot,
+        events: Vec<SystemEvent>,
+    ) {
+        self.mood = battery_mood(&snapshot).map(mood_expression);
+        let Some(robot) = self.robot.as_mut() else {
+            return;
+        };
+        robot.animator.set_mood(self.mood);
+        let now = Instant::now();
+        let mut quip = None;
+        for event in events {
+            let r = reaction_for(event, &mut self.rng);
+            robot.animator.react(now, r.expression, r.duration);
+            quip = r.quip.or(quip);
+        }
+        if let Some(line) = quip {
+            self.say(event_loop, &line, false);
+        }
+    }
+}
+
+impl ApplicationHandler<UserEvent> for App {
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
+        match event {
+            UserEvent::System(snapshot, events) => self.on_system(event_loop, snapshot, events),
+        }
+    }
+
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.robot.is_some() {
             return;
@@ -407,10 +467,12 @@ impl ApplicationHandler for App {
         };
         if now >= robot.next_frame {
             robot.motion.step(now);
+            let base = robot.animator.pose(now);
+            let lag = robot.motion.head_offset();
             robot.pose = Pose {
-                head: robot.motion.head_offset(),
+                head: (base.head.0 + lag.0, base.head.1 + lag.1),
                 tread: robot.motion.tread(),
-                ..robot.animator.pose(now)
+                ..base
             };
             if robot.drawn_key != Some(robot.renderer.key(&robot.pose)) {
                 robot.overlay.window.request_redraw();

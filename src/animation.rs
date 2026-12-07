@@ -57,7 +57,8 @@ pub enum Icon {
 }
 
 impl Expression {
-    /// Every expression, for demo mode and tests.
+    /// Every expression (used by tests and the contact sheet).
+    #[cfg(test)]
     pub const ALL: [Expression; 14] = [
         Expression::Smug,
         Expression::Talking,
