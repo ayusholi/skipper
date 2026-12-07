@@ -11,6 +11,8 @@ pub struct Config {
     /// 0 = plain and polite, 3 = full commander.
     pub sass_level: u8,
     pub sound_enabled: bool,
+    /// Silence everything except the user's own reminders.
+    pub stand_down: bool,
     pub break_after_minutes: u32,
     pub app_idle_minutes: u32,
     pub app_min_memory_mb: u32,
@@ -25,6 +27,7 @@ impl Default for Config {
         Config {
             sass_level: 2,
             sound_enabled: true,
+            stand_down: false,
             break_after_minutes: 50,
             app_idle_minutes: 20,
             app_min_memory_mb: 300,
@@ -59,6 +62,17 @@ impl Default for QuietHours {
 pub struct TimeOfDay {
     pub hour: u8,
     pub minute: u8,
+}
+
+impl TimeOfDay {
+    /// The wall clock in the system's time zone.
+    pub fn local_now() -> TimeOfDay {
+        let now = jiff::ZonedDateTime::now();
+        TimeOfDay {
+            hour: now.hour() as u8,
+            minute: now.minute() as u8,
+        }
+    }
 }
 
 impl TryFrom<String> for TimeOfDay {
@@ -139,12 +153,22 @@ impl Config {
     }
 }
 
-/// Remember the robot's position. Re-reads the file first so edits made while
-/// Skipper was running survive, and refuses to overwrite a file it can't parse.
-pub fn save_position(path: &Path, position: (i32, i32)) -> std::io::Result<()> {
+/// Change one setting. Re-reads the file first so edits made while Skipper was
+/// running survive, and refuses to overwrite a file it can't parse.
+fn update(path: &Path, change: impl FnOnce(&mut Config)) -> std::io::Result<()> {
     let mut config = Config::read(path)?;
-    config.position = Some(position);
+    change(&mut config);
     config.save_to(path)
+}
+
+/// Remember the robot's position.
+pub fn save_position(path: &Path, position: (i32, i32)) -> std::io::Result<()> {
+    update(path, |c| c.position = Some(position))
+}
+
+/// Remember the stand-down switch, as carefully as the position.
+pub fn save_stand_down(path: &Path, on: bool) -> std::io::Result<()> {
+    update(path, |c| c.stand_down = on)
 }
 
 /// `~/.config/skipper/config.toml` (respects `$XDG_CONFIG_HOME`).
@@ -232,6 +256,7 @@ mod tests {
         for key in [
             "sass_level",
             "sound_enabled",
+            "stand_down",
             "break_after_minutes",
             "app_idle_minutes",
             "app_min_memory_mb",
@@ -274,6 +299,24 @@ mod tests {
         save_position(&path, (5, 6)).unwrap();
         let c = Config::load_from(&path);
         assert_eq!((c.sass_level, c.position), (0, Some((5, 6))));
+    }
+
+    #[test]
+    fn stand_down_is_off_by_default_and_survives_a_restart() {
+        let path = temp_file("stand-down");
+        write(&path, "sass_level = 0\n");
+        assert!(!Config::load_from(&path).stand_down);
+        save_stand_down(&path, true).unwrap();
+        let c = Config::load_from(&path);
+        assert_eq!((c.stand_down, c.sass_level), (true, 0));
+        save_stand_down(&path, false).unwrap();
+        assert!(!Config::load_from(&path).stand_down);
+    }
+
+    #[test]
+    fn local_now_is_a_real_time() {
+        let now = TimeOfDay::local_now();
+        assert!(now.hour < 24 && now.minute < 60);
     }
 
     #[test]

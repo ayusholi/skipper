@@ -21,7 +21,7 @@ backend, so XWayland must be available (it is by default on Ubuntu).
 
 | Action | What happens |
 | --- | --- |
-| Left-click Skipper | He says something (click again, or click the bubble, to dismiss) |
+| Left-click Skipper | He says something (click him again to dismiss; click the bubble to pin it) |
 | Drag Skipper | Move him; his position is remembered |
 | Right-click Skipper | Menu: **Say something** / **Quit Skipper** |
 | `Esc` | Close the menu or speech bubble |
@@ -43,6 +43,14 @@ These are read from `/sys/class` every 2 seconds, which costs almost no CPU.
 `~/.config/skipper/config.toml` stores the window position. Delete it to send Skipper
 back to the default corner. A corrupt file is ignored, and Skipper starts with defaults.
 
+- `sass_level` (0-3): 0 is plain and polite, 3 is full commander.
+- `[quiet_hours]` `start` / `end`: Skipper sleeps and says nothing, except reminders you
+  set yourself. Equal times switch quiet hours off. This also overrides `--demo-moods`.
+- `stand_down`: the same silence, at any hour, until you turn it off.
+
+Settings are read at startup. His lines live in `assets/quips.toml` and are built into
+the binary.
+
 ## Known GNOME quirks
 
 - Fullscreen apps and videos cover him. That's GNOME's stacking rule for "always on top".
@@ -59,7 +67,7 @@ src/app.rs          windows, input, animation loop
 src/animation.rs    blink, bob, talking, reactions, head-lag physics
 src/system.rs       sysfs snapshot + event detection
 src/reactions.rs    event -> face
-src/brain.rs        what he says (swappable for an LLM later)
+src/voice/          what he says: quip bank, line picker, when to stay silent
 src/render/         robot, dot-matrix face, speech bubble, menu, text
 src/platform/x11.rs EWMH hints, work areas, pixel upload
 ```

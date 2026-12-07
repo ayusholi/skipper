@@ -11,14 +11,14 @@ use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
 use winit::platform::x11::WindowType;
 use winit::window::WindowId;
 
-use crate::config::{self, Config};
+use crate::config::{self, Config, TimeOfDay};
 use crate::render::animation::{Animator, Expression, Motion, Pose};
 use crate::render::bubble::{self, BubbleLayout, Lifetime, Reveal, Tail};
 use crate::render::menu::{self, ITEMS, MenuItem};
 use crate::render::reactions::reaction_for;
 use crate::render::robot::{FrameKey, RobotRenderer};
 use crate::render::text::Text;
-use crate::voice::brain::{Brain, LocalLines};
+use crate::voice::{Event, Voice};
 use crate::watch::system::SystemEvent;
 use crate::window::geometry::{
     BubblePlacement, Rect, area_for, clamp_to_screen, is_drag, place_bubble, place_menu,
@@ -46,6 +46,8 @@ const ROBOT_SIZE: f64 = 120.0;
 const DRAG_STEP: Duration = Duration::from_millis(16);
 /// A menu the pointer never visits closes itself after this long.
 const MENU_UNTOUCHED: Duration = Duration::from_secs(5);
+/// How often to look at the clock for the start and end of quiet hours.
+const QUIET_CHECK: Duration = Duration::from_secs(5);
 
 struct Robot {
     overlay: Overlay,
@@ -84,7 +86,10 @@ pub struct App {
     robot: Option<Robot>,
     bubble: Option<Bubble>,
     menu: Option<Menu>,
-    brain: Box<dyn Brain>,
+    voice: Voice,
+    /// The mood to show outside quiet hours.
+    mood: Expression,
+    next_quiet_check: Instant,
     text: Option<Text>,
     modifiers: ModifiersState,
     config_path: PathBuf,
@@ -105,12 +110,20 @@ impl App {
         if text.is_none() {
             log!("no usable font found; speech bubbles are disabled");
         }
+        let voice = Voice::new(
+            config.sass_level,
+            config.quiet_hours.clone(),
+            config.stand_down,
+            seed(),
+        );
         App {
             x11: None,
             robot: None,
             bubble: None,
             menu: None,
-            brain: Box::new(LocalLines::new(seed())),
+            voice,
+            mood: Expression::Idle,
+            next_quiet_check: Instant::now(),
             text,
             modifiers: ModifiersState::default(),
             config_path,
@@ -345,10 +358,7 @@ impl App {
                 let choice = m.hovered.map(|i| ITEMS[i].0);
                 self.menu = None;
                 match choice {
-                    Some(MenuItem::Talk) => {
-                        let line = self.brain.on_click();
-                        self.say(event_loop, &line, true);
-                    }
+                    Some(MenuItem::Talk) => self.speak(event_loop, Event::Click, &[]),
                     Some(MenuItem::Quit) => event_loop.exit(),
                     None => {}
                 }
@@ -382,8 +392,43 @@ impl App {
         if self.bubble.is_some() {
             self.close_bubble();
         } else {
-            let line = self.brain.on_click();
+            self.speak(event_loop, Event::Click, &[]);
+        }
+    }
+
+    /// Say something about `event`, unless Skipper is meant to be silent.
+    fn speak(&mut self, event_loop: &ActiveEventLoop, event: Event, vars: &[(&str, &str)]) {
+        if let Some(line) = self.voice.line(event, TimeOfDay::local_now(), vars) {
             self.say(event_loop, &line, true);
+        }
+    }
+
+    // ---- quiet -----------------------------------------------------------------
+
+    /// Silence everything but the user's own reminders until switched off again.
+    #[allow(dead_code)] // The tray menu will call this.
+    fn set_stand_down(&mut self, event_loop: &ActiveEventLoop, on: bool) {
+        if on {
+            // Acknowledge first; once it's on, this line would be silenced too.
+            self.speak(event_loop, Event::QuietModeOn, &[]);
+        }
+        self.voice.set_stand_down(on);
+        self.config.stand_down = on;
+        if let Err(e) = config::save_stand_down(&self.config_path, on) {
+            log!("couldn't save {}: {e}", self.config_path.display());
+        }
+    }
+
+    /// Asleep during quiet hours, otherwise the usual mood.
+    fn apply_mood(&mut self, now: Instant) {
+        let quiet = self.voice.is_quiet(TimeOfDay::local_now());
+        if let Some(robot) = self.robot.as_mut() {
+            let mood = if quiet {
+                Expression::Sleeping
+            } else {
+                self.mood
+            };
+            robot.animator.set_mood(now, mood);
         }
     }
 
@@ -520,9 +565,8 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::System(events) => self.on_system(events),
             UserEvent::Fullscreen(on) => self.set_hidden(on),
             UserEvent::Mood(mood) => {
-                if let Some(robot) = self.robot.as_mut() {
-                    robot.animator.set_mood(Instant::now(), mood);
-                }
+                self.mood = mood;
+                self.apply_mood(Instant::now());
             }
         }
     }
@@ -607,6 +651,10 @@ impl ApplicationHandler<UserEvent> for App {
             _ => None,
         };
         let bubble_wake = self.type_bubble(now);
+        if now >= self.next_quiet_check {
+            self.next_quiet_check = now + QUIET_CHECK;
+            self.apply_mood(now);
+        }
         let Some(robot) = self.robot.as_mut() else {
             return;
         };
