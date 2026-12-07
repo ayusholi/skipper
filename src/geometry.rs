@@ -22,7 +22,6 @@ impl Rect {
     }
 
     /// True if `other` lies entirely inside `self`.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used from milestone 4 on"))]
     pub fn contains_rect(&self, other: &Rect) -> bool {
         other.x >= self.x
             && other.y >= self.y
@@ -52,6 +51,35 @@ pub fn pick_work_area(areas: &[Rect], primary_output: Rect) -> Rect {
 /// Top-left position for a `w`×`h` window in the bottom-right corner of `area`.
 pub fn bottom_right(area: Rect, w: i32, h: i32, margin: i32) -> (i32, i32) {
     (area.x + area.w - w - margin, area.y + area.h - h - margin)
+}
+
+/// The saved position if the whole window fits inside one work area, else `fallback`.
+/// Protects against a monitor that was unplugged or rearranged since last run.
+pub fn restore_position(
+    saved: Option<(i32, i32)>,
+    size: (i32, i32),
+    areas: &[Rect],
+    fallback: (i32, i32),
+) -> (i32, i32) {
+    match saved {
+        Some((x, y))
+            if areas
+                .iter()
+                .any(|a| a.contains_rect(&Rect::new(x, y, size.0, size.1))) =>
+        {
+            (x, y)
+        }
+        _ => fallback,
+    }
+}
+
+/// Pointer travel (logical px) before a press becomes a drag instead of a click.
+pub const DRAG_THRESHOLD_PX: f64 = 4.0;
+
+/// Positions are physical px; `scale` = physical px per logical px.
+pub fn is_drag(start: (f64, f64), now: (f64, f64), scale: f64) -> bool {
+    let (dx, dy) = ((now.0 - start.0) / scale, (now.1 - start.1) / scale);
+    dx.hypot(dy) > DRAG_THRESHOLD_PX
 }
 
 #[cfg(test)]
@@ -114,5 +142,56 @@ mod tests {
         };
         assert!(LAPTOP_AREA.contains_rect(&inner));
         assert!(!EXTERNAL_AREA.contains_rect(&inner));
+    }
+}
+
+#[cfg(test)]
+mod placement_tests {
+    use super::*;
+
+    const LAPTOP_AREA: Rect = Rect {
+        x: 5254,
+        y: 2310,
+        w: 3322,
+        h: 2096,
+    };
+    const FALLBACK: (i32, i32) = (8304, 4134);
+
+    #[test]
+    fn restore_rejects_offscreen_position() {
+        assert_eq!(
+            restore_position(Some((100, 100)), (240, 240), &[LAPTOP_AREA], FALLBACK),
+            FALLBACK
+        );
+        // Partly off the edge is also rejected.
+        assert_eq!(
+            restore_position(Some((8500, 4000)), (240, 240), &[LAPTOP_AREA], FALLBACK),
+            FALLBACK
+        );
+        assert_eq!(
+            restore_position(None, (240, 240), &[LAPTOP_AREA], FALLBACK),
+            FALLBACK
+        );
+    }
+
+    #[test]
+    fn restore_accepts_onscreen_position() {
+        assert_eq!(
+            restore_position(Some((6000, 3000)), (240, 240), &[LAPTOP_AREA], FALLBACK),
+            (6000, 3000)
+        );
+    }
+
+    #[test]
+    fn small_motion_is_click() {
+        assert!(
+            !is_drag((100.0, 100.0), (106.0, 100.0), 2.0),
+            "3 logical px is still a click"
+        );
+        assert!(
+            is_drag((100.0, 100.0), (110.0, 100.0), 2.0),
+            "5 logical px is a drag"
+        );
+        assert!(is_drag((100.0, 100.0), (100.0, 90.0), 2.0));
     }
 }

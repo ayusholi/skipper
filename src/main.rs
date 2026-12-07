@@ -1,5 +1,6 @@
 mod animation;
 mod app;
+mod config;
 mod geometry;
 mod platform;
 mod render;
@@ -17,7 +18,7 @@ fn main() {
             std::process::exit(1);
         }
     };
-    if let Err(e) = event_loop.run_app(&mut app::App::default()) {
+    if let Err(e) = event_loop.run_app(&mut app::App::with_default_config()) {
         eprintln!("skipper: event loop error: {e}");
         std::process::exit(1);
     }
