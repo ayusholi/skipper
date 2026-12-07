@@ -29,6 +29,51 @@ pub enum Expression {
     Smug,
     /// Saying something: same attitude, mouth flapping.
     Talking,
+    /// Charger plugged in: lightning-bolt eyes, big grin.
+    Charged,
+    /// Charger pulled: wide round eyes, little "o" mouth.
+    Startled,
+    /// Battery low: droopy lids, wobbly mouth, sweat drop, low-battery icon.
+    Tired,
+    /// Battery critical: pinprick eyes, zigzag mouth, red battery icon.
+    Panic,
+    /// Good news: ^ ^ eyes and a real smile.
+    Happy,
+    /// Lost the internet: X X eyes, squiggly mouth, crossed-out Wi-Fi.
+    Dizzy,
+    /// Noticed something: smug glance toward a status icon.
+    Notice(Icon),
+}
+
+/// Little status icons drawn in the corner of the face screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Icon {
+    BatteryFull,
+    Wifi,
+    WifiOff,
+    Bluetooth,
+    BluetoothOff,
+    Plane,
+}
+
+impl Expression {
+    /// Every expression, for demo mode and tests.
+    pub const ALL: [Expression; 14] = [
+        Expression::Smug,
+        Expression::Talking,
+        Expression::Charged,
+        Expression::Startled,
+        Expression::Tired,
+        Expression::Panic,
+        Expression::Happy,
+        Expression::Dizzy,
+        Expression::Notice(Icon::BatteryFull),
+        Expression::Notice(Icon::Wifi),
+        Expression::Notice(Icon::WifiOff),
+        Expression::Notice(Icon::Bluetooth),
+        Expression::Notice(Icon::BluetoothOff),
+        Expression::Notice(Icon::Plane),
+    ];
 }
 
 impl Pose {

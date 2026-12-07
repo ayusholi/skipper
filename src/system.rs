@@ -528,6 +528,9 @@ mod live {
     #[test]
     #[ignore]
     fn live_snapshot() {
-        eprintln!("{:#?}", super::read_snapshot(std::path::Path::new("/sys/class")));
+        eprintln!(
+            "{:#?}",
+            super::read_snapshot(std::path::Path::new("/sys/class"))
+        );
     }
 }
