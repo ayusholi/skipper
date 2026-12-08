@@ -2,8 +2,141 @@
 
 use std::time::{Duration, Instant};
 
-use crate::render::arm::{Side, tap_point};
+use winit::event_loop::ActiveEventLoop;
+
+use crate::render::arm::{Move, Side, tap_point};
+use crate::render::bubble::Lifetime;
+use crate::sound::Cue;
+use crate::window::flight::{Flight, Phase};
 use crate::window::geometry::{Rect, clamp_to_screen};
+
+use super::{App, robot_area};
+
+/// How long he stays by the user before going home.
+const STAY: Duration = Duration::from_secs(10);
+/// Frame length in flight.
+const STEP: Duration = Duration::from_millis(16);
+
+/// Over by the user, or on the way there or back.
+pub(super) struct Visit {
+    flight: Flight,
+    phase: Phase,
+    side: Side,
+    text: String,
+}
+
+/// Why a nudge can't be acted on right now, if it can't.
+fn visit_skipped(
+    hidden: bool,
+    silenced: bool,
+    busy: bool,
+    dragging: bool,
+    asking: bool,
+) -> Option<&'static str> {
+    [
+        (hidden, "something is fullscreen"),
+        (silenced, "he's quiet"),
+        (busy, "he's already out"),
+        (dragging, "he's being dragged"),
+        (asking, "a question is up"),
+    ]
+    .into_iter()
+    .find_map(|(yes, why)| yes.then_some(why))
+}
+
+impl App {
+    /// The brain says unseen mail is worth a visit: fly over and tap.
+    pub(super) fn start_visit(&mut self, text: String) {
+        let busy = self.trip.is_some() || self.visit.is_some();
+        let asking = self.showing_question();
+        if let Some(why) = visit_skipped(
+            self.hidden,
+            self.silenced(),
+            busy,
+            self.drag.is_some(),
+            asking,
+        ) {
+            return log!("not nudging: {why}");
+        }
+        let (Some(x11), Some(robot)) = (&self.x11, &self.robot) else {
+            return;
+        };
+        let now = Instant::now();
+        let size = robot.overlay.window.inner_size();
+        let size = (size.width as i32, size.height as i32);
+        let scale = robot.overlay.window.scale_factor() as f32;
+        let pointer = self.pointer.known(now, self.last_idle);
+        if pointer.is_none() {
+            log!("pointer position unknown: nudging from the bottom of the screen");
+        }
+        let (target, side) = nudge_spot(
+            pointer,
+            size,
+            scale,
+            robot_area(x11, robot),
+            &x11.monitors(),
+        );
+        self.menu = None;
+        self.press = None;
+        self.clicks.cancel();
+        self.visit = Some(Visit {
+            flight: Flight::staying(now, robot.at, target, STAY),
+            phase: Phase::Out,
+            side,
+            text,
+        });
+        self.beep(Cue::Flying);
+    }
+
+    /// Clicked while visiting: head home (the click still counts as a click).
+    pub(super) fn end_visit(&mut self) {
+        if let Some(visit) = self.visit.as_mut() {
+            visit.flight.come_home(Instant::now());
+        }
+    }
+
+    /// Move the robot along. Returns when it next needs attention.
+    pub(super) fn advance_visit(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        now: Instant,
+    ) -> Option<Instant> {
+        let visit = self.visit.as_ref()?;
+        let (flight, was, side) = (visit.flight, visit.phase, visit.side);
+        let frame = if self.hidden {
+            // Fullscreen came up: go straight home, no show.
+            flight.frame(now + Duration::from_secs(3600))
+        } else {
+            flight.frame(now)
+        };
+        if let Some(robot) = self.robot.as_mut() {
+            robot.at = frame.at;
+            robot.overlay.move_to(frame.at.0, frame.at.1);
+            robot.tilt = frame.tilt;
+            robot.drawn_key = None;
+        }
+        if was == Phase::Out && frame.phase == Phase::Press {
+            self.gesture(Move::Tap, side, true);
+            let text = self
+                .visit
+                .as_ref()
+                .map(|v| v.text.clone())
+                .unwrap_or_default();
+            self.say(event_loop, &text, true);
+            if let Some(bubble) = self.bubble.as_mut() {
+                bubble.life = Lifetime::lasting(now, STAY);
+            }
+        }
+        if frame.phase == Phase::Done {
+            self.visit = None;
+            return None;
+        }
+        if let Some(visit) = self.visit.as_mut() {
+            visit.phase = frame.phase;
+        }
+        Some(now + STEP)
+    }
+}
 
 /// Unmoved this long while input is going on: the pointer is over a window
 /// XWayland can't see, so where it says the pointer is can't be trusted.
@@ -73,6 +206,15 @@ pub(super) fn nudge_spot(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn any_one_reason_skips_the_visit() {
+        assert_eq!(visit_skipped(false, false, false, false, false), None);
+        for i in 0..5 {
+            let f = |n| i == n;
+            assert!(visit_skipped(f(0), f(1), f(2), f(3), f(4)).is_some(), "{i}");
+        }
+    }
 
     #[test]
     fn stale_pointer_is_unknown() {

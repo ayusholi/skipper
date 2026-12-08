@@ -166,6 +166,12 @@ pub struct App {
     presence: Presence,
     /// Flying out to close a window.
     trip: Option<Trip>,
+    /// Flying over to tap the user about mail.
+    visit: Option<nudge::Visit>,
+    /// Where the pointer was seen, for a visit.
+    pointer: nudge::PointerWatch,
+    /// The last idle reading.
+    last_idle: Duration,
     closing: Option<Closing>,
     brain: Brain,
     /// Icons showing beside the robot.
@@ -206,6 +212,9 @@ impl App {
             tracker: Tracker::default(),
             presence: Presence::default(),
             trip: None,
+            visit: None,
+            pointer: nudge::PointerWatch::default(),
+            last_idle: Duration::ZERO,
             closing: None,
             brain: Brain::new(link),
             badges: Vec::new(),
@@ -292,7 +301,8 @@ impl App {
         let (Some(start), Some(robot)) = (self.press, self.robot.as_ref()) else {
             return;
         };
-        if is_drag(start, pos, robot.overlay.window.scale_factor()) {
+        // Not while visiting: a press there is a click.
+        if self.visit.is_none() && is_drag(start, pos, robot.overlay.window.scale_factor()) {
             // From here `about_to_wait` follows the pointer.
             self.press = None;
             self.clicks.cancel();
@@ -485,7 +495,12 @@ impl App {
 
     /// A single click on the robot: dismiss what's up, or poke him.
     fn toggle_bubble(&mut self) {
-        if self.dismiss_brain_bubble() {
+        if self.visit.is_some() {
+            // Clicked where he came to nudge: home, and the click tells the mail.
+            self.end_visit();
+            self.close_bubble();
+            self.poke();
+        } else if self.dismiss_brain_bubble() {
         } else if self.bubble.is_some() {
             self.close_bubble();
         } else {
@@ -718,6 +733,9 @@ impl ApplicationHandler<UserEvent> for App {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         match event {
             UserEvent::Idle(idle) => {
+                self.last_idle = idle;
+                let pointer = self.x11.as_ref().and_then(|x| x.pointer()).map(|(p, _)| p);
+                self.pointer.saw(Instant::now(), pointer);
                 let reading = self.presence.reading(SystemTime::now(), idle);
                 self.brain.send(reading);
             }
@@ -795,6 +813,7 @@ impl ApplicationHandler<UserEvent> for App {
         }
         self.sync_tray();
         let trip_wake = self.advance_trip(now);
+        let visit_wake = self.advance_visit(event_loop, now);
         let closing_wake = self.check_closing(event_loop, now);
         if self.hidden {
             self.sync_badges(event_loop, now);
@@ -831,7 +850,7 @@ impl ApplicationHandler<UserEvent> for App {
         let Some(robot) = self.robot.as_mut() else {
             return;
         };
-        if now >= robot.next_frame || self.trip.is_some() {
+        if now >= robot.next_frame || self.trip.is_some() || self.visit.is_some() {
             robot.motion.step(now);
             let base = robot.animator.pose(now);
             let lag = robot.motion.head_offset();
@@ -853,6 +872,7 @@ impl ApplicationHandler<UserEvent> for App {
             drag_wake,
             self.clicks.deadline(),
             trip_wake,
+            visit_wake,
             closing_wake,
             badge_wake,
         ]

@@ -261,8 +261,7 @@ impl App {
             }
             BrainCommand::ClearIcon { icon } => self.clear_icon(icon),
             BrainCommand::SetQuiet { quiet } => self.set_stand_down(quiet),
-            // Filled in with the visit itself.
-            BrainCommand::Nudge { .. } => {}
+            BrainCommand::Nudge { text } => self.start_visit(clip(&text, MAX_TEXT)),
             BrainCommand::Mail { waiting, chime } => {
                 self.mail = waiting;
                 self.apply_mood(Instant::now());
@@ -493,7 +492,7 @@ impl App {
             .is_some_and(|i| i.kind() == Kind::Sticky)
     }
 
-    fn showing_question(&self) -> bool {
+    pub(super) fn showing_question(&self) -> bool {
         self.bubble
             .as_ref()
             .and_then(|b| b.item.as_ref())
