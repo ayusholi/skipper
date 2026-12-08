@@ -11,6 +11,7 @@ use rusqlite::Connection;
 const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_meta.sql"),
     include_str!("../migrations/0002_persona.sql"),
+    include_str!("../migrations/0003_mail.sql"),
 ];
 
 /// Open (or create) the database and bring it up to date.

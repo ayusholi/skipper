@@ -8,6 +8,7 @@ pub mod config;
 pub mod db;
 pub mod gmail;
 pub mod logs;
+pub mod mail;
 pub mod mind;
 pub mod paths;
 pub mod persona;

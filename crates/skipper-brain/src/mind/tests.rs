@@ -5,6 +5,7 @@ use skipper_protocol::{Action, BodyEvent, BrainCommand};
 
 use super::*;
 use crate::clock::FakeClock;
+use crate::gmail::{Check, Mail};
 use crate::persona::bank::Bank;
 use crate::persona::event::Event;
 
@@ -599,4 +600,186 @@ fn reminder_text_never_reaches_the_log() {
         "{log:?}"
     );
     assert!(!log.join(" ").contains("doctor"));
+}
+
+// ---- mail ---------------------------------------------------------------------
+
+fn mail(id: &str, sender: &str, subject: &str, arrived: i64) -> Mail {
+    Mail {
+        id: id.into(),
+        sender: sender.into(),
+        subject: subject.into(),
+        arrived,
+    }
+}
+
+fn invoice() -> Mail {
+    mail("inv", "Priya Rao", "Invoice for November", 300)
+}
+
+fn found(arrived: Vec<Mail>, gone: &[&str]) -> Check {
+    Check {
+        arrived,
+        gone: gone.iter().map(|g| g.to_string()).collect(),
+        cursor: "42".into(),
+    }
+}
+
+impl Rig {
+    fn checked(&mut self, check: Check) -> Vec<BrainCommand> {
+        commands(self.mind.mail_checked(check))
+    }
+}
+
+/// The `(waiting, chime)` of every mail command.
+fn envelopes(commands: &[BrainCommand]) -> Vec<(bool, bool)> {
+    commands
+        .iter()
+        .filter_map(|c| match c {
+            BrainCommand::Mail { waiting, chime } => Some((*waiting, *chime)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn new_mail_shows_and_chimes_once() {
+    let mut r = rig(10, 0);
+    let three = || {
+        vec![
+            mail("a", "A", "one", 1),
+            mail("b", "B", "two", 2),
+            mail("c", "C", "three", 3),
+        ]
+    };
+    assert_eq!(envelopes(&r.checked(found(three(), &[]))), [(true, true)]);
+    assert!(r.checked(found(three(), &[])).is_empty(), "same mail again");
+    assert!(r.checked(found(vec![], &[])).is_empty(), "nothing new");
+    let more = r.checked(found(vec![invoice()], &[]));
+    assert_eq!(envelopes(&more), [(true, true)]);
+    let (cursor, waiting) = r.mind.mail_state();
+    assert_eq!(cursor.as_deref(), Some("42"));
+    assert_eq!(waiting.len(), 4);
+}
+
+#[test]
+fn quiet_stand_down_and_fullscreen_show_without_a_chime() {
+    let mut night = rig(23, 30);
+    let mut down = rig(10, 0);
+    down.send(BodyEvent::QuietChanged { quiet: true });
+    let mut film = rig(10, 0);
+    film.send(BodyEvent::FullscreenChanged { fullscreen: true });
+    for r in [&mut night, &mut down, &mut film] {
+        let shown = r.checked(found(vec![invoice()], &[]));
+        assert_eq!(envelopes(&shown), [(true, false)]);
+        assert!(envelopes(&r.pass(600)).is_empty(), "no chime later");
+    }
+}
+
+#[test]
+fn a_click_says_who_and_what_then_clears() {
+    let mut r = rig(10, 0);
+    r.checked(found(vec![invoice()], &[]));
+    let told = r.click();
+    let at = told
+        .iter()
+        .position(|c| {
+            matches!(c, BrainCommand::Say { text, sticky: true, sound: None, id: None, .. }
+                if text == "Mail from Priya Rao: Invoice for November.")
+        })
+        .unwrap_or_else(|| panic!("{told:?}"));
+    assert!(matches!(
+        told[at + 1],
+        BrainCommand::Mail {
+            waiting: false,
+            chime: false
+        }
+    ));
+    assert!(r.mind.mail_state().1.is_empty());
+    let again = r.click();
+    assert!(envelopes(&again).is_empty());
+    assert!(lines(&again).iter().all(|l| !l.contains("Priya")));
+}
+
+#[test]
+fn several_name_the_newest() {
+    let mut r = rig(10, 0);
+    let older = mail("a", "A", "one", 100);
+    let oldest = mail("b", "B", "two", 50);
+    r.checked(found(vec![older, invoice(), oldest], &[]));
+    assert_eq!(
+        lines(&r.click()),
+        ["Mail from Priya Rao: Invoice for November. And 2 more."]
+    );
+}
+
+#[test]
+fn a_subject_ending_in_punctuation_gets_no_extra_stop() {
+    let mut r = rig(10, 0);
+    r.checked(found(vec![mail("a", "Sam", "Lunch?", 1)], &[]));
+    assert_eq!(lines(&r.click()), ["Mail from Sam: Lunch?"]);
+}
+
+#[test]
+fn mail_gone_elsewhere_clears_the_envelope() {
+    let mut r = rig(10, 0);
+    r.checked(found(vec![invoice(), mail("a", "A", "one", 1)], &[]));
+    assert!(
+        r.checked(found(vec![], &["a"])).is_empty(),
+        "one is still waiting"
+    );
+    let last = r.checked(found(vec![], &["inv"]));
+    assert_eq!(envelopes(&last), [(false, false)]);
+}
+
+#[test]
+fn a_body_that_connects_later_sees_waiting_mail_silently() {
+    let path = crate::test_dir("mind-mail").join("brain.db");
+    let clock = Arc::new(FakeClock::at(2026, 12, 8, 10, 0));
+    let start = || {
+        let db = crate::db::open(&path).unwrap();
+        Mind::new(db, clock.clone(), Settings::default(), 7).unwrap()
+    };
+    let mut first = start();
+    assert!(first.mail_checked(found(vec![invoice()], &[])).is_empty());
+    drop(first);
+    let mut restarted = start();
+    let greeted = commands(restarted.connected(BODY));
+    assert_eq!(envelopes(&greeted), [(true, false)]);
+}
+
+#[test]
+fn expired_signin_is_said_once_even_if_nobody_was_there() {
+    let mut r = rig(10, 0);
+    r.mind.disconnected(BODY);
+    assert!(r.mind.mail_signin_expired().is_empty());
+    let told = commands(r.mind.connected(BODY));
+    assert_eq!(
+        lines(&told),
+        ["Gmail sign-in expired. Run skipper-brain gmail connect."]
+    );
+    assert!(
+        told.iter()
+            .any(|c| matches!(c, BrainCommand::Say { sticky: true, .. }))
+    );
+    r.mind.disconnected(BODY);
+    assert!(lines(&commands(r.mind.connected(BODY))).is_empty());
+}
+
+#[test]
+fn expired_signin_is_said_at_once_when_someone_is_there() {
+    let mut r = rig(10, 0);
+    assert_eq!(lines(&commands(r.mind.mail_signin_expired())).len(), 1);
+}
+
+#[test]
+fn sender_and_subject_are_never_logged() {
+    let mut r = rig(10, 0);
+    r.checked(found(vec![invoice()], &[]));
+    r.click();
+    assert!(
+        r.mind
+            .recent_log()
+            .all(|l| !l.contains("Priya") && !l.contains("Invoice"))
+    );
 }

@@ -1,7 +1,7 @@
 //! Where events meet the behaviour engine. Events come in from the bodies and
 //! commands go out; nothing here touches a socket or a screen.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -15,6 +15,8 @@ use tracing::{info, warn};
 use crate::breaks::Breaks;
 use crate::clock::Clock;
 use crate::config::{Config, QuietHours};
+use crate::gmail::{Check, Mail};
+use crate::mail;
 use crate::persona::appraisal::Appraisal;
 use crate::persona::event::Event;
 use crate::persona::mood::Levels;
@@ -42,6 +44,7 @@ const SAVE_EVERY: i64 = 3 * 60;
 const MUTE_DAYS: u32 = 7;
 const LIST_SHOWN: usize = 8;
 const REMINDER_ID: &str = "reminder-";
+const SIGN_IN_EXPIRED: &str = "Gmail sign-in expired. Run skipper-brain gmail connect.";
 
 /// What a body should do.
 #[derive(Debug)]
@@ -134,6 +137,8 @@ pub struct Mind {
     /// Reminders on show, and where.
     shown: HashMap<i64, String>,
     questions: u64,
+    /// The expired sign-in is still waiting for someone to hear it.
+    sign_in_expired: bool,
     saved: Timestamp,
     /// When each body's app was last asked about.
     offered: HashMap<(String, String), Timestamp>,
@@ -169,6 +174,7 @@ impl Mind {
             asks: HashMap::new(),
             shown: HashMap::new(),
             questions: 0,
+            sign_in_expired: false,
             saved,
             offered: HashMap::new(),
             logged: HashMap::new(),
@@ -243,6 +249,12 @@ impl Mind {
         device.face = None;
         let mut out = Vec::new();
         self.faces(&mut out);
+        if !ok(mail::all(&self.db)).is_empty() {
+            out.push(envelope(body, true, false));
+        }
+        if std::mem::take(&mut self.sign_in_expired) {
+            out.push(self.sign_in_notice(body));
+        }
         out
     }
 
@@ -267,7 +279,10 @@ impl Mind {
                 self.typed(body, &text, age_seconds, &mut out)
             }
             BodyEvent::RobotClicked => {
-                if self.react(body, Stimulus::Poked, "poked", "poked") == Behaviour::Quip {
+                // Waiting mail is what the click is for.
+                if !self.tell_mail(body, &mut out)
+                    && self.react(body, Stimulus::Poked, "poked", "poked") == Behaviour::Quip
+                {
                     self.say(body, Event::Click, &[], Delivery::default(), &mut out);
                 }
             }
@@ -324,6 +339,109 @@ impl Mind {
         }
         self.faces(&mut out);
         out
+    }
+
+    // ---- mail -----------------------------------------------------------------
+
+    /// Where Gmail has been read up to, and which mail is still waiting.
+    pub fn mail_state(&self) -> (Option<String>, HashSet<String>) {
+        let waiting = ok(mail::all(&self.db)).into_iter().map(|m| m.id);
+        (ok(mail::cursor(&self.db)), waiting.collect())
+    }
+
+    /// Take in what a look at Gmail found: one chime however much is new.
+    pub fn mail_checked(&mut self, check: Check) -> Vec<Out> {
+        let (added, removed) = match self.keep(&check) {
+            Ok(changed) => changed,
+            // Nothing was saved, so the same stretch will be read again.
+            Err(e) => {
+                warn!("database: {e}");
+                return Vec::new();
+            }
+        };
+        let waiting = !ok(mail::all(&self.db)).is_empty();
+        let mut out = Vec::new();
+        if added == 0 && (removed == 0 || waiting) {
+            return out;
+        }
+        if added > 0 {
+            info!("mail: {added} new");
+        }
+        for body in self.connected_bodies() {
+            let chime = added > 0 && !self.is_quiet(&body) && !self.device(&body).fullscreen;
+            out.push(envelope(&body, waiting, chime));
+        }
+        out
+    }
+
+    /// The rows and the cursor, together or not at all. How many were new and gone.
+    fn keep(&self, check: &Check) -> rusqlite::Result<(usize, usize)> {
+        let change = self.db.unchecked_transaction()?;
+        let (mut added, mut removed) = (0, 0);
+        for id in &check.gone {
+            removed += usize::from(mail::remove(&change, id)?);
+        }
+        for new in &check.arrived {
+            added += usize::from(mail::add(&change, new)?);
+        }
+        mail::set_cursor(&change, &check.cursor)?;
+        change.commit()?;
+        Ok((added, removed))
+    }
+
+    pub fn mail_signin_expired(&mut self) -> Vec<Out> {
+        let Some(body) = self.last_used_body() else {
+            self.sign_in_expired = true;
+            return Vec::new();
+        };
+        vec![self.sign_in_notice(&body)]
+    }
+
+    fn sign_in_notice(&mut self, body: &str) -> Out {
+        self.plain_sticky(body, SIGN_IN_EXPIRED.into(), Some(SoundName::Hmm))
+    }
+
+    /// Say who the waiting mail is from, and forget it. False if there is none.
+    fn tell_mail(&mut self, body: &str, out: &mut Vec<Out>) -> bool {
+        let waiting = ok(mail::all(&self.db));
+        let Some(newest) = waiting.first() else {
+            return false;
+        };
+        let text = announcement(newest, waiting.len() - 1);
+        out.push(self.plain_sticky(body, text, None));
+        ok(mail::empty(&self.db));
+        for body in self.connected_bodies() {
+            out.push(envelope(&body, false, false));
+        }
+        true
+    }
+
+    /// A line that stays until clicked, in his own words rather than the bank's.
+    fn plain_sticky(&mut self, body: &str, text: String, sound: Option<SoundName>) -> Out {
+        let mood = self.persona.face(self.now());
+        Out {
+            to: body.to_string(),
+            command: BrainCommand::Say {
+                text,
+                mood,
+                sticky: true,
+                sound,
+                id: None,
+            },
+        }
+    }
+
+    fn connected_bodies(&self) -> Vec<String> {
+        let connected = self.devices.iter().filter(|(_, d)| d.connected);
+        connected.map(|(name, _)| name.clone()).collect()
+    }
+
+    fn last_used_body(&self) -> Option<String> {
+        self.devices
+            .iter()
+            .filter(|(_, d)| d.connected)
+            .max_by_key(|(_, d)| d.last_active)
+            .map(|(name, _)| name.clone())
     }
 
     // ---- deciding and saying --------------------------------------------------
@@ -696,13 +814,7 @@ impl Mind {
 
     /// Put up whatever is due, on the body used most recently.
     fn ring(&mut self, out: &mut Vec<Out>) {
-        let Some(body) = self
-            .devices
-            .iter()
-            .filter(|(_, d)| d.connected)
-            .max_by_key(|(_, d)| d.last_active)
-            .map(|(name, _)| name.clone())
-        else {
+        let Some(body) = self.last_used_body() else {
             return;
         };
         let local = self.clock.now();
@@ -928,6 +1040,30 @@ impl Mind {
         let vars = [("topic", topic.name()), ("days", span.as_str())];
         self.say(body, Event::Muted, &vars, Delivery::default(), out);
     }
+}
+
+fn envelope(body: &str, waiting: bool, chime: bool) -> Out {
+    Out {
+        to: body.to_string(),
+        command: BrainCommand::Mail { waiting, chime },
+    }
+}
+
+/// "Mail from Priya Rao: Invoice for November. And 2 more."
+fn announcement(newest: &Mail, others: usize) -> String {
+    let Mail {
+        sender, subject, ..
+    } = newest;
+    let stop = if subject.ends_with(['.', '!', '?']) {
+        ""
+    } else {
+        "."
+    };
+    let mut text = format!("Mail from {sender}: {subject}{stop}");
+    if others > 0 {
+        text.push_str(&format!(" And {others} more."));
+    }
+    text
 }
 
 fn set_quiet(body: &str, quiet: bool) -> Out {
