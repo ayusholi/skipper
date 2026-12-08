@@ -9,6 +9,7 @@ use skipper_protocol::BodyEvent;
 use winit::event_loop::ActiveEventLoop;
 
 use crate::lines;
+use crate::render::arm::{Move, Side, press_hit_point};
 use crate::sound::{Cue, Sound};
 use crate::watch::apps::{Offer, Scan};
 use crate::window::flight::{Flight, Phase};
@@ -19,6 +20,9 @@ use super::App;
 /// How long a window gets to close before it's handed back to the user.
 const CLOSE_WAIT: Duration = Duration::from_secs(5);
 const CLOSE_CHECK: Duration = Duration::from_millis(250);
+/// How far in from the window's top-right corner the hand presses, logical px:
+/// about where GNOME draws the close button.
+const CLOSE_INSET: f32 = 14.0;
 /// Frame length in flight.
 const FLIGHT_STEP: Duration = Duration::from_millis(16);
 pub(super) const BUTTONS: [&str; 2] = ["Close", "Leave it"];
@@ -35,6 +39,8 @@ pub(super) struct Trip {
     offer: Offer,
     flight: Flight,
     phase: Phase,
+    /// The close request has gone out.
+    sent: bool,
 }
 
 /// A window that has been asked to close.
@@ -94,10 +100,10 @@ impl App {
         log!("closing {}, as asked", offer.name);
         let size = robot.overlay.window.inner_size();
         let size = (size.width as i32, size.height as i32);
-        // Perched on the window's top-right corner.
+        let scale = robot.overlay.window.scale_factor() as f32;
+        // Perched so the hand lands on the window's close corner.
         let target = x11.frame_rect(offer.window).map_or(robot.at, |f| {
-            let at = (f.x + f.w - size.0 * 3 / 4, f.y - size.1 / 4);
-            clamp_to_screen(at, size, &x11.monitors())
+            clamp_to_screen(perch((f.x + f.w, f.y), scale), size, &x11.monitors())
         });
         self.menu = None;
         self.press = None;
@@ -105,6 +111,7 @@ impl App {
         self.trip = Some(Trip {
             flight: Flight::new(Instant::now(), robot.at, target),
             phase: Phase::Out,
+            sent: false,
             offer,
         });
         self.beep(Cue::Flying);
@@ -116,16 +123,21 @@ impl App {
         let trip = self.trip.as_ref()?;
         let (flight, window, was) = (trip.flight, trip.offer.window, trip.phase);
         // Hidden mid-flight (a fullscreen window came up): skip the show, not the job.
-        let frame = flight.frame(if self.hidden {
+        let at = if self.hidden {
             now + Duration::from_secs(60)
         } else {
             now
-        });
+        };
+        let frame = flight.frame(at);
         let passed = |p: Phase| order(was) < order(p) && order(frame.phase) >= order(p);
-        let (raise, close) = (passed(Phase::Press), passed(Phase::Home));
+        let raise = passed(Phase::Press);
+        let close = due_to_send(trip.sent, at, flight.hit());
         if let (Some(x11), Some(robot)) = (&self.x11, &mut self.robot) {
             if raise {
                 x11.activate(window);
+                if !self.hidden {
+                    robot.animator.gesture(now, Move::Press, Side::Right);
+                }
             }
             robot.at = frame.at;
             robot.overlay.move_to(frame.at.0, frame.at.1);
@@ -136,6 +148,9 @@ impl App {
             self.beep(Cue::Own(Sound::Chirp));
         }
         if close {
+            if let Some(trip) = self.trip.as_mut() {
+                trip.sent = true;
+            }
             self.send_close();
         }
         if frame.phase == Phase::Done {
@@ -211,11 +226,50 @@ impl App {
     }
 }
 
+/// Where the robot window goes so the pressing hand lands `CLOSE_INSET` in from
+/// a window's top-right `corner`. Physical px.
+pub(super) fn perch(corner: (i32, i32), scale: f32) -> (i32, i32) {
+    let (hx, hy) = press_hit_point();
+    let x = corner.0 as f32 - CLOSE_INSET * scale - hx * scale;
+    let y = corner.1 as f32 + CLOSE_INSET * scale - hy * scale;
+    (x.round() as i32, y.round() as i32)
+}
+
+/// Time to send the close request: the hand has hit, and it hasn't gone yet.
+fn due_to_send(sent: bool, at: Instant, hit: Instant) -> bool {
+    !sent && at >= hit
+}
+
 fn order(phase: Phase) -> u8 {
     match phase {
         Phase::Out => 0,
         Phase::Press => 1,
         Phase::Home => 2,
         Phase::Done => 3,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::arm::press_hit_point;
+
+    #[test]
+    fn perch_puts_the_hand_on_the_corner_at_scale_2() {
+        let (hx, hy) = press_hit_point();
+        let at = perch((1000, 200), 2.0);
+        let hand = (at.0 as f32 + hx * 2.0, at.1 as f32 + hy * 2.0);
+        assert!((hand.0 - (1000.0 - 28.0)).abs() <= 1.0, "{hand:?}");
+        assert!((hand.1 - (200.0 + 28.0)).abs() <= 1.0, "{hand:?}");
+    }
+
+    #[test]
+    fn close_fires_once_even_when_hidden() {
+        let t0 = Instant::now();
+        let f = Flight::new(t0, (0, 0), (10, 10));
+        assert!(!due_to_send(false, t0, f.hit()));
+        // Hidden: advance_trip looks 60 s ahead.
+        assert!(due_to_send(false, t0 + Duration::from_secs(60), f.hit()));
+        assert!(!due_to_send(true, t0 + Duration::from_secs(60), f.hit()));
     }
 }

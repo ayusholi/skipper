@@ -3,10 +3,12 @@
 use std::f32::consts::PI;
 use std::time::{Duration, Instant};
 
+use crate::render::arm::{Move, PRESS_HIT};
+
 /// One leg, out or home.
 pub const LEG: Duration = Duration::from_millis(600);
-/// The press on arrival.
-pub const PRESS: Duration = Duration::from_millis(350);
+/// The press on arrival: as long as the arm's press.
+pub const PRESS: Duration = Move::Press.length();
 /// Most the robot leans, radians.
 const LEAN: f32 = 0.28;
 /// How far the press dips, and how high the arc may bulge (physical px).
@@ -43,6 +45,11 @@ impl Flight {
             target,
             started: now,
         }
+    }
+
+    /// When the hand closes on the target: the moment to send the close.
+    pub fn hit(&self) -> Instant {
+        self.started + LEG + PRESS_HIT
     }
 
     pub fn frame(&self, now: Instant) -> Frame {
@@ -120,15 +127,16 @@ mod tests {
         assert_eq!(at(599).phase, Phase::Out);
         assert_eq!(at(600).phase, Phase::Press);
         assert_eq!(at(600).at.0, 200);
-        assert_eq!(at(950).phase, Phase::Home);
-        assert_eq!((at(1550).phase, at(1550).at), (Phase::Done, (1000, 800)));
+        assert_eq!(at(1199).phase, Phase::Press);
+        assert_eq!(at(1200).phase, Phase::Home);
+        assert_eq!((at(1800).phase, at(1800).at), (Phase::Done, (1000, 800)));
     }
 
     #[test]
     fn leans_the_way_it_goes_and_stands_up_at_the_ends() {
         assert!(at(300).tilt < -0.1, "flying left: {}", at(300).tilt);
-        assert!(at(1250).tilt > 0.1, "flying right: {}", at(1250).tilt);
-        for ms in [0, 700, 1550] {
+        assert!(at(1500).tilt > 0.1, "flying right: {}", at(1500).tilt);
+        for ms in [0, 700, 1800] {
             assert!(at(ms).tilt.abs() < 0.01, "{ms}: {}", at(ms).tilt);
         }
     }
@@ -146,6 +154,14 @@ mod tests {
     fn the_press_dips_and_returns() {
         let dip = at(600 + 90).at.1;
         assert!(dip > at(600).at.1, "{dip}");
-        assert_eq!(at(949).at.1, 100);
+        assert_eq!(at(1199).at.1, 100);
+    }
+
+    #[test]
+    fn hit_falls_inside_the_press() {
+        let t0 = Instant::now();
+        let f = Flight::new(t0, (1000, 800), (200, 100));
+        assert_eq!(f.frame(f.hit()).phase, Phase::Press);
+        assert_eq!(f.hit(), t0 + LEG + crate::render::arm::PRESS_HIT);
     }
 }
