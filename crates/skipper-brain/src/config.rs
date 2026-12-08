@@ -26,8 +26,27 @@ pub struct Config {
     pub app_idle_minutes: u32,
     /// ...that holds more than this.
     pub app_min_memory_mb: u32,
-    // A TOML table, so it has to stay after the plain values.
+    // TOML tables, so they have to stay after the plain values.
     pub quiet_hours: QuietHours,
+    pub gmail: GmailConfig,
+}
+
+/// Off until switched on: nothing is asked of Google otherwise.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct GmailConfig {
+    /// Also needs `skipper-brain gmail connect <client file>` once.
+    pub enabled: bool,
+    pub check_seconds: u32,
+}
+
+impl Default for GmailConfig {
+    fn default() -> GmailConfig {
+        GmailConfig {
+            enabled: false,
+            check_seconds: 60,
+        }
+    }
 }
 
 /// Faces only in here, apart from the user's own reminders.
@@ -72,6 +91,7 @@ impl Default for Config {
             app_idle_minutes: 20,
             app_min_memory_mb: 300,
             quiet_hours: QuietHours::default(),
+            gmail: GmailConfig::default(),
         }
     }
 }
@@ -107,6 +127,23 @@ mod tests {
         assert_eq!(config.listen.to_string(), "127.0.0.1:47800");
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("listen = \"127.0.0.1:47800\""), "{text}");
+    }
+
+    #[test]
+    fn gmail_is_off_until_switched_on() {
+        let path = test_dir("config-gmail").join("brain.toml");
+        let made = load_or_create(&path).unwrap();
+        assert!(!made.gmail.enabled);
+        assert_eq!(made.gmail.check_seconds, 60);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            text.contains("[gmail]") && text.contains("enabled = false"),
+            "{text}"
+        );
+        std::fs::write(&path, "sass_level = 1\n").unwrap();
+        assert!(!load_or_create(&path).unwrap().gmail.enabled);
+        std::fs::write(&path, "[gmail]\nenabled = true\n").unwrap();
+        assert!(load_or_create(&path).unwrap().gmail.enabled);
     }
 
     #[test]

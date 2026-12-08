@@ -2,16 +2,35 @@
 
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
 use skipper_brain::clock::SystemClock;
+use skipper_brain::config::GmailConfig;
+use skipper_brain::gmail::auth;
+use skipper_brain::gmail::http::Http;
+use skipper_brain::gmail::watch;
 use skipper_brain::mind::{Mind, Settings};
 use skipper_brain::server::{self, State, Timing};
-use skipper_brain::token::{self, Source};
-use skipper_brain::{config, db, logs, paths};
+use skipper_brain::token::{self, SecretStore, Source};
+use skipper_brain::{config, db, logs, mail, paths};
 use tokio::signal::unix::{SignalKind, signal};
 use tracing::{error, info, warn};
 
+const USAGE: &str = "usage: skipper-brain
+       skipper-brain gmail connect <client file>
+       skipper-brain gmail disconnect";
+
 fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if !args.is_empty() {
+        return match command(&args) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     logs::init(&paths::log());
     std::panic::set_hook(Box::new(|panic| error!("{panic}")));
     match run() {
@@ -19,6 +38,72 @@ fn main() -> ExitCode {
         Err(e) => {
             error!("{e}");
             ExitCode::FAILURE
+        }
+    }
+}
+
+/// A one-off job from the terminal, not the service.
+fn command(args: &[String]) -> Result<(), String> {
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    match args.as_slice() {
+        ["gmail", "connect", file] => gmail_connect(file.as_ref()),
+        ["gmail", "disconnect"] => gmail_disconnect(),
+        _ => Err(USAGE.into()),
+    }
+}
+
+fn gmail_connect(client_file: &std::path::Path) -> Result<(), String> {
+    let credentials = auth::connect(client_file)?;
+    let json = serde_json::to_string(&credentials).map_err(|e| e.to_string())?;
+    auth::Keyring
+        .set(&json)
+        .map_err(|e| format!("can't save the sign-in in the keyring: {e}"))?;
+    forget_mailbox()?;
+    println!(
+        "Connected, and saved in the keyring. You can delete {}.",
+        client_file.display()
+    );
+    println!(
+        "Now set enabled = true under [gmail] in {}",
+        paths::config().display()
+    );
+    println!("and run: systemctl --user restart skipper-brain");
+    Ok(())
+}
+
+fn gmail_disconnect() -> Result<(), String> {
+    if let Some(credentials) = auth::load(&auth::Keyring, |_| None)?
+        && let Err(e) = auth::revoke(&credentials)
+    {
+        println!("Couldn't revoke it with Google ({e}). Remove it at myaccount.google.com.");
+    }
+    auth::Keyring.delete()?;
+    forget_mailbox()?;
+    println!("Disconnected. Run: systemctl --user restart skipper-brain");
+    Ok(())
+}
+
+/// Waiting mail and the reading position belong to one sign-in.
+fn forget_mailbox() -> Result<(), String> {
+    let database = db::open(&paths::database())?;
+    mail::clear(&database).map_err(|e| format!("database: {e}"))
+}
+
+/// The watcher, if Gmail is switched on and connected. Trouble here is logged,
+/// never fatal.
+fn gmail_api(settings: GmailConfig) -> Option<Arc<Http>> {
+    if !settings.enabled {
+        return None;
+    }
+    match auth::load(&auth::Keyring, |name| std::env::var(name).ok()) {
+        Ok(Some(credentials)) => Some(Arc::new(Http::new(credentials))),
+        Ok(None) => {
+            warn!("gmail is on but not connected: run skipper-brain gmail connect <client file>");
+            None
+        }
+        Err(e) => {
+            warn!("gmail: {e}");
+            None
         }
     }
 }
@@ -64,12 +149,21 @@ fn run() -> Result<(), String> {
         Err(e) => warn!("couldn't take over the old reminders: {e}"),
     }
     let state = State::new(token, schema, Timing::default(), mind);
+    // Before the runtime too, for the keyring.
+    let gmail = gmail_api(config.gmail);
+    let every = Duration::from_secs(u64::from(config.gmail.check_seconds.max(15)));
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
         .build()
         .map_err(|e| format!("can't start the runtime: {e}"))?
-        .block_on(serve(config.listen, state))
+        .block_on(async move {
+            if let Some(api) = gmail {
+                info!("gmail: checking every {} s", every.as_secs());
+                tokio::spawn(watch::watch(state.clone(), api, every));
+            }
+            serve(config.listen, state).await
+        })
 }
 
 async fn serve(address: std::net::SocketAddr, state: Arc<State>) -> Result<(), String> {

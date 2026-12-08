@@ -159,6 +159,35 @@ type `sass N`), `break_after_minutes`, `app_idle_minutes`, `app_min_memory_mb` a
 files**: the robot's decides when he sleeps and mutes, the brain's what he brings up. Keep them
 the same.
 
+## Gmail
+
+New unread mail on your Primary tab puts an envelope on his screen with one sound. Click him
+for the sender and subject. Off until you set it up:
+
+1. In [Google Cloud Console](https://console.cloud.google.com/) make a project, enable the
+   **Gmail API**, set up the consent screen as External, and create an OAuth client of type
+   **Desktop app**. Download its JSON file.
+2. Publish the app (**In production**). In "Testing" the sign-in expires every 7 days.
+3. `skipper-brain gmail connect <the JSON file>`, open the link it prints and sign in. Google
+   warns that the app isn't verified; it is your own. Then delete the JSON file.
+4. In `brain.toml` set `enabled = true` under `[gmail]`, and
+   `systemctl --user restart skipper-brain`.
+
+```toml
+[gmail]
+enabled = false
+check_seconds = 60   # at least 15
+```
+
+- He asks only for `gmail.metadata`: sender, subject and labels, never the message.
+- The sign-in is kept in the GNOME keyring (service `skipper`, username `gmail`). Without a
+  keyring set `SKIPPER_GMAIL_CLIENT_ID`, `SKIPPER_GMAIL_CLIENT_SECRET` and
+  `SKIPPER_GMAIL_REFRESH_TOKEN`.
+- Sender and subject sit in `brain.db` until he has told you, and are never logged.
+- Quiet hours, stand down and fullscreen show the envelope without a sound.
+- Mail read elsewhere before you click is dropped. Mail already there when you connect is ignored.
+- To stop: `skipper-brain gmail disconnect`, then restart the brain.
+
 ## Known GNOME quirks
 
 - Fullscreen apps and videos cover him. That's GNOME's stacking rule for "always on top".
@@ -185,6 +214,7 @@ journalctl --user -u skipper-brain -f
 - Token: required on `/ws` as `Authorization: Bearer …`. Made on first run and kept in the
   GNOME keyring (service `skipper`, username `brain-token`). Where there is no keyring, set
   `SKIPPER_TOKEN`. A token already in the keyring wins over the variable.
+- Gmail: see [Gmail](#gmail) above.
 - Database: `~/.local/share/skipper/brain.db`. Schema changes are new numbered files in
   `crates/skipper-brain/migrations/`.
 - Log: `~/.local/state/skipper/brain.log`, rotated at 1 MB (one old file kept).

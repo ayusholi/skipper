@@ -1,5 +1,7 @@
 /target
 /.superpowers
+# Google OAuth client files are secrets.
+client_secret*.json
 
 
 # Added by cargo

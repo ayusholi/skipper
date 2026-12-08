@@ -1,8 +1,11 @@
 //! New mail, as far as the brain cares: who from and about what. Only Gmail's
 //! metadata is ever asked for, and none of it is logged.
 
+pub mod auth;
 mod check;
 pub mod headers;
+pub mod http;
+pub mod watch;
 
 pub use check::check;
 

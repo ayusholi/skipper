@@ -1,6 +1,6 @@
 //! `GET /health` and the `/ws` the bodies connect to.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
@@ -19,6 +19,7 @@ use skipper_protocol::{BodyEvent, BrainCommand, Envelope, PROTOCOL_VERSION};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tracing::{info, warn};
 
+use crate::gmail::Check;
 use crate::mind::{Mind, Out};
 use crate::registry::{Body, Registry};
 use crate::token::Token;
@@ -85,6 +86,19 @@ impl State {
 
     fn outboxes(&self) -> MutexGuard<'_, HashMap<String, (u64, UnboundedSender<BrainCommand>)>> {
         self.outboxes.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Where Gmail has been read up to, and which mail is still waiting.
+    pub fn mail_state(&self) -> (Option<String>, HashSet<String>) {
+        self.mind().mail_state()
+    }
+
+    pub fn mail_checked(&self, check: Check) {
+        self.think(|mind| mind.mail_checked(check));
+    }
+
+    pub fn mail_signin_expired(&self) {
+        self.think(Mind::mail_signin_expired);
     }
 
     /// Let the mind do something, and send what comes of it. The mind stays
