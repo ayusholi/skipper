@@ -189,7 +189,8 @@ async fn junk_is_ignored_and_the_connection_survives() {
     let (address, state) = start().await;
     let mut socket = body(address).await;
     send_raw(&mut socket, "not json").await;
-    send_raw(&mut socket, r#"{"protocol_version":3,"type":"dance"}"#).await;
+    let dance = format!(r#"{{"protocol_version":{PROTOCOL_VERSION},"type":"dance"}}"#);
+    send_raw(&mut socket, &dance).await;
     send(&mut socket, BodyEvent::RobotClicked).await; // before hello
     send(&mut socket, hello("  ", DeviceKind::Laptop)).await; // no name
     send(&mut socket, hello("laptop", DeviceKind::Laptop)).await;

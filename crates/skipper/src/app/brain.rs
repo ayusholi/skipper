@@ -261,6 +261,8 @@ impl App {
             }
             BrainCommand::ClearIcon { icon } => self.clear_icon(icon),
             BrainCommand::SetQuiet { quiet } => self.set_stand_down(quiet),
+            // Filled in with the visit itself.
+            BrainCommand::Nudge { .. } => {}
             BrainCommand::Mail { waiting, chime } => {
                 self.mail = waiting;
                 self.apply_mood(Instant::now());
