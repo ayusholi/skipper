@@ -1,0 +1,247 @@
+//! Skipper's arm: a jointed arm with a grabber that slides out of a port on his
+//! torso for a task and folds back. Pure: moves are keyframes over time.
+//!
+//! Angles are given for the left (screen-left) arm and mirrored for the right:
+//! `shoulder` is degrees from pointing straight down, turning outward then up;
+//! the forearm points `shoulder + elbow` degrees the same way.
+
+use std::time::Duration;
+
+/// Where each arm comes out of the torso, logical px.
+const PORT_LEFT: (f32, f32) = (28.0, 96.0);
+/// Mirror line: the robot box is 120 wide.
+const WIDTH: f32 = 120.0;
+const UPPER: f32 = 16.0;
+const FOREARM: f32 = 14.0;
+
+/// Which arm: the one on the screen-left or screen-right of him.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Side {
+    Left,
+    Right,
+}
+
+/// What the arm does. Each move slides out, does its thing and folds back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Move {
+    /// Two or three quick pokes outward: a nudge.
+    Tap,
+    /// Reach up and out and close the grip on something (a close button).
+    Press,
+    /// Forearm up, three swings.
+    Wave,
+    /// Arm out toward something, held.
+    Point,
+    /// Hand to the side of the head, held.
+    Salute,
+}
+
+/// How the arm sits at one moment.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ArmPose {
+    pub side: Side,
+    /// 0 = tucked in the port, 1 = fully out.
+    pub out: f32,
+    pub shoulder: f32,
+    pub elbow: f32,
+    /// 0 = open, 1 = closed.
+    pub grip: f32,
+}
+
+/// One keyframe: (ms from the start, out, shoulder°, elbow°, grip).
+type Key = (u32, f32, f32, f32, f32);
+
+/// When the press closes its grip on the target.
+pub const PRESS_HIT: Duration = Duration::from_millis(300);
+
+const TAP: &[Key] = &[
+    (0, 0.0, 0.0, 0.0, 0.0),
+    (120, 1.0, 40.0, 60.0, 0.3),
+    (200, 1.0, 50.0, 40.0, 0.3),
+    (280, 1.0, 40.0, 60.0, 0.3),
+    (360, 1.0, 50.0, 40.0, 0.3),
+    (440, 1.0, 40.0, 60.0, 0.3),
+    (520, 1.0, 50.0, 40.0, 0.3),
+    (600, 1.0, 30.0, 30.0, 0.0),
+    (700, 0.0, 0.0, 0.0, 0.0),
+];
+
+const PRESS: &[Key] = &[
+    (0, 0.0, 0.0, 0.0, 0.0),
+    (120, 1.0, 60.0, 60.0, 0.0),
+    (240, 1.0, 140.0, 10.0, 0.0),
+    (PRESS_HIT.as_millis() as u32, 1.0, 140.0, 10.0, 1.0),
+    (420, 1.0, 140.0, 10.0, 1.0),
+    (500, 1.0, 60.0, 60.0, 0.0),
+    (600, 0.0, 0.0, 0.0, 0.0),
+];
+
+const WAVE: &[Key] = &[
+    (0, 0.0, 0.0, 0.0, 0.0),
+    (150, 1.0, 60.0, 100.0, 0.0),
+    (270, 1.0, 60.0, 80.0, 0.0),
+    (390, 1.0, 60.0, 120.0, 0.0),
+    (510, 1.0, 60.0, 80.0, 0.0),
+    (630, 1.0, 60.0, 120.0, 0.0),
+    (750, 1.0, 60.0, 100.0, 0.0),
+    (900, 0.0, 0.0, 0.0, 0.0),
+];
+
+const POINT: &[Key] = &[
+    (0, 0.0, 0.0, 0.0, 0.0),
+    (150, 1.0, 55.0, 65.0, 1.0),
+    (650, 1.0, 55.0, 65.0, 1.0),
+    (800, 0.0, 0.0, 0.0, 0.0),
+];
+
+const SALUTE: &[Key] = &[
+    (0, 0.0, 0.0, 0.0, 0.0),
+    (150, 1.0, 120.0, 30.0, 0.0),
+    (260, 1.0, 160.0, 60.0, 0.0),
+    (600, 1.0, 160.0, 60.0, 0.0),
+    (800, 0.0, 0.0, 0.0, 0.0),
+];
+
+impl Move {
+    const fn keys(self) -> &'static [Key] {
+        match self {
+            Move::Tap => TAP,
+            Move::Press => PRESS,
+            Move::Wave => WAVE,
+            Move::Point => POINT,
+            Move::Salute => SALUTE,
+        }
+    }
+
+    pub const fn length(self) -> Duration {
+        let keys = self.keys();
+        Duration::from_millis(keys[keys.len() - 1].0 as u64)
+    }
+}
+
+/// Slow, fast, slow.
+fn smooth(t: f32) -> f32 {
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// The arm `elapsed` into `m`; `None` once the move is over.
+pub fn pose_at(m: Move, side: Side, elapsed: Duration) -> Option<ArmPose> {
+    let ms = elapsed.as_secs_f32() * 1000.0;
+    let keys = m.keys();
+    let i = keys.windows(2).position(|w| ms < w[1].0 as f32)?;
+    let (a, b) = (keys[i], keys[i + 1]);
+    let t = smooth(((ms - a.0 as f32) / (b.0 - a.0) as f32).clamp(0.0, 1.0));
+    let mix = |x: f32, y: f32| x + (y - x) * t;
+    Some(ArmPose {
+        side,
+        out: mix(a.1, b.1),
+        shoulder: mix(a.2, b.2),
+        elbow: mix(a.3, b.3),
+        grip: mix(a.4, b.4),
+    })
+}
+
+/// Port, elbow and hand, logical robot coordinates.
+pub fn joints(p: &ArmPose) -> [(f32, f32); 3] {
+    // A unit step `deg` from straight down, turning outward (left) then up.
+    let step = |deg: f32, len: f32| {
+        let r = deg.to_radians();
+        (-r.sin() * len * p.out, r.cos() * len * p.out)
+    };
+    let (u, f) = (step(p.shoulder, UPPER), step(p.shoulder + p.elbow, FOREARM));
+    let port = PORT_LEFT;
+    let elbow = (port.0 + u.0, port.1 + u.1);
+    let hand = (elbow.0 + f.0, elbow.1 + f.1);
+    let flip = |(x, y): (f32, f32)| match p.side {
+        Side::Left => (x, y),
+        Side::Right => (WIDTH - x, y),
+    };
+    [flip(port), flip(elbow), flip(hand)]
+}
+
+/// Where the right hand closes its grip in a press.
+pub fn press_hit_point() -> (f32, f32) {
+    let p = pose_at(Move::Press, Side::Right, PRESS_HIT).expect("the hit is inside the press");
+    joints(&p)[2]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    const ALL: [Move; 5] = [Move::Tap, Move::Press, Move::Wave, Move::Point, Move::Salute];
+
+    fn samples(m: Move) -> impl Iterator<Item = Duration> {
+        (0..=m.length().as_millis() as u64)
+            .step_by(10)
+            .map(Duration::from_millis)
+    }
+
+    #[test]
+    fn every_move_starts_and_ends_tucked_in() {
+        for m in ALL {
+            assert_eq!(pose_at(m, Side::Left, Duration::ZERO).unwrap().out, 0.0, "{m:?}");
+            let last = pose_at(m, Side::Left, m.length() - Duration::from_millis(1)).unwrap();
+            assert!(last.out < 0.05, "{m:?}: {}", last.out);
+            assert!(pose_at(m, Side::Left, m.length()).is_none(), "{m:?}");
+        }
+    }
+
+    #[test]
+    fn stays_inside_the_robot_box() {
+        for m in ALL {
+            for side in [Side::Left, Side::Right] {
+                for t in samples(m) {
+                    let p = pose_at(m, side, t).unwrap_or_else(|| {
+                        pose_at(m, side, t - Duration::from_millis(1)).unwrap()
+                    });
+                    for (x, y) in joints(&p) {
+                        assert!(
+                            (0.0..=120.0).contains(&x) && (0.0..=120.0).contains(&y),
+                            "{m:?} {side:?} {t:?}: {x},{y}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn right_is_the_mirror_of_left() {
+        for m in ALL {
+            for t in samples(m).take_while(|t| *t < m.length()) {
+                let l = joints(&pose_at(m, Side::Left, t).unwrap());
+                let r = joints(&pose_at(m, Side::Right, t).unwrap());
+                for (a, b) in l.iter().zip(r.iter()) {
+                    assert!(
+                        (a.0 - (120.0 - b.0)).abs() < 0.01 && (a.1 - b.1).abs() < 0.01,
+                        "{m:?} {t:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn press_grips_at_the_hit_and_not_before() {
+        let at = |ms| {
+            pose_at(Move::Press, Side::Right, PRESS_HIT + Duration::from_millis(ms))
+                .unwrap()
+                .grip
+        };
+        assert!(at(0) > 0.95);
+        let before = PRESS_HIT - Duration::from_millis(100);
+        assert!(pose_at(Move::Press, Side::Right, before).unwrap().grip < 0.5);
+        assert!(PRESS_HIT < Move::Press.length());
+        let (x, y) = press_hit_point();
+        assert!(x > 92.0 && y < 80.0, "reaches up and out: {x},{y}");
+    }
+
+    #[test]
+    fn salute_brings_the_hand_beside_the_head() {
+        let mid = Move::Salute.length() / 2;
+        let hand = joints(&pose_at(Move::Salute, Side::Left, mid).unwrap())[2];
+        assert!(hand.1 < 75.0, "{hand:?}");
+    }
+}
