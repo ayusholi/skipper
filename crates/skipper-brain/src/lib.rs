@@ -6,6 +6,7 @@ pub mod breaks;
 pub mod clock;
 pub mod config;
 pub mod db;
+pub mod gmail;
 pub mod logs;
 pub mod mind;
 pub mod paths;
