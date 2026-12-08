@@ -289,7 +289,7 @@ fn the_json_looks_like_this() {
     });
     assert_eq!(
         serde_json::to_value(&close).unwrap(),
-        json!({"protocol_version": 3, "type": "run_action", "request_id": "r9",
+        json!({"protocol_version": 4, "type": "run_action", "request_id": "r9",
                "action": {"type": "close_window", "window_id": 7}})
     );
 }
