@@ -488,7 +488,11 @@ impl App {
         } else if self.bubble.is_some() {
             self.close_bubble();
         } else {
-            if wants_wave(self.shown_mood, self.brain.offline()) {
+            if wants_wave(
+                self.shown_mood,
+                self.config.stand_down,
+                self.brain.offline(),
+            ) {
                 self.gesture(Move::Wave, Side::Left, true);
             }
             self.poke();
@@ -933,9 +937,10 @@ fn seed() -> u64 {
 }
 
 /// The face to hold when nothing momentary is going on.
-/// A click while he's asleep or without his brain gets a wave.
-fn wants_wave(shown_mood: Expression, offline: bool) -> bool {
-    shown_mood == Expression::Sleeping || offline
+/// A click while he's asleep (sleeping face or stand down) or without his
+/// brain gets a wave.
+fn wants_wave(shown_mood: Expression, stand_down: bool, offline: bool) -> bool {
+    shown_mood == Expression::Sleeping || stand_down || offline
 }
 
 /// The arm on the side of the robot that `target_x` is on.
@@ -966,9 +971,11 @@ mod tests {
 
     #[test]
     fn waves_when_asleep_or_offline() {
-        assert!(super::wants_wave(Expression::Sleeping, false));
-        assert!(super::wants_wave(Expression::Idle, true));
-        assert!(!super::wants_wave(Expression::Idle, false));
+        assert!(super::wants_wave(Expression::Sleeping, false, false));
+        assert!(super::wants_wave(Expression::Idle, false, true));
+        // Stand down is asleep too, though his face isn't.
+        assert!(super::wants_wave(Expression::Idle, true, false));
+        assert!(!super::wants_wave(Expression::Idle, false, false));
     }
 
     #[test]

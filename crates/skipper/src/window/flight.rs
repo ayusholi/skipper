@@ -11,8 +11,7 @@ pub const LEG: Duration = Duration::from_millis(600);
 pub const PRESS: Duration = Move::Press.length();
 /// Most the robot leans, radians.
 const LEAN: f32 = 0.28;
-/// How far the press dips, and how high the arc may bulge (physical px).
-const PRESS_PX: f32 = 10.0;
+/// How high the arc may bulge (physical px).
 const MAX_LIFT: f32 = 200.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,10 +65,10 @@ impl Flight {
                 tilt: LEAN * rightward * (PI * t).sin(),
             }
         } else if elapsed < LEG + PRESS {
-            let dip = PRESS_PX * (PI * share(LEG, PRESS)).sin();
+            // Still: the hand does the pressing, and a dip would pull it off target.
             Frame {
                 phase: Phase::Press,
-                at: (self.target.0, self.target.1 + dip.round() as i32),
+                at: self.target,
                 tilt: 0.0,
             }
         } else if elapsed < LEG + PRESS + LEG {
@@ -151,10 +150,10 @@ mod tests {
     }
 
     #[test]
-    fn the_press_dips_and_returns() {
-        let dip = at(600 + 90).at.1;
-        assert!(dip > at(600).at.1, "{dip}");
-        assert_eq!(at(1199).at.1, 100);
+    fn holds_still_while_the_hand_presses() {
+        for ms in [600, 900, 1199] {
+            assert_eq!(at(ms).at, (200, 100), "{ms}");
+        }
     }
 
     #[test]

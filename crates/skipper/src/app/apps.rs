@@ -263,6 +263,30 @@ mod tests {
         assert!((hand.1 - (200.0 + 28.0)).abs() <= 1.0, "{hand:?}");
     }
 
+    /// A maximized window sits right under GNOME's top bar, so he can't perch
+    /// above it: the hand must still land in its header bar (46 logical px).
+    #[test]
+    fn press_lands_in_a_maximized_windows_header_bar() {
+        use crate::window::geometry::{Rect, clamp_to_screen};
+        for scale in [1.0f32, 2.0] {
+            let s = |v: f32| (v * scale) as i32;
+            let monitor = Rect::new(0, 0, s(1920.0), s(1080.0));
+            let top = s(32.0);
+            let corner = (monitor.w, top);
+            let size = (s(120.0), s(120.0));
+            let target = clamp_to_screen(perch(corner, scale), size, &[monitor]);
+            let t0 = Instant::now();
+            let f = Flight::new(t0, (0, s(900.0)), target);
+            let body_y = f.frame(f.hit()).at.1;
+            let hand_y = body_y as f32 + press_hit_point().1 * scale;
+            let into_header = hand_y - top as f32;
+            assert!(
+                (0.0..=42.0 * scale).contains(&into_header),
+                "scale {scale}: hand {into_header} px into the header"
+            );
+        }
+    }
+
     #[test]
     fn close_fires_once_even_when_hidden() {
         let t0 = Instant::now();
