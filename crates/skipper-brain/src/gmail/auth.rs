@@ -105,6 +105,22 @@ pub fn read_client(json: &str) -> Result<(String, String), String> {
         .ok_or_else(wrong)
 }
 
+/// The client to sign in with: from the file if one is given, else the one kept
+/// from last time, so an expired sign-in doesn't need the file again.
+pub fn client_for(
+    file: Option<&Path>,
+    store: &dyn SecretStore,
+) -> Result<(String, String), String> {
+    if let Some(file) = file {
+        let json = std::fs::read_to_string(file)
+            .map_err(|e| format!("can't read {}: {e}", file.display()))?;
+        return read_client(&json);
+    }
+    load(store, |_| None)?
+        .map(|kept| (kept.client_id, kept.client_secret))
+        .ok_or_else(|| "nothing kept from before: give the client file".into())
+}
+
 pub fn challenge(verifier: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
 }
@@ -158,10 +174,7 @@ fn random() -> Result<String, String> {
 
 /// Sign in with a browser, answering on a loopback port. Prints the link rather
 /// than opening it: the brain assumes no desktop.
-pub fn connect(client_file: &Path) -> Result<Credentials, String> {
-    let json = std::fs::read_to_string(client_file)
-        .map_err(|e| format!("can't read {}: {e}", client_file.display()))?;
-    let (client_id, client_secret) = read_client(&json)?;
+pub fn connect(client_id: String, client_secret: String) -> Result<Credentials, String> {
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| format!("can't listen: {e}"))?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let redirect = format!("http://127.0.0.1:{port}");
@@ -316,6 +329,15 @@ mod tests {
         let web = r#"{"web":{"client_id":"i","client_secret":"s"}}"#;
         assert!(read_client(web).unwrap_err().contains("Desktop app"));
         assert!(read_client("\"hunter2\"").is_err_and(|e| !e.contains("hunter2")));
+    }
+
+    #[test]
+    fn signing_in_again_needs_no_file() {
+        let kept = r#"{"client_id":"i","client_secret":"s","refresh_token":"old"}"#;
+        let got = client_for(None, &holding(Some(kept))).unwrap();
+        assert_eq!(got, ("i".into(), "s".into()));
+        let none = client_for(None, &holding(None)).unwrap_err();
+        assert!(none.contains("client file"), "{none}");
     }
 
     #[test]

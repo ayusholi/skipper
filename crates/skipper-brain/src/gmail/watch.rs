@@ -8,8 +8,9 @@ use tracing::{info, warn};
 use super::{Api, Error, check};
 use crate::server::State;
 
-/// The longest wait after repeated trouble.
-const SLOWEST: Duration = Duration::from_secs(15 * 60);
+/// The longest wait after repeated trouble. Short, because the usual trouble is a
+/// laptop without a network, and mail should be noticed soon after it returns.
+const SLOWEST: Duration = Duration::from_secs(2 * 60);
 
 /// Runs until only signing in again would help. A failure or a panic costs one look.
 pub async fn watch(state: Arc<State>, api: Arc<dyn Api + Send + Sync>, every: Duration) {
@@ -67,12 +68,13 @@ mod tests {
     use crate::token::Token;
 
     #[test]
-    fn failures_back_off_up_to_a_quarter_hour() {
+    fn failures_back_off_but_catch_up_soon() {
         let minute = Duration::from_secs(60);
         assert_eq!(delay(minute, 0), minute);
         assert_eq!(delay(minute, 1), minute * 2);
-        assert_eq!(delay(minute, 2), minute * 4);
-        assert_eq!(delay(minute, 40), minute * 15);
+        // Back online, new mail must not wait long to be noticed.
+        assert_eq!(delay(minute, 2), minute * 2);
+        assert_eq!(delay(minute, 40), minute * 2);
         assert_eq!(delay(minute * 60, 3), minute * 60);
     }
 

@@ -170,6 +170,7 @@ for the sender and subject. Off until you set it up:
 2. Publish the app (**In production**). In "Testing" the sign-in expires every 7 days.
 3. `skipper-brain gmail connect <the JSON file>`, open the link it prints and sign in. Google
    warns that the app isn't verified; it is your own. Then delete the JSON file.
+   If the sign-in later expires, `skipper-brain gmail connect` with no file signs in again.
 4. In `brain.toml` set `enabled = true` under `[gmail]`, and
    `systemctl --user restart skipper-brain`.
 

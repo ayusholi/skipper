@@ -17,7 +17,7 @@ use tokio::signal::unix::{SignalKind, signal};
 use tracing::{error, info, warn};
 
 const USAGE: &str = "usage: skipper-brain
-       skipper-brain gmail connect <client file>
+       skipper-brain gmail connect [client file]   (no file: sign in again)
        skipper-brain gmail disconnect";
 
 fn main() -> ExitCode {
@@ -46,23 +46,25 @@ fn main() -> ExitCode {
 fn command(args: &[String]) -> Result<(), String> {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
-        ["gmail", "connect", file] => gmail_connect(file.as_ref()),
+        ["gmail", "connect"] => gmail_connect(None),
+        ["gmail", "connect", file] => gmail_connect(Some(file.as_ref())),
         ["gmail", "disconnect"] => gmail_disconnect(),
         _ => Err(USAGE.into()),
     }
 }
 
-fn gmail_connect(client_file: &std::path::Path) -> Result<(), String> {
-    let credentials = auth::connect(client_file)?;
+fn gmail_connect(client_file: Option<&std::path::Path>) -> Result<(), String> {
+    let (client_id, client_secret) = auth::client_for(client_file, &auth::Keyring)?;
+    let credentials = auth::connect(client_id, client_secret)?;
     let json = serde_json::to_string(&credentials).map_err(|e| e.to_string())?;
     auth::Keyring
         .set(&json)
         .map_err(|e| format!("can't save the sign-in in the keyring: {e}"))?;
     forget_mailbox()?;
-    println!(
-        "Connected, and saved in the keyring. You can delete {}.",
-        client_file.display()
-    );
+    println!("Connected, and saved in the keyring.");
+    if let Some(file) = client_file {
+        println!("You can delete {}.", file.display());
+    }
     println!(
         "Now set enabled = true under [gmail] in {}",
         paths::config().display()

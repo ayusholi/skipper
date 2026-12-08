@@ -773,6 +773,25 @@ fn expired_signin_is_said_at_once_when_someone_is_there() {
 }
 
 #[test]
+fn the_expired_signin_notice_never_makes_a_sound() {
+    let mut r = rig(23, 30);
+    let at_once = commands(r.mind.mail_signin_expired());
+    r.mind.disconnected(BODY);
+    r.mind.mail_signin_expired();
+    let on_connect = commands(r.mind.connected(BODY));
+    for told in [at_once, on_connect] {
+        let said: Vec<_> = told
+            .iter()
+            .filter_map(|c| match c {
+                BrainCommand::Say { sound, .. } => Some(*sound),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(said, [None], "{told:?}");
+    }
+}
+
+#[test]
 fn sender_and_subject_are_never_logged() {
     let mut r = rig(10, 0);
     r.checked(found(vec![invoice()], &[]));

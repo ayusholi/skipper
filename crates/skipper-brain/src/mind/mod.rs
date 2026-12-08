@@ -397,8 +397,10 @@ impl Mind {
         vec![self.sign_in_notice(&body)]
     }
 
+    /// Silent: it can come up in the night, or before a body has said it is
+    /// standing down or fullscreen.
     fn sign_in_notice(&mut self, body: &str) -> Out {
-        self.plain_sticky(body, SIGN_IN_EXPIRED.into(), Some(SoundName::Hmm))
+        self.plain_sticky(body, SIGN_IN_EXPIRED.into())
     }
 
     /// Say who the waiting mail is from, and forget it. False if there is none.
@@ -408,7 +410,7 @@ impl Mind {
             return false;
         };
         let text = announcement(newest, waiting.len() - 1);
-        out.push(self.plain_sticky(body, text, None));
+        out.push(self.plain_sticky(body, text));
         ok(mail::empty(&self.db));
         for body in self.connected_bodies() {
             out.push(envelope(&body, false, false));
@@ -417,7 +419,7 @@ impl Mind {
     }
 
     /// A line that stays until clicked, in his own words rather than the bank's.
-    fn plain_sticky(&mut self, body: &str, text: String, sound: Option<SoundName>) -> Out {
+    fn plain_sticky(&mut self, body: &str, text: String) -> Out {
         let mood = self.persona.face(self.now());
         Out {
             to: body.to_string(),
@@ -425,7 +427,7 @@ impl Mind {
                 text,
                 mood,
                 sticky: true,
-                sound,
+                sound: None,
                 id: None,
             },
         }
