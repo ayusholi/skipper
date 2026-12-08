@@ -2,6 +2,8 @@
 
 use std::time::{Duration, Instant};
 
+use super::arm::{self, ArmPose, Move, Side};
+
 /// Everything the renderer needs to know about how Skipper looks right now.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pose {
@@ -25,6 +27,8 @@ pub struct Pose {
     pub mouth: f32,
     /// Animation frame of the current reaction (advances every [`FRAME_STEP`]).
     pub frame: u8,
+    /// The arm, while one is out.
+    pub arm: Option<ArmPose>,
 }
 
 /// What the dot-matrix face screen shows: a mood, talking, or a system event.
@@ -112,6 +116,7 @@ impl Pose {
             blend: 1.0,
             mouth: 0.0,
             frame: 0,
+            arm: None,
         }
     }
 }
@@ -163,6 +168,8 @@ pub struct Animator {
     shown: Expression,
     from: Expression,
     changed: Instant,
+    /// The arm's move, which arm, and when it started.
+    gesture: Option<(Move, Side, Instant)>,
 }
 
 impl Animator {
@@ -181,6 +188,7 @@ impl Animator {
             shown: Expression::Idle,
             from: Expression::Idle,
             changed: start,
+            gesture: None,
         }
     }
 
@@ -254,8 +262,36 @@ impl Animator {
             blend,
             mouth,
             frame,
+            arm: self.arm(now),
             ..Pose::rest()
         }
+    }
+
+    /// The running move's arm; forgets the move once it's over.
+    fn arm(&mut self, now: Instant) -> Option<ArmPose> {
+        let (m, side, started) = self.gesture?;
+        let arm = arm::pose_at(m, side, now.saturating_duration_since(started));
+        if arm.is_none() {
+            self.gesture = None;
+        }
+        arm
+    }
+
+    /// Start a move, replacing one in progress. A press (closing something)
+    /// is never cut short: a move asked for during one is dropped.
+    pub fn gesture(&mut self, now: Instant, m: Move, side: Side) {
+        if let Some((Move::Press, _, started)) = self.gesture
+            && now.saturating_duration_since(started) < Move::Press.length()
+        {
+            return;
+        }
+        self.gesture = Some((m, side, now));
+    }
+
+    /// Whether an arm is out.
+    pub fn gesturing(&self, now: Instant) -> bool {
+        self.gesture
+            .is_some_and(|(m, _, started)| now.saturating_duration_since(started) < m.length())
     }
 
     /// Change the lasting mood.
@@ -399,6 +435,41 @@ impl Motion {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render::arm::{Move, PRESS_HIT, Side};
+
+    #[test]
+    fn gesture_puts_an_arm_in_the_pose_then_takes_it_away() {
+        let t0 = Instant::now();
+        let mut a = Animator::new(t0, 1);
+        assert!(a.pose(t0).arm.is_none());
+        a.gesture(t0, Move::Wave, Side::Left);
+        assert!(a.pose(t0 + Duration::from_millis(300)).arm.is_some());
+        assert!(a.gesturing(t0 + Duration::from_millis(300)));
+        assert!(a.pose(t0 + Move::Wave.length()).arm.is_none());
+    }
+
+    #[test]
+    fn gesture_replaces_running_move() {
+        let t0 = Instant::now();
+        let mut a = Animator::new(t0, 1);
+        a.gesture(t0, Move::Wave, Side::Left);
+        let t1 = t0 + Duration::from_millis(100);
+        a.gesture(t1, Move::Wave, Side::Left);
+        // Still waving 50 ms past where the first wave would have ended.
+        let late = t0 + Move::Wave.length() + Duration::from_millis(50);
+        assert!(a.pose(late).arm.is_some());
+    }
+
+    #[test]
+    fn press_is_not_replaced() {
+        let t0 = Instant::now();
+        let mut a = Animator::new(t0, 1);
+        a.gesture(t0, Move::Press, Side::Right);
+        a.gesture(t0 + Duration::from_millis(50), Move::Point, Side::Left);
+        let p = a.pose(t0 + PRESS_HIT).arm.unwrap();
+        assert_eq!(p.side, Side::Right);
+        assert!(p.grip > 0.95);
+    }
 
     /// Sample the animator every 10 ms for `secs` seconds.
     fn sample(secs: u64) -> Vec<(f64, Pose)> {

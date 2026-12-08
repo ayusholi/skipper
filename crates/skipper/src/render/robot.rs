@@ -11,6 +11,7 @@ use tiny_skia::{
     SpreadMode, Transform,
 };
 
+use super::arm::{self, ArmPose, Side};
 use super::face::draw_face;
 use super::paint::*;
 use crate::render::animation::{Expression, Pose};
@@ -47,6 +48,8 @@ pub struct FrameKey {
     blend: u8,
     mouth: i32,
     frame: u8,
+    /// Side, out ×20, shoulder and elbow in whole degrees, grip ×10.
+    arm: Option<(Side, i32, i32, i32, i32)>,
 }
 
 /// Cross-fade steps drawn between two faces.
@@ -104,6 +107,15 @@ impl RobotRenderer {
             blend,
             mouth: q(pose.mouth, 10.0),
             frame: pose.frame,
+            arm: pose.arm.map(|a| {
+                (
+                    a.side,
+                    q(a.out, 20.0),
+                    q(a.shoulder, 1.0),
+                    q(a.elbow, 1.0),
+                    q(a.grip, 10.0),
+                )
+            }),
         }
     }
 
@@ -121,6 +133,13 @@ impl RobotRenderer {
             blend: key.blend as f32 / BLEND_STEPS,
             mouth: key.mouth as f32 / 10.0,
             frame: key.frame,
+            arm: key.arm.map(|(side, out, shoulder, elbow, grip)| ArmPose {
+                side,
+                out: out as f32 / 20.0,
+                shoulder: shoulder as f32,
+                elbow: elbow as f32,
+                grip: grip as f32 / 10.0,
+            }),
         }
     }
 
@@ -129,8 +148,8 @@ impl RobotRenderer {
         let key = self.key(pose);
         let scale = self.scale;
         let snapped = self.snapped(key);
-        if key.head_px != (0, 0) {
-            // Head mid-swing: changes every frame, not worth caching.
+        if key.head_px != (0, 0) || key.arm.is_some() {
+            // Head mid-swing or arm moving: changes every frame, not worth caching.
             pm.fill(Color::TRANSPARENT);
             draw_shadow(pm, snapped.bob, scale, BlendMode::SourceOver);
             let ts = Transform::from_scale(scale, scale).pre_translate(0.0, snapped.bob);
@@ -206,6 +225,10 @@ fn draw_figure(pm: &mut Pixmap, pose: &Pose, ts: Transform) {
     draw_antenna(pm, antenna, pose.head.0 * ANTENNA_SWAY, head_ts);
     draw_head(pm, head_ts);
     draw_face(pm, pose, head_ts);
+    // In front of the head, so a salute or a reach past it shows.
+    if let Some(a) = &pose.arm {
+        arm::draw_arm(pm, a, ts);
+    }
 }
 
 fn draw_body(pm: &mut Pixmap, tread: f32, ts: Transform) {
@@ -231,6 +254,12 @@ fn draw_body(pm: &mut Pixmap, tread: f32, ts: Transform) {
             1.8,
             ts,
         );
+    }
+    // Arm ports, one on each side.
+    for x in [arm::PORT_LEFT.0, 120.0 - arm::PORT_LEFT.0] {
+        let port = rrect(x - 3.0, arm::PORT_LEFT.1 - 3.5, 6.0, 7.0, 2.0);
+        fill(pm, &port, solid(STEEL_SHADOW), ts);
+        stroke(pm, &port, OUTLINE, 1.4, ts);
     }
     // Status LED.
     if let Some(p) = PathBuilder::from_circle(79.0, 98.0, 2.6) {
@@ -430,6 +459,113 @@ fn draw_head(pm: &mut Pixmap, ts: Transform) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render::arm::{Move, Side, pose_at};
+    use std::time::Duration;
+
+    #[test]
+    fn no_arm_means_the_same_key_as_before() {
+        let r = RobotRenderer::new(2.0);
+        assert_eq!(
+            r.key(&Pose::rest()),
+            r.key(&Pose {
+                arm: None,
+                ..Pose::rest()
+            })
+        );
+        assert!(r.key(&Pose::rest()).arm.is_none());
+    }
+
+    #[test]
+    fn arm_changes_the_frame() {
+        let arm = pose_at(Move::Wave, Side::Left, Duration::from_millis(400));
+        let (mut a, mut b) = (
+            Pixmap::new(240, 240).unwrap(),
+            Pixmap::new(240, 240).unwrap(),
+        );
+        draw_robot(&mut a, &Pose::rest(), 2.0);
+        draw_robot(
+            &mut b,
+            &Pose {
+                arm,
+                ..Pose::rest()
+            },
+            2.0,
+        );
+        assert_ne!(a.data(), b.data());
+    }
+
+    #[test]
+    fn renders_with_arm_and_head_offset() {
+        let mut r = RobotRenderer::new(2.0);
+        let mut pm = Pixmap::new(240, 240).unwrap();
+        let arm = pose_at(Move::Tap, Side::Left, Duration::from_millis(300));
+        r.render(
+            &mut pm,
+            &Pose {
+                arm,
+                head: (4.0, 1.0),
+                ..Pose::rest()
+            },
+        );
+        let with_lag = pm.data().to_vec();
+        r.render(
+            &mut pm,
+            &Pose {
+                arm,
+                ..Pose::rest()
+            },
+        );
+        assert_ne!(with_lag, pm.data());
+        // The arm is drawn even on the cached path's turf.
+        let mut plain = Pixmap::new(240, 240).unwrap();
+        r.render(&mut plain, &Pose::rest());
+        assert_ne!(plain.data(), pm.data());
+    }
+
+    /// Dev aid: `SKIPPER_PREVIEW=/tmp/arms.png cargo test -p skipper arm_sheet -- --ignored`
+    #[test]
+    #[ignore]
+    fn arm_sheet() {
+        let path = std::env::var("SKIPPER_PREVIEW").expect("set SKIPPER_PREVIEW");
+        let moves = [
+            Move::Tap,
+            Move::Press,
+            Move::Wave,
+            Move::Point,
+            Move::Salute,
+        ];
+        let cols = 6u32;
+        let mut sheet = Pixmap::new(240 * cols, 240 * moves.len() as u32).unwrap();
+        sheet.fill(Color::from_rgba8(0xd8, 0xdd, 0xe3, 255));
+        for (row, m) in moves.iter().enumerate() {
+            for col in 0..cols {
+                let t = m.length() * (col + 1) / (cols + 1);
+                let side = if *m == Move::Press {
+                    Side::Right
+                } else {
+                    Side::Left
+                };
+                let mut pm = Pixmap::new(240, 240).unwrap();
+                draw_robot(
+                    &mut pm,
+                    &Pose {
+                        arm: pose_at(*m, side, t),
+                        ..Pose::rest()
+                    },
+                    2.0,
+                );
+                sheet.draw_pixmap(
+                    (col * 240) as i32,
+                    (row * 240) as i32,
+                    pm.as_ref(),
+                    &Default::default(),
+                    Default::default(),
+                    None,
+                );
+            }
+        }
+        sheet.save_png(path).unwrap();
+    }
 
     fn alpha(pm: &Pixmap, x: u32, y: u32) -> u8 {
         pm.pixel(x, y).unwrap().alpha()

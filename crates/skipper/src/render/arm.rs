@@ -7,8 +7,12 @@
 
 use std::time::Duration;
 
+use tiny_skia::{Color, LineCap, LineJoin, Paint, Path, PathBuilder, Pixmap, Stroke, Transform};
+
+use super::paint::{AMBER, OUTLINE, STEEL_DARK, STEEL_LIGHT, fill, solid, stroke};
+
 /// Where each arm comes out of the torso, logical px.
-const PORT_LEFT: (f32, f32) = (28.0, 96.0);
+pub(crate) const PORT_LEFT: (f32, f32) = (28.0, 96.0);
 /// Mirror line: the robot box is 120 wide.
 const WIDTH: f32 = 120.0;
 const UPPER: f32 = 16.0;
@@ -56,23 +60,26 @@ pub const PRESS_HIT: Duration = Duration::from_millis(300);
 
 const TAP: &[Key] = &[
     (0, 0.0, 0.0, 0.0, 0.0),
-    (120, 1.0, 40.0, 60.0, 0.3),
-    (200, 1.0, 50.0, 40.0, 0.3),
-    (280, 1.0, 40.0, 60.0, 0.3),
-    (360, 1.0, 50.0, 40.0, 0.3),
-    (440, 1.0, 40.0, 60.0, 0.3),
-    (520, 1.0, 50.0, 40.0, 0.3),
-    (600, 1.0, 30.0, 30.0, 0.0),
+    (120, 1.0, 30.0, 100.0, 0.3),
+    (200, 1.0, 40.0, 70.0, 0.3),
+    (280, 1.0, 30.0, 100.0, 0.3),
+    (360, 1.0, 40.0, 70.0, 0.3),
+    (440, 1.0, 30.0, 100.0, 0.3),
+    (520, 1.0, 40.0, 70.0, 0.3),
+    (600, 1.0, 30.0, 100.0, 0.0),
     (700, 0.0, 0.0, 0.0, 0.0),
 ];
 
 const PRESS: &[Key] = &[
     (0, 0.0, 0.0, 0.0, 0.0),
-    (120, 1.0, 60.0, 60.0, 0.0),
+    (120, 1.0, 40.0, 90.0, 0.0),
+    // Folded on the way up, so the hand doesn't swing wide.
+    (180, 1.0, 90.0, 70.0, 0.0),
     (240, 1.0, 140.0, 10.0, 0.0),
     (PRESS_HIT.as_millis() as u32, 1.0, 140.0, 10.0, 1.0),
     (420, 1.0, 140.0, 10.0, 1.0),
-    (500, 1.0, 60.0, 60.0, 0.0),
+    (470, 1.0, 90.0, 70.0, 0.0),
+    (530, 1.0, 40.0, 90.0, 0.0),
     (600, 0.0, 0.0, 0.0, 0.0),
 ];
 
@@ -89,16 +96,16 @@ const WAVE: &[Key] = &[
 
 const POINT: &[Key] = &[
     (0, 0.0, 0.0, 0.0, 0.0),
-    (150, 1.0, 55.0, 65.0, 1.0),
-    (650, 1.0, 55.0, 65.0, 1.0),
+    (150, 1.0, 45.0, 80.0, 1.0),
+    (650, 1.0, 45.0, 80.0, 1.0),
     (800, 0.0, 0.0, 0.0, 0.0),
 ];
 
 const SALUTE: &[Key] = &[
     (0, 0.0, 0.0, 0.0, 0.0),
     (150, 1.0, 120.0, 30.0, 0.0),
-    (260, 1.0, 160.0, 60.0, 0.0),
-    (600, 1.0, 160.0, 60.0, 0.0),
+    (260, 1.0, 150.0, 20.0, 0.0),
+    (600, 1.0, 150.0, 20.0, 0.0),
     (800, 0.0, 0.0, 0.0, 0.0),
 ];
 
@@ -159,6 +166,65 @@ pub fn joints(p: &ArmPose) -> [(f32, f32); 3] {
     [flip(port), flip(elbow), flip(hand)]
 }
 
+/// Arm stroke widths: dark outline under a steel core.
+const ARM_OUTLINE: f32 = 5.0;
+const ARM_CORE: f32 = 3.0;
+const ELBOW_R: f32 = 2.5;
+const FINGER: f32 = 4.5;
+
+/// Draw the arm. Nothing when it's tucked in.
+pub fn draw_arm(pm: &mut Pixmap, p: &ArmPose, ts: Transform) {
+    if p.out < 0.02 {
+        return;
+    }
+    let [port, elbow, hand] = joints(p);
+    let mut pb = PathBuilder::new();
+    pb.move_to(port.0, port.1);
+    pb.line_to(elbow.0, elbow.1);
+    pb.line_to(hand.0, hand.1);
+    let Some(limb) = pb.finish() else {
+        return;
+    };
+    thick(pm, &limb, OUTLINE, ARM_OUTLINE, ts);
+    thick(pm, &limb, STEEL_DARK, ARM_CORE, ts);
+    // Grabber: two fingers along the forearm, spread wider the looser the grip.
+    let (dx, dy) = (hand.0 - elbow.0, hand.1 - elbow.1);
+    let along = dy.atan2(dx);
+    let spread = (15.0 + 25.0 * (1.0 - p.grip.clamp(0.0, 1.0))).to_radians();
+    let reach = FINGER * p.out;
+    let mut pb = PathBuilder::new();
+    for a in [along - spread, along + spread] {
+        pb.move_to(hand.0, hand.1);
+        pb.line_to(hand.0 + reach * a.cos(), hand.1 + reach * a.sin());
+    }
+    if let Some(fingers) = pb.finish() {
+        thick(pm, &fingers, OUTLINE, 3.2, ts);
+        thick(pm, &fingers, STEEL_LIGHT, 1.4, ts);
+    }
+    for (at, r, color) in [(hand, 2.2, STEEL_LIGHT), (elbow, ELBOW_R, AMBER)] {
+        if let Some(c) = PathBuilder::from_circle(at.0, at.1, r) {
+            fill(pm, &c, solid(color), ts);
+            stroke(pm, &c, OUTLINE, 1.2, ts);
+        }
+    }
+}
+
+/// A round-capped, round-jointed stroke.
+fn thick(pm: &mut Pixmap, path: &Path, color: Color, width: f32, ts: Transform) {
+    let paint = Paint {
+        shader: solid(color),
+        anti_alias: true,
+        ..Paint::default()
+    };
+    let s = Stroke {
+        width,
+        line_cap: LineCap::Round,
+        line_join: LineJoin::Round,
+        ..Stroke::default()
+    };
+    pm.stroke_path(path, &paint, &s, ts, None);
+}
+
 /// Where the right hand closes its grip in a press.
 pub fn press_hit_point() -> (f32, f32) {
     let p = pose_at(Move::Press, Side::Right, PRESS_HIT).expect("the hit is inside the press");
@@ -170,7 +236,13 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
-    const ALL: [Move; 5] = [Move::Tap, Move::Press, Move::Wave, Move::Point, Move::Salute];
+    const ALL: [Move; 5] = [
+        Move::Tap,
+        Move::Press,
+        Move::Wave,
+        Move::Point,
+        Move::Salute,
+    ];
 
     fn samples(m: Move) -> impl Iterator<Item = Duration> {
         (0..=m.length().as_millis() as u64)
@@ -181,7 +253,11 @@ mod tests {
     #[test]
     fn every_move_starts_and_ends_tucked_in() {
         for m in ALL {
-            assert_eq!(pose_at(m, Side::Left, Duration::ZERO).unwrap().out, 0.0, "{m:?}");
+            assert_eq!(
+                pose_at(m, Side::Left, Duration::ZERO).unwrap().out,
+                0.0,
+                "{m:?}"
+            );
             let last = pose_at(m, Side::Left, m.length() - Duration::from_millis(1)).unwrap();
             assert!(last.out < 0.05, "{m:?}: {}", last.out);
             assert!(pose_at(m, Side::Left, m.length()).is_none(), "{m:?}");
@@ -193,15 +269,20 @@ mod tests {
         for m in ALL {
             for side in [Side::Left, Side::Right] {
                 for t in samples(m) {
-                    let p = pose_at(m, side, t).unwrap_or_else(|| {
-                        pose_at(m, side, t - Duration::from_millis(1)).unwrap()
-                    });
+                    let p = pose_at(m, side, t)
+                        .unwrap_or_else(|| pose_at(m, side, t - Duration::from_millis(1)).unwrap());
                     for (x, y) in joints(&p) {
                         assert!(
                             (0.0..=120.0).contains(&x) && (0.0..=120.0).contains(&y),
                             "{m:?} {side:?} {t:?}: {x},{y}"
                         );
                     }
+                    // Room for the fingers past the hand.
+                    let (x, y) = joints(&p)[2];
+                    assert!(
+                        (4.0..=116.0).contains(&x) && (4.0..=116.0).contains(&y),
+                        "{m:?} {side:?} {t:?} hand: {x},{y}"
+                    );
                 }
             }
         }
@@ -226,9 +307,13 @@ mod tests {
     #[test]
     fn press_grips_at_the_hit_and_not_before() {
         let at = |ms| {
-            pose_at(Move::Press, Side::Right, PRESS_HIT + Duration::from_millis(ms))
-                .unwrap()
-                .grip
+            pose_at(
+                Move::Press,
+                Side::Right,
+                PRESS_HIT + Duration::from_millis(ms),
+            )
+            .unwrap()
+            .grip
         };
         assert!(at(0) > 0.95);
         let before = PRESS_HIT - Duration::from_millis(100);
@@ -243,5 +328,7 @@ mod tests {
         let mid = Move::Salute.length() / 2;
         let hand = joints(&pose_at(Move::Salute, Side::Left, mid).unwrap())[2];
         assert!(hand.1 < 75.0, "{hand:?}");
+        // At the edge of the head (which starts near x 17), not over the screen.
+        assert!(hand.0 < 20.0, "{hand:?}");
     }
 }
