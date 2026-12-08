@@ -289,6 +289,7 @@ impl Animator {
     }
 
     /// Whether an arm is out.
+    #[cfg(test)]
     pub fn gesturing(&self, now: Instant) -> bool {
         self.gesture
             .is_some_and(|(m, _, started)| now.saturating_duration_since(started) < m.length())

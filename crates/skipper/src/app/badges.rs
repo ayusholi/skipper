@@ -10,11 +10,12 @@ use winit::platform::x11::WindowType;
 use winit::window::WindowId;
 
 use crate::open;
+use crate::render::arm::Move;
 use crate::render::badge::{self, CELL, POP};
 use crate::window::Overlay;
 use crate::window::geometry::{Rect, place_badges};
 
-use super::{App, robot_area};
+use super::{App, robot_area, side_toward};
 
 const FRAME: Duration = Duration::from_millis(16);
 
@@ -88,6 +89,7 @@ impl App {
         let places = place_badges(body, cell, self.badges.len(), robot_area(x11, robot));
         let mut wake = None;
         let mut appeared = false;
+        let mut point = None;
         for (b, at) in self.badges.iter_mut().zip(places) {
             let since = now.saturating_duration_since(b.born);
             if b.overlay.is_none() && !b.failed {
@@ -99,6 +101,10 @@ impl App {
                         b.overlay = Some(overlay);
                         b.at = at;
                         appeared = true;
+                        // Fresh, not one re-made after a fullscreen spell.
+                        if since < POP {
+                            point = Some(side_toward(body.x, body.w, at.0));
+                        }
                     }
                     Err(e) => {
                         log!("couldn't show a badge: {e}");
@@ -126,6 +132,9 @@ impl App {
         // An open bubble moves over to make room.
         if appeared {
             self.follow_robot();
+        }
+        if let Some(side) = point {
+            self.gesture(Move::Point, side, false);
         }
         wake
     }

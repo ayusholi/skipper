@@ -29,6 +29,7 @@ pub enum Side {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Move {
     /// Two or three quick pokes outward: a nudge.
+    #[allow(dead_code)] // First used by the mail nudge.
     Tap,
     /// Reach up and out and close the grip on something (a close button).
     Press,

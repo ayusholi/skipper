@@ -17,6 +17,7 @@ use crate::config::{self, Config};
 use crate::link::{Link, LinkEvent};
 use crate::quiet;
 use crate::render::animation::{Animator, Expression, Motion, Pose};
+use crate::render::arm::{Move, Side};
 use crate::render::badge;
 use crate::render::bubble::{self, BubbleLayout, Lifetime, Reveal, Tail};
 use crate::render::menu::{self, ITEMS, MenuItem};
@@ -487,7 +488,23 @@ impl App {
         } else if self.bubble.is_some() {
             self.close_bubble();
         } else {
+            if wants_wave(self.shown_mood, self.brain.offline()) {
+                self.gesture(Move::Wave, Side::Left, true);
+            }
             self.poke();
+        }
+    }
+
+    /// Move an arm. `asked`: the user just did something to him, so it plays
+    /// even when he's quiet; otherwise quiet hours and stand down skip it.
+    pub(super) fn gesture(&mut self, m: Move, side: Side, asked: bool) {
+        if self.hidden || (!asked && self.silenced()) {
+            return;
+        }
+        if let Some(robot) = self.robot.as_mut() {
+            let now = Instant::now();
+            robot.animator.gesture(now, m, side);
+            robot.next_frame = now;
         }
     }
 
@@ -916,6 +933,20 @@ fn seed() -> u64 {
 }
 
 /// The face to hold when nothing momentary is going on.
+/// A click while he's asleep or without his brain gets a wave.
+fn wants_wave(shown_mood: Expression, offline: bool) -> bool {
+    shown_mood == Expression::Sleeping || offline
+}
+
+/// The arm on the side of the robot that `target_x` is on.
+fn side_toward(robot_x: i32, robot_w: i32, target_x: i32) -> Side {
+    if target_x < robot_x + robot_w / 2 {
+        Side::Left
+    } else {
+        Side::Right
+    }
+}
+
 fn lasting_face(ringing: bool, mail: bool, quiet: bool, mood: Expression) -> Expression {
     if ringing {
         Expression::Alert
@@ -930,6 +961,22 @@ fn lasting_face(ringing: bool, mail: bool, quiet: bool, mood: Expression) -> Exp
 
 #[cfg(test)]
 mod tests {
+    use crate::render::animation::Expression;
+    use crate::render::arm::Side;
+
+    #[test]
+    fn waves_when_asleep_or_offline() {
+        assert!(super::wants_wave(Expression::Sleeping, false));
+        assert!(super::wants_wave(Expression::Idle, true));
+        assert!(!super::wants_wave(Expression::Idle, false));
+    }
+
+    #[test]
+    fn points_toward_the_badge() {
+        assert_eq!(super::side_toward(1000, 240, 900), Side::Left);
+        assert_eq!(super::side_toward(1000, 240, 1300), Side::Right);
+    }
+
     #[test]
     fn what_the_face_shows_first() {
         use crate::render::animation::Expression::*;

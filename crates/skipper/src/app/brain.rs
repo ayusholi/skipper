@@ -14,6 +14,7 @@ use crate::link::{Link, LinkEvent};
 use crate::login;
 use crate::open;
 use crate::render::animation::Expression;
+use crate::render::arm::{Move, Side};
 use crate::render::bubble::Lifetime;
 use crate::sound::{Cue, Sound};
 use crate::watch::apps::{Offer, Reader, pretty_name};
@@ -438,6 +439,10 @@ impl App {
             Kind::Sticky => bubble.life.pin(),
             Kind::Question => bubble.life = Lifetime::lasting(Instant::now(), QUESTION_STAYS),
             Kind::Remark => {}
+        }
+        // A reminder (a line that stays until clicked) gets a salute.
+        if item.kind() == Kind::Sticky {
+            self.gesture(Move::Salute, Side::Left, false);
         }
         match &item {
             Item::Say {
