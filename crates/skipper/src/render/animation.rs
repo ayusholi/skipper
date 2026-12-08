@@ -44,6 +44,8 @@ pub enum Expression {
     Sleeping,
     /// Mood: eyes up, dots ticking over, antenna tipped aside.
     Thinking,
+    /// Unread mail waiting: an envelope over a smile. Stays until he's told you.
+    Mail,
     /// Saying something: idle eyes, mouth flapping.
     Talking,
     /// Charger plugged in: bolt eyes charge up, grin.
@@ -77,13 +79,14 @@ impl Expression {
 
     /// Every expression (used by tests and the contact sheet).
     #[cfg(test)]
-    pub const ALL: [Expression; 15] = [
+    pub const ALL: [Expression; 16] = [
         Expression::Idle,
         Expression::Alert,
         Expression::Pleased,
         Expression::Annoyed,
         Expression::Sleeping,
         Expression::Thinking,
+        Expression::Mail,
         Expression::Talking,
         Expression::Charging,
         Expression::Unplugged,

@@ -165,6 +165,9 @@ impl App {
         match news {
             LinkEvent::Online => {
                 self.set_online(true);
+                // The brain says again if mail is still waiting.
+                self.mail = false;
+                self.apply_mood(Instant::now());
                 self.report_in();
             }
             LinkEvent::Offline => {
@@ -257,6 +260,13 @@ impl App {
             }
             BrainCommand::ClearIcon { icon } => self.clear_icon(icon),
             BrainCommand::SetQuiet { quiet } => self.set_stand_down(quiet),
+            BrainCommand::Mail { waiting, chime } => {
+                self.mail = waiting;
+                self.apply_mood(Instant::now());
+                if chime {
+                    self.beep(Cue::Mail);
+                }
+            }
             BrainCommand::RunAction { request_id, action } => self.run_action(request_id, action),
         }
     }

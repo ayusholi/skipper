@@ -17,6 +17,8 @@ pub enum Cue {
     Dragged,
     /// Off the ground under its own power.
     Flying,
+    /// New mail has arrived.
+    Mail,
 }
 
 pub fn sound_for(cue: Cue) -> Option<Sound> {
@@ -41,6 +43,7 @@ pub fn sound_for(cue: Cue) -> Option<Sound> {
         },
         Cue::Dragged => Whirr,
         Cue::Flying => Whoosh,
+        Cue::Mail => Trill,
     })
 }
 
@@ -63,6 +66,12 @@ mod tests {
                 "{m:?}"
             );
         }
+    }
+
+    #[test]
+    fn mail_has_one_sound_and_its_face_none() {
+        assert_eq!(sound_for(Cue::Mail), Some(Sound::Trill));
+        assert_eq!(sound_for(Cue::Mood(Expression::Mail)), None);
     }
 
     #[test]

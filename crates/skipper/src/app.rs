@@ -131,6 +131,8 @@ pub struct App {
     mood: Expression,
     /// The mood on the face now, to notice when it changes.
     shown_mood: Expression,
+    /// The brain says unread mail is waiting.
+    mail: bool,
     sound: sound::Player,
     next_quiet_check: Instant,
     text: Option<Text>,
@@ -181,6 +183,7 @@ impl App {
             menu: None,
             mood: Expression::Idle,
             shown_mood: Expression::Idle,
+            mail: false,
             sound: sound::Player::new(config.sound_volume),
             next_quiet_check: Instant::now(),
             text,
@@ -510,24 +513,20 @@ impl App {
 
     // ---- mood ------------------------------------------------------------------
 
-    /// Alert while something must be read, asleep during quiet hours, else the
-    /// usual mood.
+    /// Alert while something must be read, then waiting mail, asleep during
+    /// quiet hours, else the usual mood.
     fn apply_mood(&mut self, now: Instant) {
         let quiet = self.quiet_hours_now();
         let ringing = self.brain.waiting_to_ring() || self.showing_sticky();
         if let Some(robot) = self.robot.as_mut() {
-            let mood = if ringing {
-                Expression::Alert
-            } else if quiet {
-                Expression::Sleeping
-            } else {
-                self.mood
-            };
+            let mood = lasting_face(ringing, self.mail, quiet, self.mood);
             robot.animator.set_mood(now, mood);
             if mood != self.shown_mood {
+                // The envelope going isn't a change of mood.
+                let from_mail = self.shown_mood == Expression::Mail;
                 self.shown_mood = mood;
                 // A reminder has its own sound.
-                if !ringing {
+                if !ringing && !from_mail {
                     self.beep(Cue::Mood(mood));
                 }
             }
@@ -916,8 +915,30 @@ fn seed() -> u64 {
         .map_or(0, |d| d.as_nanos() as u64)
 }
 
+/// The face to hold when nothing momentary is going on.
+fn lasting_face(ringing: bool, mail: bool, quiet: bool, mood: Expression) -> Expression {
+    if ringing {
+        Expression::Alert
+    } else if mail {
+        Expression::Mail
+    } else if quiet {
+        Expression::Sleeping
+    } else {
+        mood
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn what_the_face_shows_first() {
+        use crate::render::animation::Expression::*;
+        assert_eq!(super::lasting_face(true, true, true, Pleased), Alert);
+        assert_eq!(super::lasting_face(false, true, true, Pleased), Mail);
+        assert_eq!(super::lasting_face(false, false, true, Pleased), Sleeping);
+        assert_eq!(super::lasting_face(false, false, false, Pleased), Pleased);
+    }
+
     use super::*;
 
     #[test]

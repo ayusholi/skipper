@@ -183,7 +183,7 @@ fn connects_with_the_token_says_hello_and_passes_commands_on() {
     assert!(matches!(next(&events), LinkEvent::Online));
 
     brain.say_hello_back("not json");
-    brain.say_hello_back(r#"{"protocol_version":2,"type":"set_mood","mood":"pleased"}"#);
+    brain.say_hello_back(r#"{"protocol_version":3,"type":"set_mood","mood":"pleased"}"#);
     assert!(matches!(
         next(&events),
         LinkEvent::Command(BrainCommand::SetMood {

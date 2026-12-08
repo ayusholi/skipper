@@ -4,7 +4,7 @@
 //! message's own fields, which are tagged with `type`:
 //!
 //! ```json
-//! {"protocol_version": 2, "type": "user_text", "text": "timer 10m"}
+//! {"protocol_version": 3, "type": "user_text", "text": "timer 10m"}
 //! ```
 
 pub mod command;

@@ -185,6 +185,13 @@ fn brain_commands() -> Vec<(&'static str, BrainCommand)> {
         ),
         ("set_quiet", SetQuiet { quiet: true }),
         (
+            "mail",
+            Mail {
+                waiting: true,
+                chime: false,
+            },
+        ),
+        (
             "clear_icon",
             ClearIcon {
                 icon: IconKind::Note,
@@ -252,9 +259,10 @@ fn no_message_type_is_left_untested() {
             BrainCommand::ClearIcon { .. } => 4,
             BrainCommand::RunAction { .. } => 5,
             BrainCommand::SetQuiet { .. } => 6,
+            BrainCommand::Mail { .. } => 7,
         })
         .collect();
-    assert_eq!(brain.len(), 7);
+    assert_eq!(brain.len(), 8);
 }
 
 /// The wire format itself, so a rename can't slip through unnoticed.
@@ -266,7 +274,7 @@ fn the_json_looks_like_this() {
     });
     assert_eq!(
         serde_json::to_value(&hello).unwrap(),
-        json!({"protocol_version": 2, "type": "hello", "body_id": "laptop-1", "device": "laptop"})
+        json!({"protocol_version": 3, "type": "hello", "body_id": "laptop-1", "device": "laptop"})
     );
     let close = Envelope::new(BrainCommand::RunAction {
         request_id: "r9".into(),
@@ -274,7 +282,7 @@ fn the_json_looks_like_this() {
     });
     assert_eq!(
         serde_json::to_value(&close).unwrap(),
-        json!({"protocol_version": 2, "type": "run_action", "request_id": "r9",
+        json!({"protocol_version": 3, "type": "run_action", "request_id": "r9",
                "action": {"type": "close_window", "window_id": 7}})
     );
 }

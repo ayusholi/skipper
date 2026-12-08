@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// Where both ends find the shared token: this keyring entry, or the variable.
 pub const TOKEN_SERVICE: &str = "skipper";
@@ -148,6 +148,11 @@ pub enum BrainCommand {
     },
     SetQuiet {
         quiet: bool,
+    },
+    /// Whether unread mail is waiting to be told about. `chime` marks an arrival.
+    Mail {
+        waiting: bool,
+        chime: bool,
     },
 }
 

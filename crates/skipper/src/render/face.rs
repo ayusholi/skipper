@@ -67,6 +67,20 @@ const THINKING_RIGHT_EYE_ROWS: (usize, usize) = (2, 5);
 
 // ---- icons -----------------------------------------------------------------
 
+/// A sealed envelope.
+const ENVELOPE: [&str; 10] = [
+    "###############",
+    "##...........##",
+    "#.#.........#.#",
+    "#..#.......#..#",
+    "#...#.....#...#",
+    "#....#...#....#",
+    "#.....###.....#",
+    "#.............#",
+    "#.............#",
+    "###############",
+];
+
 /// Battery outline; bars are added by `items()`.
 const BATTERY: [&str; 8] = [
     "#############..",
@@ -204,6 +218,7 @@ pub(super) fn items(pose: &Pose) -> Vec<Item> {
             blink(&THINKING_RIGHT, 22, THINKING_RIGHT_EYE_ROWS),
             mint(12, 13, &DOTS[f % 3]),
         ],
+        Mail => vec![mint(8, 1, &ENVELOPE), mint(10, 13, &SMILE)],
         Talking => {
             let frame = ((pose.mouth.clamp(0.0, 1.0) * 2.0).round() as usize).min(2);
             let mut v = smug_eyes();
