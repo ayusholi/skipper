@@ -86,6 +86,9 @@ impl App {
     }
 
     pub(super) fn start_close(&mut self, offer: Offer) -> Start {
+        if self.visit.is_some() {
+            return Start::Failed("busy with something else");
+        }
         match self.still_that_window(&offer) {
             Some(true) => {}
             Some(false) => return Start::AlreadyGone,

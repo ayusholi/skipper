@@ -264,6 +264,10 @@ impl App {
             BrainCommand::Nudge { text } => self.start_visit(clip(&text, MAX_TEXT)),
             BrainCommand::Mail { waiting, chime } => {
                 self.mail = waiting;
+                // Told while he was on his way over: nothing left to come for.
+                if !waiting {
+                    self.end_visit();
+                }
                 self.apply_mood(Instant::now());
                 if chime {
                     self.beep(Cue::Mail);
@@ -396,7 +400,7 @@ impl App {
             && self.bubble.is_none()
             && self.input.is_none()
             && self.menu.is_none()
-            && self.trip.is_none();
+            && !self.flying();
         let silenced = self.silenced();
         let replying = self.brain.replying();
         let mut index = 0;
@@ -623,7 +627,7 @@ impl App {
     /// Never without the user's yes: either the one just given for this request,
     /// or one asked for here and now.
     fn close_for_brain(&mut self, request_id: String, window: u32) {
-        let busy = self.trip.is_some()
+        let busy = self.flying()
             || self.closing.is_some()
             || self.brain.closing_pending()
             || self

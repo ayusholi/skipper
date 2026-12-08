@@ -485,6 +485,9 @@ impl App {
             } => {
                 if b.item.is_some() {
                     self.click_brain_bubble(button);
+                } else if self.visit.is_some() {
+                    // "Click me" bubble clicked: same as clicking him.
+                    self.toggle_bubble();
                 } else {
                     b.life.pin();
                 }

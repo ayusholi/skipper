@@ -25,36 +25,51 @@ pub(super) struct Visit {
     text: String,
 }
 
-/// Why a nudge can't be acted on right now, if it can't.
+/// Why a nudge can't be acted on right now, if it can't. `showing`: a question
+/// or a line that stays is up; `clicking`: a click is about to count.
 fn visit_skipped(
     hidden: bool,
     silenced: bool,
     busy: bool,
     dragging: bool,
-    asking: bool,
+    showing: bool,
+    clicking: bool,
 ) -> Option<&'static str> {
     [
-        (hidden, "something is fullscreen"),
+        (hidden, "he's hidden"),
         (silenced, "he's quiet"),
         (busy, "he's already out"),
         (dragging, "he's being dragged"),
-        (asking, "a question is up"),
+        (showing, "something is on show"),
+        (clicking, "a click is coming"),
     ]
     .into_iter()
     .find_map(|(yes, why)| yes.then_some(why))
 }
 
+/// Whether to tap and speak on arrival: not if the mail was told on the way,
+/// and not over a line that stays (a reminder).
+fn speak_on_arrival(mail_waiting: bool, showing_sticky: bool) -> bool {
+    mail_waiting && !showing_sticky
+}
+
 impl App {
+    /// Out on a trip of either kind.
+    pub(super) fn flying(&self) -> bool {
+        self.trip.is_some() || self.visit.is_some()
+    }
+
     /// The brain says unseen mail is worth a visit: fly over and tap.
     pub(super) fn start_visit(&mut self, text: String) {
-        let busy = self.trip.is_some() || self.visit.is_some();
-        let asking = self.showing_question();
+        let showing = self.showing_question() || self.showing_sticky();
+        let clicking = self.clicks.deadline().is_some() || self.press.is_some();
         if let Some(why) = visit_skipped(
             self.hidden,
             self.silenced(),
-            busy,
+            self.flying(),
             self.drag.is_some(),
-            asking,
+            showing,
+            clicking,
         ) {
             return log!("not nudging: {why}");
         }
@@ -62,6 +77,8 @@ impl App {
             return;
         };
         let now = Instant::now();
+        // The idle readings are 15 s apart: look again now.
+        self.pointer.saw(now, x11.pointer().map(|(p, _)| p));
         let size = robot.overlay.window.inner_size();
         let size = (size.width as i32, size.height as i32);
         let scale = robot.overlay.window.scale_factor() as f32;
@@ -115,7 +132,10 @@ impl App {
             robot.tilt = frame.tilt;
             robot.drawn_key = None;
         }
-        if was == Phase::Out && frame.phase == Phase::Press {
+        if was == Phase::Out
+            && frame.phase == Phase::Press
+            && speak_on_arrival(self.mail, self.showing_sticky())
+        {
             self.gesture(Move::Tap, side, true);
             let text = self
                 .visit
@@ -200,7 +220,8 @@ pub(super) fn nudge_spot(
         let x = px as f32 - GAP * scale - (size.0 as f32 - hx * scale);
         ((x.round() as i32, y), Side::Right)
     };
-    (clamp_to_screen(at, size, monitors), side)
+    // On the pointer's own monitor, not straddling two.
+    (clamp_to_screen(at, size, &[screen]), side)
 }
 
 #[cfg(test)]
@@ -209,11 +230,22 @@ mod tests {
 
     #[test]
     fn any_one_reason_skips_the_visit() {
-        assert_eq!(visit_skipped(false, false, false, false, false), None);
-        for i in 0..5 {
+        assert_eq!(
+            visit_skipped(false, false, false, false, false, false),
+            None
+        );
+        for i in 0..6 {
             let f = |n| i == n;
-            assert!(visit_skipped(f(0), f(1), f(2), f(3), f(4)).is_some(), "{i}");
+            let skip = visit_skipped(f(0), f(1), f(2), f(3), f(4), f(5));
+            assert!(skip.is_some(), "{i}");
         }
+    }
+
+    #[test]
+    fn says_nothing_on_arrival_once_the_mail_is_told_or_a_line_stays_up() {
+        assert!(speak_on_arrival(true, false));
+        assert!(!speak_on_arrival(false, false), "mail already told");
+        assert!(!speak_on_arrival(true, true), "a reminder is showing");
     }
 
     #[test]
