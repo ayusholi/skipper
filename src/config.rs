@@ -5,17 +5,24 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+/// Quiet on purpose.
+const DEFAULT_VOLUME: f32 = 0.15;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     /// 0 = plain and polite, 3 = full commander.
     pub sass_level: u8,
     pub sound_enabled: bool,
+    /// 0.0 = silent, 1.0 = as loud as the system volume allows.
+    pub sound_volume: f32,
     /// Silence everything except the user's own reminders.
     pub stand_down: bool,
     pub break_after_minutes: u32,
     pub app_idle_minutes: u32,
     pub app_min_memory_mb: u32,
+    /// WM_CLASS names of apps never to offer to close.
+    pub never_flag: Vec<String>,
     /// Robot window's top-left in X root coordinates (physical px). None = default corner.
     pub position: Option<(i32, i32)>,
     // A TOML table, so it has to stay after the plain values.
@@ -27,10 +34,12 @@ impl Default for Config {
         Config {
             sass_level: 2,
             sound_enabled: true,
+            sound_volume: DEFAULT_VOLUME,
             stand_down: false,
             break_after_minutes: 50,
             app_idle_minutes: 20,
             app_min_memory_mb: 300,
+            never_flag: Vec::new(),
             position: None,
             quiet_hours: QuietHours::default(),
         }
@@ -138,6 +147,12 @@ impl Config {
         };
         let mut config: Config = toml::from_str(&text).map_err(std::io::Error::other)?;
         config.sass_level = config.sass_level.min(3);
+        // TOML allows nan and inf, which would reach the speakers.
+        config.sound_volume = if config.sound_volume.is_finite() {
+            config.sound_volume.clamp(0.0, 1.0)
+        } else {
+            DEFAULT_VOLUME
+        };
         Ok(config)
     }
 
@@ -169,6 +184,11 @@ pub fn save_position(path: &Path, position: (i32, i32)) -> std::io::Result<()> {
 /// Remember the stand-down switch, as carefully as the position.
 pub fn save_stand_down(path: &Path, on: bool) -> std::io::Result<()> {
     update(path, |c| c.stand_down = on)
+}
+
+/// Remember the sound switch.
+pub fn save_sound_enabled(path: &Path, on: bool) -> std::io::Result<()> {
+    update(path, |c| c.sound_enabled = on)
 }
 
 /// `~/.config/skipper/config.toml` (respects `$XDG_CONFIG_HOME`).
@@ -229,12 +249,14 @@ mod tests {
         let c = Config::default();
         assert_eq!(c.sass_level, 2);
         assert!(c.sound_enabled);
+        assert_eq!(c.sound_volume, 0.15);
         assert_eq!(c.quiet_hours.start.to_string(), "23:00");
         assert_eq!(c.quiet_hours.end.to_string(), "08:00");
         assert_eq!(c.position, None);
         assert_eq!(c.break_after_minutes, 50);
         assert_eq!(c.app_idle_minutes, 20);
         assert_eq!(c.app_min_memory_mb, 300);
+        assert!(c.never_flag.is_empty());
     }
 
     #[test]
@@ -256,10 +278,12 @@ mod tests {
         for key in [
             "sass_level",
             "sound_enabled",
+            "sound_volume",
             "stand_down",
             "break_after_minutes",
             "app_idle_minutes",
             "app_min_memory_mb",
+            "never_flag",
             "[quiet_hours]",
         ] {
             assert!(text.contains(key), "{key} missing from:\n{text}");
@@ -283,6 +307,15 @@ mod tests {
         let path = temp_file("sass");
         write(&path, "sass_level = 9\n");
         assert_eq!(Config::load_from(&path).sass_level, 3);
+    }
+
+    #[test]
+    fn volume_is_kept_between_silent_and_full() {
+        let path = temp_file("volume");
+        for (written, read) in [("7.0", 1.0), ("-1.0", 0.0), ("nan", 0.15), ("0.5", 0.5)] {
+            write(&path, &format!("sound_volume = {written}\n"));
+            assert_eq!(Config::load_from(&path).sound_volume, read, "{written}");
+        }
     }
 
     #[test]
@@ -311,6 +344,15 @@ mod tests {
         assert_eq!((c.stand_down, c.sass_level), (true, 0));
         save_stand_down(&path, false).unwrap();
         assert!(!Config::load_from(&path).stand_down);
+    }
+
+    #[test]
+    fn the_sound_switch_survives_a_restart() {
+        let path = temp_file("sound-switch");
+        write(&path, "sass_level = 0\n");
+        save_sound_enabled(&path, false).unwrap();
+        let c = Config::load_from(&path);
+        assert_eq!((c.sound_enabled, c.sass_level), (false, 0));
     }
 
     #[test]

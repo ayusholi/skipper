@@ -24,13 +24,35 @@ pub struct Overlay {
 }
 
 impl Overlay {
-    /// Created hidden; call `show()` once it's positioned.
+    /// Created hidden; call `show()` once it's positioned. Never takes the keyboard.
     pub fn create(
         event_loop: &ActiveEventLoop,
         x11: &X11,
         title: &str,
         size: Size,
         kind: WindowType,
+    ) -> Result<Overlay, Error> {
+        Overlay::build(event_loop, x11, title, size, kind, false)
+    }
+
+    /// A window that can be typed into.
+    pub fn create_typing(
+        event_loop: &ActiveEventLoop,
+        x11: &X11,
+        title: &str,
+        size: Size,
+        kind: WindowType,
+    ) -> Result<Overlay, Error> {
+        Overlay::build(event_loop, x11, title, size, kind, true)
+    }
+
+    fn build(
+        event_loop: &ActiveEventLoop,
+        x11: &X11,
+        title: &str,
+        size: Size,
+        kind: WindowType,
+        typing: bool,
     ) -> Result<Overlay, Error> {
         let attrs = WindowAttributes::default()
             .with_title(title)
@@ -39,13 +61,13 @@ impl Overlay {
             .with_decorations(false)
             .with_resizable(false)
             .with_visible(false)
-            .with_active(false)
+            .with_active(typing)
             .with_window_level(WindowLevel::AlwaysOnTop)
             .with_x11_window_type(vec![kind])
             .with_name("skipper", "skipper");
         let window = event_loop.create_window(attrs)?;
         let xid = x11_window_id(&window).ok_or("not an X11 window")?;
-        x11.apply_companion_hints(xid)?;
+        x11.apply_companion_hints(xid, typing)?;
         let presenter = Presenter::new(x11, xid)?;
         if presenter.depth() != 32 {
             log!(
@@ -61,6 +83,11 @@ impl Overlay {
             presenter,
             pixmap,
         })
+    }
+
+    /// Only meaningful for a typing window that's on screen.
+    pub fn take_focus(&self, x11: &X11) {
+        x11.activate(self.xid);
     }
 
     pub fn show(&self, x: i32, y: i32) {
@@ -79,7 +106,7 @@ impl Overlay {
 
     /// Show again after `hide`. The WM forgets our hints when a window is unmapped.
     pub fn reshow(&self, x11: &X11, x: i32, y: i32) {
-        if let Err(e) = x11.apply_companion_hints(self.xid) {
+        if let Err(e) = x11.apply_companion_hints(self.xid, false) {
             log!("couldn't restore window hints: {e}");
         }
         self.show(x, y);

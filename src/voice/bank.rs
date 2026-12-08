@@ -88,8 +88,12 @@ mod tests {
             let allowed: &[&str] = match e {
                 Event::ReminderDue => &["task"],
                 Event::BreakNudge => &["minutes"],
-                Event::AppIdle => &["app", "minutes"],
-                Event::AppClosed => &["app"],
+                Event::AppIdle => &["app", "minutes", "mb"],
+                Event::AppClosed | Event::AppStillOpen => &["app"],
+                Event::ReminderOverdue | Event::ReminderSet => &["task", "when"],
+                Event::ReminderCancelled => &["task"],
+                Event::NoSuchReminder => &["number"],
+                Event::NotUnderstood => &["example"],
                 _ => &[],
             };
             for sass in 0..=3 {
@@ -101,7 +105,12 @@ mod tests {
                     // The useful part must always be there.
                     let must = match e {
                         Event::ReminderDue => "{task}",
-                        Event::AppIdle | Event::AppClosed => "{app}",
+                        Event::AppIdle => "{mb}",
+                        Event::AppClosed | Event::AppStillOpen => "{app}",
+                        Event::ReminderOverdue | Event::ReminderSet | Event::ReminderCancelled => {
+                            "{task}"
+                        }
+                        Event::NotUnderstood => "{example}",
                         _ => "",
                     };
                     assert!(l.contains(must), "{}: no {must} in {l}", e.key());

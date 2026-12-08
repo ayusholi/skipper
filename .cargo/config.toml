@@ -1,0 +1,4 @@
+# Link ALSA (needed for sound) directly, so building doesn't require pkg-config.
+# Needs libasound2-dev. This replaces the alsa-sys build script.
+[target.x86_64-unknown-linux-gnu.alsa]
+rustc-link-lib = ["asound"]

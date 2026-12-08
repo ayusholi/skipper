@@ -56,8 +56,15 @@ impl Text {
         w
     }
 
-    /// Greedy word wrap. A single word wider than `max_w` gets a line to itself.
+    /// Greedy word wrap, keeping the line breaks already there. A single word wider
+    /// than `max_w` gets a line to itself.
     pub fn wrap(&self, s: &str, px: f32, max_w: f32) -> Vec<String> {
+        s.lines()
+            .flat_map(|l| self.wrap_line(l, px, max_w))
+            .collect()
+    }
+
+    fn wrap_line(&self, s: &str, px: f32, max_w: f32) -> Vec<String> {
         let mut lines: Vec<String> = Vec::new();
         let mut cur = String::new();
         for word in s.split_whitespace() {
@@ -157,6 +164,12 @@ mod tests {
             assert!(t.measure(l, 28.0) <= 400.0, "{l:?} is too wide");
         }
         assert_eq!(lines.join(" "), s, "wrapping must not lose or change words");
+    }
+
+    #[test]
+    fn wrap_keeps_line_breaks() {
+        let Some(t) = text() else { return };
+        assert_eq!(t.wrap("one two\nthree", 28.0, 4000.0), ["one two", "three"]);
     }
 
     #[test]

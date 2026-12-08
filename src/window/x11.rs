@@ -9,9 +9,11 @@ use std::error::Error;
 use tiny_skia::Pixmap;
 use x11rb::CURRENT_TIME;
 use x11rb::connection::{Connection, RequestConnection};
+use x11rb::properties::WmHints;
 use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::protocol::xproto::{
-    AtomEnum, ConnectionExt as _, CreateGCAux, Gcontext, ImageFormat, KeyButMask, PropMode, Window,
+    AtomEnum, ClientMessageEvent, ConnectionExt as _, CreateGCAux, EventMask, Gcontext,
+    ImageFormat, KeyButMask, PropMode, Window,
 };
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
@@ -30,6 +32,13 @@ x11rb::atom_manager! {
         _NET_WM_STATE_STICKY,
         _NET_WM_DESKTOP,
         _NET_WM_USER_TIME,
+        _NET_ACTIVE_WINDOW,
+        _NET_CLIENT_LIST,
+        _NET_CLOSE_WINDOW,
+        _NET_FRAME_EXTENTS,
+        _GTK_FRAME_EXTENTS,
+        WM_PROTOCOLS,
+        WM_DELETE_WINDOW,
     }
 }
 
@@ -132,8 +141,9 @@ impl X11 {
     }
 
     /// Keep the window out of the dock/Alt-Tab, above others, on every workspace.
+    /// Unless `typing`, also tell the WM it must never be given the keyboard.
     /// Must be called while the window is still unmapped (the WM reads these on map).
-    pub fn apply_companion_hints(&self, win: Window) -> Result<()> {
+    pub fn apply_companion_hints(&self, win: Window, typing: bool) -> Result<()> {
         let a = &self.atoms;
         let state = [
             a._NET_WM_STATE_SKIP_TASKBAR,
@@ -155,16 +165,166 @@ impl X11 {
             AtomEnum::CARDINAL,
             &[0xFFFF_FFFF],
         )?;
-        // Zero asks the WM not to focus the window when it's mapped.
-        self.conn.change_property32(
-            PropMode::REPLACE,
-            win,
-            a._NET_WM_USER_TIME,
-            AtomEnum::CARDINAL,
-            &[0],
-        )?;
+        if !typing {
+            // Zero asks the WM not to focus the window when it's mapped, and the
+            // input hint not to focus it later either, clicks included.
+            self.conn.change_property32(
+                PropMode::REPLACE,
+                win,
+                a._NET_WM_USER_TIME,
+                AtomEnum::CARDINAL,
+                &[0],
+            )?;
+            let mut hints = WmHints::new();
+            hints.input = Some(false);
+            hints.set(&self.conn, win)?;
+        }
         self.conn.flush()?;
         Ok(())
+    }
+
+    /// The X11 window with the keyboard. None for a native Wayland one.
+    pub fn active_window(&self) -> Option<Window> {
+        self.conn
+            .get_property(
+                false,
+                self.root,
+                self.atoms._NET_ACTIVE_WINDOW,
+                AtomEnum::WINDOW,
+                0,
+                1,
+            )
+            .ok()?
+            .reply()
+            .ok()?
+            .value32()?
+            .next()
+            .filter(|&w| w != x11rb::NONE)
+    }
+
+    /// Every window the WM manages. None if the list can't be read.
+    pub fn client_list(&self) -> Option<Vec<Window>> {
+        let reply = self
+            .conn
+            .get_property(
+                false,
+                self.root,
+                self.atoms._NET_CLIENT_LIST,
+                AtomEnum::WINDOW,
+                0,
+                4096,
+            )
+            .ok()?
+            .reply()
+            .ok()?;
+        Some(reply.value32().map(Iterator::collect).unwrap_or_default())
+    }
+
+    /// The class part of WM_CLASS.
+    pub fn class_of(&self, win: Window) -> Option<String> {
+        let reply = self
+            .conn
+            .get_property(false, win, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 256)
+            .ok()?
+            .reply()
+            .ok()?;
+        let class = reply.value.split(|&b| b == 0).nth(1)?;
+        Some(String::from_utf8_lossy(class).into_owned())
+    }
+
+    /// The window as it looks on screen, title bar included, shadows excluded.
+    pub fn frame_rect(&self, win: Window) -> Option<Rect> {
+        let size = self.conn.get_geometry(win).ok()?.reply().ok()?;
+        let origin = self
+            .conn
+            .translate_coordinates(win, self.root, 0, 0)
+            .ok()?
+            .reply()
+            .ok()?;
+        let mut r = Rect::new(
+            origin.dst_x.into(),
+            origin.dst_y.into(),
+            size.width.into(),
+            size.height.into(),
+        );
+        // Left, right, top, bottom: a frame adds to the window, a shadow is inside it.
+        for (atom, sign) in [
+            (self.atoms._NET_FRAME_EXTENTS, 1),
+            (self.atoms._GTK_FRAME_EXTENTS, -1),
+        ] {
+            let e: Vec<i32> = self
+                .numbers(win, atom)
+                .iter()
+                .map(|&v| sign * v as i32)
+                .collect();
+            if let [left, right, top, bottom] = e[..] {
+                r = Rect::new(
+                    r.x - left,
+                    r.y - top,
+                    r.w + left + right,
+                    r.h + top + bottom,
+                );
+            }
+        }
+        Some(r)
+    }
+
+    /// Whether `win` can be asked to close. Without this the WM would answer a close
+    /// request by cutting the program off, which is as good as killing it.
+    pub fn takes_close_requests(&self, win: Window) -> bool {
+        self.numbers_of(win, self.atoms.WM_PROTOCOLS, AtomEnum::ATOM)
+            .contains(&self.atoms.WM_DELETE_WINDOW)
+    }
+
+    /// Politely ask for `win` to be closed, exactly as its close button would.
+    pub fn request_close(&self, win: Window) {
+        if !self.takes_close_requests(win) {
+            log!("not closing a window that can't be asked politely");
+            return;
+        }
+        // Timestamp, then source 2 ("a pager": the user's doing).
+        self.ask_wm(
+            win,
+            self.atoms._NET_CLOSE_WINDOW,
+            [CURRENT_TIME, 2, 0, 0, 0],
+        );
+    }
+
+    fn numbers(&self, win: Window, atom: u32) -> Vec<u32> {
+        self.numbers_of(win, atom, AtomEnum::CARDINAL)
+    }
+
+    fn numbers_of(&self, win: Window, atom: u32, kind: AtomEnum) -> Vec<u32> {
+        self.conn
+            .get_property(false, win, atom, kind, 0, 64)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .and_then(|r| r.value32().map(|v| v.collect()))
+            .unwrap_or_default()
+    }
+
+    /// Ask the WM to give `win` the keyboard.
+    pub fn activate(&self, win: Window) {
+        // Source 2 ("a pager") says this is the user's doing.
+        self.ask_wm(
+            win,
+            self.atoms._NET_ACTIVE_WINDOW,
+            [2, CURRENT_TIME, 0, 0, 0],
+        );
+    }
+
+    /// An EWMH request: a client message sent to the root window.
+    fn ask_wm(&self, win: Window, message: u32, data: [u32; 5]) {
+        let event = ClientMessageEvent::new(32, win, message, data);
+        let mask = EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY;
+        let sent = self
+            .conn
+            .send_event(false, self.root, mask, event)
+            .map(drop)
+            .and_then(|()| self.conn.flush());
+        if let Err(e) = sent {
+            log!("couldn't send a request to the window manager: {e}");
+        }
     }
 
     /// Pointer position in root coordinates, and whether the left button is down.

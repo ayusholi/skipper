@@ -1,5 +1,6 @@
 //! X11 window setup, always-on-top, positioning and drag.
 
+pub mod flight;
 pub mod geometry;
 mod overlay;
 pub mod x11;

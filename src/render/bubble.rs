@@ -54,6 +54,15 @@ impl Lifetime {
         }
     }
 
+    /// Stays for `hold` unless hovered or pinned.
+    pub fn lasting(now: Instant, hold: Duration) -> Lifetime {
+        Lifetime {
+            hide_at: now + hold,
+            hovered: false,
+            pinned: false,
+        }
+    }
+
     pub fn hover(&mut self, now: Instant, over: bool) {
         if self.hovered && !over {
             self.hide_at = now + HOLD;
@@ -74,6 +83,8 @@ impl Lifetime {
 /// A laid-out bubble, sized in physical px (window size).
 pub struct BubbleLayout {
     pub lines: Vec<String>,
+    /// Labels and logical widths of the buttons under the message; usually none.
+    buttons: Vec<(String, f32)>,
     pub width: u32,
     pub height: u32,
 }
@@ -94,6 +105,32 @@ pub struct Reveal {
 }
 
 impl BubbleLayout {
+    /// Each button as (x, y, width, height) in the window, physical px.
+    pub fn button_rects(&self, tail_right: bool, s: f32) -> Vec<(f32, f32, f32, f32)> {
+        let tail = Tail {
+            y: 0.0,
+            right: tail_right,
+        };
+        let (left, _) = sides(self.width as f32, Some(tail), s);
+        let y = self.height as f32 - (BORDER + PAD_Y + BUTTON_H) * s;
+        let mut x = left + PAD_X * s;
+        self.buttons
+            .iter()
+            .map(|(_, wide)| {
+                let rect = (x, y, wide * s, BUTTON_H * s);
+                x += (wide + BUTTON_GAP) * s;
+                rect
+            })
+            .collect()
+    }
+
+    /// Which button is under `at` (window px).
+    pub fn button_at(&self, at: (f32, f32), tail_right: bool, s: f32) -> Option<usize> {
+        self.button_rects(tail_right, s)
+            .iter()
+            .position(|&(x, y, w, h)| (x..x + w).contains(&at.0) && (y..y + h).contains(&at.1))
+    }
+
     fn total_chars(&self) -> usize {
         self.lines.iter().map(|l| l.chars().count()).sum()
     }
@@ -135,7 +172,32 @@ impl BubbleLayout {
     }
 }
 
+/// Button metrics, logical px.
+const BUTTON_H: f32 = 24.0;
+const BUTTON_PAD: f32 = 10.0;
+const BUTTON_GAP: f32 = 8.0;
+const BUTTON_PX: f32 = 13.0;
+
+#[cfg(test)]
 pub fn layout(text: &Text, line: &str, scale: f32) -> BubbleLayout {
+    layout_with(text, line, &[], scale)
+}
+
+pub fn layout_with(text: &Text, line: &str, buttons: &[&str], scale: f32) -> BubbleLayout {
+    let buttons: Vec<(String, f32)> = buttons
+        .iter()
+        .map(|label| {
+            let wide = text.measure(label, BUTTON_PX) + 2.0 * BUTTON_PAD;
+            (label.to_string(), wide)
+        })
+        .collect();
+    let gaps = BUTTON_GAP * buttons.len().saturating_sub(1) as f32;
+    let row_w = (buttons.iter().map(|b| b.1).sum::<f32>() + gaps) * scale;
+    let row_h = if buttons.is_empty() {
+        0.0
+    } else {
+        (BUTTON_H + BUTTON_GAP) * scale
+    };
     let px = FONT_PX * scale;
     let indent = text.measure(PROMPT, px);
     let cursor = cursor_width(px);
@@ -145,14 +207,16 @@ pub fn layout(text: &Text, line: &str, scale: f32) -> BubbleLayout {
         .iter()
         .map(|l| text.measure(l, px))
         .fold(0.0, f32::max);
-    let width = (text_w + indent + cursor + 2.0 * PAD_X * scale).max(MIN_WIDTH * scale);
+    let width = (text_w + indent + cursor).max(row_w) + 2.0 * PAD_X * scale;
+    let width = width.max(MIN_WIDTH * scale);
     // The tail sits outside the panel, on one side.
     let width = (width + TAIL * scale).ceil();
     let body = lines.len() as f32 * text.line_height(px);
     let chrome = (2.0 * PAD_Y + HEADER_GAP + 2.0 * BORDER) * scale;
-    let height = (body + header_height(text, scale) + chrome).ceil();
+    let height = (body + row_h + header_height(text, scale) + chrome).ceil();
     BubbleLayout {
         lines,
+        buttons,
         width: width as u32,
         height: height as u32,
     }
@@ -323,6 +387,24 @@ pub fn draw_bubble(
         paint.set_color(with_alpha(GLOW, 0.9));
         pm.fill_rect(r, &paint, id, None);
     }
+
+    // Buttons, along the bottom.
+    for ((x, y, w, h), (label, _)) in l.button_rects(tail.right, s).into_iter().zip(&l.buttons) {
+        let Some(rect) = Rect::from_xywh(x, y, w, h) else {
+            continue;
+        };
+        let path = PathBuilder::from_rect(rect);
+        let mut paint = Paint::default();
+        paint.set_color(with_alpha(GLOW, 0.14));
+        pm.fill_rect(rect, &paint, id, None);
+        stroke(pm, &path, with_alpha(GLOW, 0.85), BORDER * s, id);
+        let px = BUTTON_PX * s;
+        let at = (
+            x + (w - text.measure(label, px)) / 2.0,
+            y + (h - text.line_height(px)) / 2.0,
+        );
+        text.draw(pm, label, at.0, at.1, px, TEXT_COLOR);
+    }
 }
 
 #[cfg(test)]
@@ -338,6 +420,36 @@ mod tests {
 
     fn font() -> Option<Text> {
         Text::load_mono()
+    }
+
+    #[test]
+    fn buttons_make_room_and_can_be_hit_where_they_are_drawn() {
+        let Some(t) = font() else { return };
+        let plain = layout(&t, "Close it?", 2.0);
+        let asking = layout_with(&t, "Close it?", &["Close", "Leave it"], 2.0);
+        assert!(asking.height > plain.height);
+        for right in [true, false] {
+            let rects = asking.button_rects(right, 2.0);
+            assert_eq!(rects.len(), 2);
+            for (i, (x, y, w, h)) in rects.iter().copied().enumerate() {
+                assert!(x >= 0.0 && x + w <= asking.width as f32, "{right} {i}");
+                assert!(y >= 0.0 && y + h <= asking.height as f32, "{right} {i}");
+                let hit = asking.button_at((x + w / 2.0, y + h / 2.0), right, 2.0);
+                assert_eq!(hit, Some(i));
+            }
+            assert!(rects[0].0 + rects[0].2 < rects[1].0, "they don't overlap");
+            assert_eq!(asking.button_at((1.0, 1.0), right, 2.0), None);
+        }
+        assert_eq!(plain.button_at((10.0, 10.0), true, 2.0), None);
+        let tail = Tail {
+            y: 20.0,
+            right: true,
+        };
+        let mut with = Pixmap::new(asking.width, asking.height).unwrap();
+        draw_bubble(&mut with, &t, &asking, tail, 2.0, ALL);
+        let (x, y, w, h) = asking.button_rects(true, 2.0)[0];
+        let edge = with.pixel((x + w / 2.0) as u32, y as u32).unwrap();
+        assert!(edge.green() > 100, "button outline missing: {edge:?} {h}");
     }
 
     #[test]

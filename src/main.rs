@@ -17,10 +17,28 @@ use winit::platform::x11::EventLoopBuilderExtX11;
 
 use crate::render::animation::Expression;
 
+/// How often to ask how long input has been quiet.
+const IDLE_EVERY: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// How often to look at which apps are open.
+const APPS_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
+
 fn main() {
     let demo = std::env::args().any(|a| a == "--demo");
     let demo_moods = std::env::args().any(|a| a == "--demo-moods");
     logging::init(logging::default_path());
+    // What the app watcher can see right now, then exit.
+    if std::env::args().any(|a| a == "--list-windows") {
+        let config = config::Config::load_or_create(&config::default_path());
+        watch::apps::print_windows(config.never_flag);
+        return;
+    }
+    // Ignores sound_enabled and quiet hours: asking to hear them is the point.
+    // Runs beside a Skipper that's already up.
+    if std::env::args().any(|a| a == "--demo-sounds") {
+        sound::demo(config::Config::load_or_create(&config::default_path()).sound_volume);
+        return;
+    }
 
     // Bound to a name so the lock is held until main returns.
     let _instance = match instance::claim(&instance::name()) {
@@ -59,14 +77,36 @@ fn main() {
     }
 
     let proxy = event_loop.create_proxy();
-    watch::fullscreen::spawn(move |on| proxy.send_event(app::UserEvent::Fullscreen(on)).is_ok());
+    watch::idle::spawn(IDLE_EVERY, move |idle| {
+        proxy.send_event(app::UserEvent::Idle(idle)).is_ok()
+    });
+
+    let proxy = event_loop.create_proxy();
+    watch::fullscreen::spawn(move |change| {
+        use watch::fullscreen::Change;
+        proxy
+            .send_event(match change {
+                Change::Active(window) => app::UserEvent::Active(window),
+                Change::Fullscreen(on) => app::UserEvent::Fullscreen(on),
+            })
+            .is_ok()
+    });
     if demo_moods {
         spawn_mood_demo(event_loop.create_proxy());
     }
 
+    let proxy = event_loop.create_proxy();
+    let tray = tray::Tray::spawn(move |action| {
+        let _ = proxy.send_event(app::UserEvent::Tray(action));
+    });
+
     let config_path = config::default_path();
     let config = config::Config::load_or_create(&config_path);
-    if let Err(e) = event_loop.run_app(&mut app::App::new(config_path, config)) {
+    let proxy = event_loop.create_proxy();
+    watch::apps::spawn(config.never_flag.clone(), APPS_EVERY, move |scan| {
+        proxy.send_event(app::UserEvent::Apps(scan)).is_ok()
+    });
+    if let Err(e) = event_loop.run_app(&mut app::App::new(config_path, config, tray)) {
         log!("event loop error: {e}");
         std::process::exit(1);
     }

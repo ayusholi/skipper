@@ -20,12 +20,25 @@ pub enum Event {
     BreakNudge,
     AppIdle,
     AppClosed,
+    AppStillOpen,
     QuietModeOn,
     Error,
+    ReminderOverdue,
+    ReminderSet,
+    ReminderCancelled,
+    NoSuchReminder,
+    NothingPending,
+    NotUnderstood,
+    WakeUp,
 }
 
 impl Event {
-    pub const ALL: [Event; 12] = [
+    /// One of the user's own reminders going off.
+    pub fn is_reminder(self) -> bool {
+        matches!(self, Event::ReminderDue | Event::ReminderOverdue)
+    }
+
+    pub const ALL: [Event; 20] = [
         Event::Click,
         Event::DoubleClick,
         Event::GreetingMorning,
@@ -36,8 +49,16 @@ impl Event {
         Event::BreakNudge,
         Event::AppIdle,
         Event::AppClosed,
+        Event::AppStillOpen,
         Event::QuietModeOn,
         Event::Error,
+        Event::ReminderOverdue,
+        Event::ReminderSet,
+        Event::ReminderCancelled,
+        Event::NoSuchReminder,
+        Event::NothingPending,
+        Event::NotUnderstood,
+        Event::WakeUp,
     ];
 
     /// Table name in `assets/quips.toml`.
@@ -53,8 +74,16 @@ impl Event {
             Event::BreakNudge => "break_nudge",
             Event::AppIdle => "app_idle",
             Event::AppClosed => "app_closed",
+            Event::AppStillOpen => "app_still_open",
             Event::QuietModeOn => "quiet_mode_on",
             Event::Error => "error",
+            Event::ReminderOverdue => "reminder_overdue",
+            Event::ReminderSet => "reminder_set",
+            Event::ReminderCancelled => "reminder_cancelled",
+            Event::NoSuchReminder => "no_such_reminder",
+            Event::NothingPending => "nothing_pending",
+            Event::NotUnderstood => "not_understood",
+            Event::WakeUp => "wake_up",
         }
     }
 }
@@ -96,12 +125,22 @@ impl Voice {
         self.stand_down = on;
     }
 
+    /// Quiet hours or stand down: nothing but the user's own reminders.
+    pub fn is_silenced(&self, now: TimeOfDay) -> bool {
+        self.stand_down || self.is_quiet(now)
+    }
+
     /// A line for `event`, or None if Skipper should keep silent.
     pub fn line(&mut self, event: Event, now: TimeOfDay, vars: &[(&str, &str)]) -> Option<String> {
         // The user's own reminders are the one thing that always gets through.
-        if event != Event::ReminderDue && (self.stand_down || self.is_quiet(now)) {
+        if !event.is_reminder() && self.is_silenced(now) {
             return None;
         }
+        self.reply(event, vars)
+    }
+
+    /// An answer to something the user just typed: given even when silenced.
+    pub fn reply(&mut self, event: Event, vars: &[(&str, &str)]) -> Option<String> {
         self.picker.pick(event, self.sass, vars)
     }
 }
@@ -118,7 +157,15 @@ mod tests {
         Voice::new(2, QuietHours::default(), stand_down, 1)
     }
 
-    const VARS: [(&str, &str); 3] = [("app", "Files"), ("minutes", "20"), ("task", "call home")];
+    const VARS: [(&str, &str); 7] = [
+        ("app", "Files"),
+        ("minutes", "20"),
+        ("task", "call home"),
+        ("when", "18:30"),
+        ("number", "4"),
+        ("example", "timer 10m"),
+        ("mb", "640"),
+    ];
 
     #[test]
     fn quiet_hours_wrap_past_midnight() {
@@ -169,9 +216,15 @@ mod tests {
         for (mut v, time) in [(voice(false), at(2, 0)), (voice(true), at(12, 0))] {
             for e in Event::ALL {
                 let said = v.line(e, time, &VARS);
-                assert_eq!(said.is_some(), e == Event::ReminderDue, "{e:?} at {time}");
+                let reminder = matches!(e, Event::ReminderDue | Event::ReminderOverdue);
+                assert_eq!(said.is_some(), reminder, "{e:?} at {time}");
             }
         }
+    }
+
+    #[test]
+    fn a_typed_command_is_answered_even_when_silenced() {
+        assert!(voice(true).reply(Event::NotUnderstood, &VARS).is_some());
     }
 
     #[test]

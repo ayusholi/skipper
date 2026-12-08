@@ -1,5 +1,5 @@
-//! Reports when the active window is fullscreen. Event-driven: the thread sleeps
-//! until the X server says a property changed.
+//! Reports which window is active and whether it is fullscreen. Event-driven: the
+//! thread sleeps until the X server says a property changed.
 //!
 //! Under Wayland only X11 (XWayland) windows are visible here.
 
@@ -20,8 +20,15 @@ x11rb::atom_manager! {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub enum Change {
+    /// The keyboard moved. None: to nothing X11 can see.
+    Active(Option<u32>),
+    Fullscreen(bool),
+}
+
 /// Call `send` on every change, until it returns false.
-pub fn spawn(send: impl FnMut(bool) -> bool + Send + 'static) {
+pub fn spawn(send: impl FnMut(Change) -> bool + Send + 'static) {
     let spawned = std::thread::Builder::new()
         .name("skipper-fullscreen".into())
         .spawn(move || {
@@ -34,7 +41,7 @@ pub fn spawn(send: impl FnMut(bool) -> bool + Send + 'static) {
     }
 }
 
-fn watch(mut send: impl FnMut(bool) -> bool) -> Result<(), Box<dyn Error>> {
+fn watch(mut send: impl FnMut(Change) -> bool) -> Result<(), Box<dyn Error>> {
     let (conn, screen) = RustConnection::connect(None)?;
     let root = conn.setup().roots[screen].root;
     let atoms = Atoms::new(&conn)?.reply()?;
@@ -56,13 +63,16 @@ fn watch(mut send: impl FnMut(bool) -> bool) -> Result<(), Box<dyn Error>> {
                 listen(&conn, active, EventMask::PROPERTY_CHANGE)?;
             }
             watched = active;
+            if !send(Change::Active((active != x11rb::NONE).then_some(active))) {
+                return Ok(());
+            }
         }
         let now = watched != x11rb::NONE
             && property(&conn, watched, atoms._NET_WM_STATE, AtomEnum::ATOM)
                 .contains(&atoms._NET_WM_STATE_FULLSCREEN);
         if now != fullscreen {
             fullscreen = now;
-            if !send(now) {
+            if !send(Change::Fullscreen(now)) {
                 return Ok(());
             }
         }

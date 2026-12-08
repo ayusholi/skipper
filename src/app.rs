@@ -3,11 +3,12 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use tiny_skia::{FilterQuality, Pixmap, PixmapPaint, Transform};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
-use winit::event::{ElementState, KeyEvent, MouseButton, WindowEvent};
+use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
-use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
+use winit::keyboard::ModifiersState;
 use winit::platform::x11::WindowType;
 use winit::window::WindowId;
 
@@ -18,13 +19,31 @@ use crate::render::menu::{self, ITEMS, MenuItem};
 use crate::render::reactions::reaction_for;
 use crate::render::robot::{FrameKey, RobotRenderer};
 use crate::render::text::Text;
+use crate::sound::{self, Cue};
+use crate::tasks::breaks::Breaks;
+use crate::tasks::reminders::{self, Store};
+use crate::tray;
 use crate::voice::{Event, Voice};
+use crate::watch::apps::{Offer, Scan, Tracker};
 use crate::watch::system::SystemEvent;
 use crate::window::geometry::{
     BubblePlacement, Rect, area_for, clamp_to_screen, is_drag, place_bubble, place_menu,
 };
 use crate::window::x11::X11;
 use crate::window::{Overlay, start_position};
+
+#[path = "app/apps.rs"]
+mod app_closer;
+mod clicks;
+mod input;
+mod tasks;
+#[path = "app/tray.rs"]
+mod tray_menu;
+
+use app_closer::{Closing, Trip};
+use clicks::Clicks;
+use input::InputBox;
+use tasks::Alarm;
 
 type Error = Box<dyn std::error::Error>;
 
@@ -37,6 +56,14 @@ pub enum UserEvent {
     Fullscreen(bool),
     /// Change Skipper's lasting mood.
     Mood(Expression),
+    /// How long since the last key press or mouse movement.
+    Idle(Duration),
+    /// Something was chosen from the tray menu.
+    Tray(tray::Action),
+    /// The keyboard moved to another window.
+    Active(Option<u32>),
+    /// A fresh look at the open apps.
+    Apps(Scan),
 }
 
 /// Robot window size in logical px.
@@ -61,6 +88,8 @@ struct Robot {
     drawn_key: Option<FrameKey>,
     /// Where we last put the window (the WM moves it asynchronously).
     at: (i32, i32),
+    /// Lean while flying, radians clockwise.
+    tilt: f32,
 }
 
 struct Bubble {
@@ -71,6 +100,12 @@ struct Bubble {
     /// What's currently drawn (typing progress + cursor).
     shown: Reveal,
     life: Lifetime,
+    /// The reminders it announces; clicking it dismisses them. Usually empty.
+    alarm: Vec<u32>,
+    /// The app it's asking about, if it has Close / Leave it buttons.
+    offer: Option<Offer>,
+    /// Pointer position inside it (physical px).
+    cursor: (f64, f64),
 }
 
 struct Menu {
@@ -89,6 +124,9 @@ pub struct App {
     voice: Voice,
     /// The mood to show outside quiet hours.
     mood: Expression,
+    /// The mood on the face now, to notice when it changes.
+    shown_mood: Expression,
+    sound: sound::Player,
     next_quiet_check: Instant,
     text: Option<Text>,
     modifiers: ModifiersState,
@@ -100,12 +138,38 @@ pub struct App {
     press: Option<(f64, f64)>,
     /// While dragging: where in the window the pointer grabbed it.
     drag: Option<(i32, i32)>,
-    /// Out of the way because something is fullscreen.
+    /// Off screen, for either of the two reasons below.
     hidden: bool,
+    /// Something is fullscreen.
+    fullscreen: bool,
+    /// Hidden from the tray menu.
+    user_hidden: bool,
+    tray: tray::Tray,
+    /// What the tray was last told.
+    tray_state: Option<tray::State>,
+    /// Start on login is switched on.
+    autostart: bool,
+    input: Option<InputBox>,
+    clicks: Clicks,
+    reminders: Store,
+    /// Fired and not yet dismissed.
+    alarms: Vec<Alarm>,
+    /// Earliest time to put the alarm bubble up again.
+    next_alarm_try: Instant,
+    /// Still to be said this login.
+    greeting: Option<Event>,
+    breaks: Breaks,
+    /// When each app window was last in use.
+    tracker: Tracker,
+    /// The latest idle-time reading.
+    last_idle: Option<Duration>,
+    /// Flying out to close a window.
+    trip: Option<Trip>,
+    closing: Option<Closing>,
 }
 
 impl App {
-    pub fn new(config_path: PathBuf, config: Config) -> App {
+    pub fn new(config_path: PathBuf, config: Config, tray: tray::Tray) -> App {
         let text = Text::load_mono();
         if text.is_none() {
             log!("no usable font found; speech bubbles are disabled");
@@ -116,6 +180,7 @@ impl App {
             config.stand_down,
             seed(),
         );
+        let breaks = Breaks::new(config.break_after_minutes);
         App {
             x11: None,
             robot: None,
@@ -123,6 +188,8 @@ impl App {
             menu: None,
             voice,
             mood: Expression::Idle,
+            shown_mood: Expression::Idle,
+            sound: sound::Player::new(config.sound_volume),
             next_quiet_check: Instant::now(),
             text,
             modifiers: ModifiersState::default(),
@@ -132,6 +199,22 @@ impl App {
             press: None,
             drag: None,
             hidden: false,
+            fullscreen: false,
+            user_hidden: false,
+            tray,
+            tray_state: None,
+            autostart: tray_menu::autostart_enabled(),
+            input: None,
+            clicks: Clicks::default(),
+            reminders: Store::load(&reminders::default_path()),
+            alarms: Vec::new(),
+            next_alarm_try: Instant::now(),
+            greeting: tasks::pending_greeting(),
+            breaks,
+            tracker: Tracker::default(),
+            last_idle: None,
+            trip: None,
+            closing: None,
         }
     }
 
@@ -162,6 +245,7 @@ impl App {
             renderer: RobotRenderer::new(scale as f32),
             drawn_key: None,
             at: (x, y),
+            tilt: 0.0,
         });
         self.x11 = Some(x11);
         Ok(())
@@ -179,6 +263,10 @@ impl App {
     // ---- robot input ---------------------------------------------------------
 
     fn on_mouse(&mut self, event_loop: &ActiveEventLoop, button: MouseButton, state: ElementState) {
+        // Busy flying.
+        if self.trip.is_some() {
+            return;
+        }
         match (button, state) {
             (MouseButton::Left, ElementState::Pressed) => {
                 self.menu = None;
@@ -192,8 +280,13 @@ impl App {
                     self.drag_to_pointer();
                     self.end_drag();
                 } else if self.press.take().is_some() {
-                    // Released without having become a drag: that's a click.
-                    self.toggle_bubble(event_loop);
+                    // Released without having become a drag: that's a click. A
+                    // single one is acted on once a second can't be coming.
+                    if self.input.is_some() {
+                        self.close_input(true);
+                    } else if self.clicks.click(Instant::now()) {
+                        self.open_input(event_loop);
+                    }
                 }
             }
             _ => {}
@@ -208,7 +301,9 @@ impl App {
         if is_drag(start, pos, robot.overlay.window.scale_factor()) {
             // From here `about_to_wait` follows the pointer.
             self.press = None;
+            self.clicks.cancel();
             self.drag = Some((start.0.round() as i32, start.1.round() as i32));
+            self.beep(Cue::Dragged);
         }
     }
 
@@ -257,25 +352,30 @@ impl App {
         self.follow_robot();
     }
 
-    // ---- fullscreen ------------------------------------------------------------
+    // ---- hiding ----------------------------------------------------------------
 
-    /// Get out of the way while something is fullscreen, and come back after.
+    /// Out of the way while something is fullscreen or the user says so.
+    fn apply_visibility(&mut self) {
+        self.set_hidden(self.fullscreen || self.user_hidden);
+    }
+
     fn set_hidden(&mut self, hidden: bool) {
         if hidden == self.hidden {
             return;
         }
         self.hidden = hidden;
         if hidden {
-            log!("hiding while a window is fullscreen");
+            log!("hiding");
             self.end_drag();
             self.press = None;
             self.menu = None;
+            self.close_input(false);
             self.close_bubble();
             if let Some(robot) = self.robot.as_ref() {
                 robot.overlay.hide();
             }
         } else if let (Some(x11), Some(robot)) = (&self.x11, &mut self.robot) {
-            log!("fullscreen over, coming back");
+            log!("coming back");
             robot.overlay.reshow(x11, robot.at.0, robot.at.1);
             robot.drawn_key = None;
             robot.next_frame = Instant::now();
@@ -342,14 +442,6 @@ impl App {
                 hover(m, menu::hit_test(position.y / scale));
             }
             WindowEvent::CursorLeft { .. } | WindowEvent::Focused(false) => self.menu = None,
-            WindowEvent::KeyboardInput {
-                event:
-                    KeyEvent {
-                        physical_key: PhysicalKey::Code(KeyCode::Escape),
-                        ..
-                    },
-                ..
-            } => self.menu = None,
             WindowEvent::MouseInput {
                 button: MouseButton::Left,
                 state: ElementState::Released,
@@ -370,26 +462,44 @@ impl App {
     // ---- speech bubble -------------------------------------------------------
 
     /// Hovering holds the bubble open; clicking it pins it.
-    fn bubble_event(&mut self, event: WindowEvent) {
+    fn bubble_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
         let (Some(b), Some(x11)) = (self.bubble.as_mut(), self.x11.as_ref()) else {
             return;
         };
         match event {
             WindowEvent::RedrawRequested => b.overlay.present(x11),
-            WindowEvent::CursorEntered { .. } | WindowEvent::CursorMoved { .. } => {
-                b.life.hover(Instant::now(), true)
+            WindowEvent::CursorEntered { .. } => b.life.hover(Instant::now(), true),
+            WindowEvent::CursorMoved { position, .. } => {
+                b.cursor = (position.x, position.y);
+                b.life.hover(Instant::now(), true);
             }
             WindowEvent::CursorLeft { .. } => b.life.hover(Instant::now(), false),
             WindowEvent::MouseInput {
+                button,
                 state: ElementState::Released,
                 ..
-            } => b.life.pin(),
+            } => {
+                if !b.alarm.is_empty() {
+                    self.dismiss_alarms();
+                } else if b.offer.is_none() {
+                    b.life.pin();
+                } else if button == MouseButton::Left {
+                    // Only a button counts as an answer.
+                    let scale = b.overlay.window.scale_factor() as f32;
+                    let at = (b.cursor.0 as f32, b.cursor.1 as f32);
+                    if let Some(i) = b.layout.button_at(at, b.placement.tail_right, scale) {
+                        self.choose(event_loop, i);
+                    }
+                }
+            }
             _ => {}
         }
     }
 
     fn toggle_bubble(&mut self, event_loop: &ActiveEventLoop) {
-        if self.bubble.is_some() {
+        if self.bubble.as_ref().is_some_and(|b| !b.alarm.is_empty()) {
+            self.dismiss_alarms();
+        } else if self.bubble.is_some() {
             self.close_bubble();
         } else {
             self.speak(event_loop, Event::Click, &[]);
@@ -400,42 +510,56 @@ impl App {
     fn speak(&mut self, event_loop: &ActiveEventLoop, event: Event, vars: &[(&str, &str)]) {
         if let Some(line) = self.voice.line(event, TimeOfDay::local_now(), vars) {
             self.say(event_loop, &line, true);
+            self.beep(Cue::Line(event));
         }
     }
 
-    // ---- quiet -----------------------------------------------------------------
+    // ---- sound -----------------------------------------------------------------
 
-    /// Silence everything but the user's own reminders until switched off again.
-    #[allow(dead_code)] // The tray menu will call this.
-    fn set_stand_down(&mut self, event_loop: &ActiveEventLoop, on: bool) {
-        if on {
-            // Acknowledge first; once it's on, this line would be silenced too.
-            self.speak(event_loop, Event::QuietModeOn, &[]);
-        }
-        self.voice.set_stand_down(on);
-        self.config.stand_down = on;
-        if let Err(e) = config::save_stand_down(&self.config_path, on) {
-            log!("couldn't save {}: {e}", self.config_path.display());
+    /// Make the noise for `cue`, if there is one and now is the time for it.
+    fn beep(&self, cue: Cue) {
+        let silenced = self.voice.is_silenced(TimeOfDay::local_now());
+        if sound::audible(cue, self.config.sound_enabled, silenced, self.hidden)
+            && let Some(s) = sound::sound_for(cue)
+        {
+            self.sound.play(s);
         }
     }
 
-    /// Asleep during quiet hours, otherwise the usual mood.
+    // ---- mood ------------------------------------------------------------------
+
+    /// Alert while a reminder waits, asleep during quiet hours, else the usual mood.
     fn apply_mood(&mut self, now: Instant) {
         let quiet = self.voice.is_quiet(TimeOfDay::local_now());
         if let Some(robot) = self.robot.as_mut() {
-            let mood = if quiet {
+            let ringing = !self.alarms.is_empty();
+            let mood = if ringing {
+                Expression::Alert
+            } else if quiet {
                 Expression::Sleeping
             } else {
                 self.mood
             };
             robot.animator.set_mood(now, mood);
+            if mood != self.shown_mood {
+                self.shown_mood = mood;
+                // A reminder has its own sound.
+                if !ringing {
+                    self.beep(Cue::Mood(mood));
+                }
+            }
         }
     }
 
     /// Show `line` in a bubble (replacing any open one). `talk` flaps the mouth.
     fn say(&mut self, event_loop: &ActiveEventLoop, line: &str, talk: bool) {
+        self.say_with(event_loop, line, talk, &[]);
+    }
+
+    /// `say`, with buttons under the line.
+    fn say_with(&mut self, event_loop: &ActiveEventLoop, line: &str, talk: bool, buttons: &[&str]) {
         self.bubble = None;
-        if let Err(e) = self.open_bubble(event_loop, line, talk) {
+        if let Err(e) = self.open_bubble(event_loop, line, talk, buttons) {
             log!("couldn't open speech bubble: {e}");
         }
     }
@@ -445,12 +569,17 @@ impl App {
         event_loop: &ActiveEventLoop,
         line: &str,
         talk: bool,
+        buttons: &[&str],
     ) -> Result<(), Error> {
+        // Nothing to say it next to.
+        if self.hidden {
+            return Ok(());
+        }
         let (Some(x11), Some(robot), Some(text)) = (&self.x11, &mut self.robot, &self.text) else {
             return Ok(());
         };
         let scale = robot.overlay.window.scale_factor() as f32;
-        let layout = bubble::layout(text, line, scale);
+        let layout = bubble::layout_with(text, line, buttons, scale);
         let size = (layout.width as i32, layout.height as i32);
         let placement = place_bubble(robot.overlay.rect(), size, robot_area(x11, robot));
 
@@ -474,6 +603,9 @@ impl App {
             opened: now,
             shown,
             life: Lifetime::new(now, typing),
+            alarm: Vec::new(),
+            offer: None,
+            cursor: (0.0, 0.0),
         });
         Ok(())
     }
@@ -537,33 +669,51 @@ impl App {
         let (Some(robot), Some(x11)) = (self.robot.as_mut(), self.x11.as_ref()) else {
             return;
         };
-        robot
-            .renderer
-            .render(&mut robot.overlay.pixmap, &robot.pose);
+        if robot.tilt == 0.0 {
+            robot
+                .renderer
+                .render(&mut robot.overlay.pixmap, &robot.pose);
+        } else {
+            render_tilted(robot);
+        }
         robot.drawn_key = Some(robot.renderer.key(&robot.pose));
         robot.overlay.present(x11);
     }
 }
 
 impl App {
-    /// Events change the face only; speech is for clicks.
+    /// Events change the face and beep; speech is for clicks.
     fn on_system(&mut self, events: Vec<SystemEvent>) {
         let Some(robot) = self.robot.as_mut() else {
             return;
         };
         let now = Instant::now();
-        for event in events {
+        for &event in &events {
             let r = reaction_for(event);
             robot.animator.react(now, r.expression, r.duration);
+        }
+        // Several at once (airplane mode) show the last face, so beep for that one.
+        if let Some(&event) = events.last() {
+            self.beep(Cue::System(event));
         }
     }
 }
 
 impl ApplicationHandler<UserEvent> for App {
-    fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: UserEvent) {
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         match event {
+            UserEvent::Idle(idle) => {
+                self.last_idle = Some(idle);
+                self.on_idle(event_loop, idle);
+            }
+            UserEvent::Active(window) => self.tracker.focus(Instant::now(), window),
+            UserEvent::Apps(scan) => self.on_scan(event_loop, scan),
             UserEvent::System(events) => self.on_system(events),
-            UserEvent::Fullscreen(on) => self.set_hidden(on),
+            UserEvent::Fullscreen(on) => {
+                self.fullscreen = on;
+                self.apply_visibility();
+            }
+            UserEvent::Tray(action) => self.on_tray(event_loop, action),
             UserEvent::Mood(mood) => {
                 self.mood = mood;
                 self.apply_mood(Instant::now());
@@ -583,6 +733,9 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         let id_of = |o: &Overlay| o.window.id();
+        if self.input.as_ref().is_some_and(|i| id_of(&i.overlay) == id) {
+            return self.input_event(event_loop, event);
+        }
         match route(
             id,
             self.robot.as_ref().map(|r| id_of(&r.overlay)),
@@ -591,7 +744,7 @@ impl ApplicationHandler<UserEvent> for App {
         ) {
             Target::Robot => {}
             Target::Menu => return self.menu_event(event_loop, event),
-            Target::Bubble => return self.bubble_event(event),
+            Target::Bubble => return self.bubble_event(event_loop, event),
             // A window we already closed: winit still delivers its queued input.
             Target::Stale => return,
         }
@@ -599,28 +752,11 @@ impl ApplicationHandler<UserEvent> for App {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::RedrawRequested => self.redraw_robot(),
-            WindowEvent::ModifiersChanged(m) => self.modifiers = m.state(),
             WindowEvent::CursorMoved { position, .. } => self.on_cursor((position.x, position.y)),
             WindowEvent::MouseInput { button, state, .. } => {
                 self.on_mouse(event_loop, button, state)
             }
             WindowEvent::Moved(p) => self.on_robot_moved(p),
-            WindowEvent::KeyboardInput {
-                event:
-                    KeyEvent {
-                        physical_key: PhysicalKey::Code(key),
-                        state: ElementState::Pressed,
-                        ..
-                    },
-                ..
-            } => match key {
-                KeyCode::KeyQ if self.modifiers.control_key() => event_loop.exit(),
-                KeyCode::Escape => {
-                    self.menu = None;
-                    self.close_bubble();
-                }
-                _ => {}
-            },
             _ => {}
         }
     }
@@ -628,10 +764,27 @@ impl ApplicationHandler<UserEvent> for App {
     /// Drive the animation: wake ~30×/s, redraw only if something changed, then sleep.
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
+        // Before looking at `hidden`: reminders fire (and beep) even then.
+        self.tick_tasks(event_loop);
+        if now >= self.next_quiet_check {
+            self.next_quiet_check = now + QUIET_CHECK;
+            self.apply_mood(now);
+            // Also changed by hand or by other tools.
+            self.autostart = tray_menu::autostart_enabled();
+        }
+        self.sync_tray();
+        let trip_wake = self.advance_trip(now);
+        let closing_wake = self.check_closing(event_loop, now);
         if self.hidden {
-            // Nothing to animate; sleep until an event.
-            event_loop.set_control_flow(ControlFlow::Wait);
+            // Nothing to animate; look at the reminders once a second.
+            let wake = closing_wake.map_or(now + Duration::from_secs(1), |t| {
+                t.min(now + Duration::from_secs(1))
+            });
+            event_loop.set_control_flow(ControlFlow::WaitUntil(wake));
             return;
+        }
+        if self.clicks.single(now) {
+            self.toggle_bubble(event_loop);
         }
         let hide_at = self.bubble.as_ref().and_then(|b| b.life.deadline());
         if hide_at.is_some_and(|t| now >= t) {
@@ -651,14 +804,10 @@ impl ApplicationHandler<UserEvent> for App {
             _ => None,
         };
         let bubble_wake = self.type_bubble(now);
-        if now >= self.next_quiet_check {
-            self.next_quiet_check = now + QUIET_CHECK;
-            self.apply_mood(now);
-        }
         let Some(robot) = self.robot.as_mut() else {
             return;
         };
-        if now >= robot.next_frame {
+        if now >= robot.next_frame || self.trip.is_some() {
             robot.motion.step(now);
             let base = robot.animator.pose(now);
             let lag = robot.motion.head_offset();
@@ -673,16 +822,41 @@ impl ApplicationHandler<UserEvent> for App {
             robot.next_frame = robot.animator.next_frame(now);
         }
         let hide_at = self.bubble.as_ref().and_then(|b| b.life.deadline());
-        let wake = [bubble_wake, menu_wake, hide_at, drag_wake]
-            .into_iter()
-            .flatten()
-            .fold(robot.next_frame, Instant::min);
+        let wake = [
+            bubble_wake,
+            menu_wake,
+            hide_at,
+            drag_wake,
+            self.clicks.deadline(),
+            trip_wake,
+            closing_wake,
+        ]
+        .into_iter()
+        .flatten()
+        .fold(robot.next_frame, Instant::min);
         event_loop.set_control_flow(ControlFlow::WaitUntil(wake));
     }
 
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         self.end_drag();
     }
+}
+
+/// Draw upright to one side, then lay it on the window leaning.
+fn render_tilted(robot: &mut Robot) {
+    let target = &mut robot.overlay.pixmap;
+    let Some(mut upright) = Pixmap::new(target.width(), target.height()) else {
+        return;
+    };
+    robot.renderer.render(&mut upright, &robot.pose);
+    let (cx, cy) = (target.width() as f32 / 2.0, target.height() as f32 / 2.0);
+    let paint = PixmapPaint {
+        quality: FilterQuality::Bilinear,
+        ..PixmapPaint::default()
+    };
+    let lean = Transform::from_rotate_at(robot.tilt.to_degrees(), cx, cy);
+    target.fill(tiny_skia::Color::TRANSPARENT);
+    target.draw_pixmap(0, 0, upright.as_ref(), &paint, lean, None);
 }
 
 fn draw_bubble_into(

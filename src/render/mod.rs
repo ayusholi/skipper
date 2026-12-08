@@ -3,6 +3,7 @@
 pub mod animation;
 pub mod bubble;
 mod face;
+pub mod input;
 mod matrix;
 pub mod menu;
 mod paint;

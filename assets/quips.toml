@@ -285,36 +285,32 @@ sass3 = [
 
 [app_idle]
 sass0 = [
-    "{app} has been idle for {minutes} minutes. Close it?",
-    "You haven't used {app} in a while. Shall I close it?",
-    "{app} is still open and unused. Would you like it closed?",
-    "{app} is sitting idle. I can close it if you like.",
-    "Do you still need {app}? It has been quiet.",
-    "{app}: unused for {minutes} minutes. Keep or close?",
+    "{app} has been idle for {minutes} minutes and is sitting on {mb} MB. Close it?",
+    "You haven't used {app} for {minutes} minutes. It holds {mb} MB. Close it?",
+    "{app} is unused and using {mb} MB. Shall I close it?",
+    "Quiet for {minutes} minutes: {app}, {mb} MB. Would you like it closed?",
+    "{app} is still open: {mb} MB, idle {minutes} minutes. Close it?",
 ]
 sass1 = [
-    "{app} has done nothing for {minutes} minutes. Close it?",
-    "{app} is idle and taking up room. Close it?",
-    "Still need {app}? It looks retired.",
-    "{app}: quiet for {minutes} minutes. Your call.",
-    "{app} is loitering. Shall I ask it to close?",
-    "No activity from {app} lately. Keep it?",
+    "{app}: idle {minutes} minutes, {mb} MB. Close it?",
+    "{app} is doing nothing with {mb} MB. {minutes} minutes now. Close it?",
+    "Still need {app}? {mb} MB, untouched for {minutes} minutes.",
+    "{app} is loitering with {mb} MB after {minutes} idle minutes. Close it?",
+    "No activity from {app} in {minutes} minutes. It keeps {mb} MB. Close?",
 ]
 sass2 = [
-    "{app} has been idle {minutes} minutes. Dismiss it?",
-    "{app} is holding memory and contributing nothing. Close it?",
-    "Idle unit spotted: {app}. Your orders?",
-    "{app}: {minutes} minutes of silence. Keep or release?",
-    "{app} has gone quiet. Close it, with your say-so.",
-    "{app} is eating rations without working. Close?",
+    "{app} has been idle {minutes} minutes on {mb} MB. Dismiss it?",
+    "Idle unit: {app}, holding {mb} MB for {minutes} minutes. Your orders?",
+    "{app} contributes nothing and keeps {mb} MB. {minutes} minutes. Close it?",
+    "{app} is eating {mb} MB of rations, idle {minutes} minutes. Close?",
+    "{minutes} minutes of silence from {app}. {mb} MB tied up. Release it?",
 ]
 sass3 = [
-    "{app}: idle {minutes} minutes. Permission to close?",
-    "{app} has abandoned its post. Shall I relieve it?",
-    "Dead weight detected: {app}. Close it on your word.",
-    "{app} draws supplies and fires nothing. Orders?",
-    "{minutes} minutes since {app} did anything. Stand it down?",
-    "{app} is occupying ground we could use. Close?",
+    "{app}: idle {minutes} minutes, {mb} MB. Permission to close?",
+    "{app} has abandoned its post with {mb} MB for {minutes} minutes. Relieve it?",
+    "Dead weight: {app}, {mb} MB, {minutes} minutes. Close on your word.",
+    "{app} draws {mb} MB and has fired nothing in {minutes} minutes. Orders?",
+    "Intel: {app} idle {minutes} minutes, occupying {mb} MB. Stand it down?",
 ]
 
 [app_closed]
@@ -417,4 +413,244 @@ sass3 = [
     "Equipment fault. Details filed in the log.",
     "The plan broke. Regrouping.",
     "Failure confirmed. No casualties, one log entry.",
+]
+
+[reminder_overdue]
+sass0 = [
+    "Overdue: {task}. It was set for {when}.",
+    "Sorry, this one is late: {task} ({when}).",
+    "You missed this at {when}: {task}.",
+    "Still pending from {when}: {task}.",
+    "A late reminder: {task}. Due {when}.",
+]
+sass1 = [
+    "Overdue since {when}: {task}.",
+    "{task}. That was due {when}.",
+    "Late delivery: {task}, from {when}.",
+    "Missed at {when}: {task}.",
+    "Better late than lost: {task} ({when}).",
+]
+sass2 = [
+    "Overdue: {task}. {when} has come and gone.",
+    "{task}. Due {when}. We will not discuss the delay.",
+    "Outstanding from {when}: {task}. Handle it.",
+    "You slipped past {when}: {task}.",
+    "Late objective: {task}, due {when}.",
+]
+sass3 = [
+    "Overdue: {task}. Due {when}. Recover.",
+    "{when} was the deadline: {task}. Move now.",
+    "Missed objective: {task} ({when}). Retake it.",
+    "{task}. {when}. You were not there. Be here now.",
+    "Late: {task}, since {when}. No further retreat.",
+]
+
+[reminder_set]
+sass0 = [
+    "I'll remind you, {when}: {task}.",
+    "Saved for {when}: {task}.",
+    "All set. {when}: {task}.",
+    "Reminder added for {when}: {task}.",
+    "Got it. {when}: {task}.",
+]
+sass1 = [
+    "Logged for {when}: {task}.",
+    "Noted, {when}: {task}.",
+    "On the books at {when}: {task}.",
+    "Set. {when}: {task}.",
+    "Filed for {when}: {task}.",
+]
+sass2 = [
+    "Copy. {when}: {task}. I'll be watching the clock.",
+    "Scheduled {when}: {task}. No backing out.",
+    "Acknowledged. {when}: {task}.",
+    "Marked for {when}: {task}. Carry on.",
+    "It's on me now. {when}: {task}.",
+]
+sass3 = [
+    "Orders received. {when}: {task}.",
+    "Locked in, {when}: {task}.",
+    "Target time {when}: {task}.",
+    "Confirmed. {when}: {task}. Dismissed.",
+    "{when}: {task}. I will not be negotiating.",
+]
+
+[reminder_cancelled]
+sass0 = [
+    "Cancelled: {task}.",
+    "I've removed it: {task}.",
+    "That one is gone: {task}.",
+    "Done. No reminder for: {task}.",
+    "Taken off the list: {task}.",
+]
+sass1 = [
+    "Scrubbed: {task}.",
+    "Dropped from the list: {task}.",
+    "{task}. Cancelled.",
+    "Forgotten on request: {task}.",
+    "Removed, no questions: {task}.",
+]
+sass2 = [
+    "Stood down: {task}. Your call.",
+    "Cancelled: {task}. I saw nothing.",
+    "{task} is off. A tactical choice, I assume.",
+    "Struck from the plan: {task}.",
+    "Aborted: {task}.",
+]
+sass3 = [
+    "Mission scrubbed: {task}.",
+    "{task}. Called off. Noted in my files.",
+    "Order withdrawn: {task}.",
+    "Abort confirmed: {task}.",
+    "Retreat from: {task}. Understood.",
+]
+
+[no_such_reminder]
+sass0 = [
+    "I don't have a number {number}. Type list to see them.",
+    "Nothing is numbered {number}. Try list.",
+    "I couldn't find number {number}. Type list to check.",
+    "There is no reminder {number}. Try list.",
+    "Number {number} isn't on the list. Type list to look.",
+]
+sass1 = [
+    "No number {number} here. Type list.",
+    "{number} is not on my books. Check list.",
+    "Nothing under {number}. Try list.",
+    "I looked. No {number}. Type list.",
+    "Number {number} does not exist. Yet. Try list.",
+]
+sass2 = [
+    "No reminder {number}. Consult the list.",
+    "{number}? Not on file. Type list.",
+    "There is no target {number}. Check list.",
+    "You named {number}. I have no {number}. Try list.",
+    "Bad coordinates: {number}. Type list.",
+]
+sass3 = [
+    "No such unit: {number}. Type list.",
+    "Number {number} is a phantom. Check list.",
+    "Cannot cancel what is not there: {number}. Try list.",
+    "Intel error: no {number}. Type list.",
+    "{number} never reported in. Review the list.",
+]
+
+[nothing_pending]
+sass0 = [
+    "You have no reminders waiting.",
+    "Nothing is pending right now.",
+    "Your list is empty.",
+    "No reminders at the moment.",
+    "All clear. Nothing scheduled.",
+]
+sass1 = [
+    "List is empty. Enjoy it.",
+    "Nothing pending. Suspiciously tidy.",
+    "No reminders on file.",
+    "Zero items. A rare sight.",
+    "Nothing waiting on you from me.",
+]
+sass2 = [
+    "Nothing pending. Either done or never written.",
+    "The board is clear.",
+    "No objectives on file. Name one.",
+    "Empty list. I remain unconvinced.",
+    "Nothing scheduled. The field is yours.",
+]
+sass3 = [
+    "No standing orders.",
+    "Board empty. Issue an objective or stand easy.",
+    "Nothing queued. Idle hands noted.",
+    "Zero targets. State one.",
+    "The schedule is bare. Fix that or rest.",
+]
+
+[not_understood]
+sass0 = [
+    "Sorry, I didn't catch that. Try: {example}",
+    "I didn't follow. For example: {example}",
+    "I'm not sure what you meant. Try: {example}",
+    "Could you rephrase? Like this: {example}",
+    "That one escaped me. Try: {example}",
+]
+sass1 = [
+    "Didn't catch that. Try: {example}",
+    "No match. Something like: {example}",
+    "I speak a narrow dialect. Try: {example}",
+    "Unclear. For instance: {example}",
+    "That didn't parse. Try: {example}",
+]
+sass2 = [
+    "Didn't copy. Format: {example}",
+    "Garbled transmission. Try: {example}",
+    "I follow orders, not riddles. Try: {example}",
+    "Say again, properly: {example}",
+    "That is not an order I know. Try: {example}",
+]
+sass3 = [
+    "Unreadable. Report like this: {example}",
+    "Negative copy. Use: {example}",
+    "Clarity wins campaigns. Try: {example}",
+    "Redraft the order: {example}",
+    "Not understood. Standard form: {example}",
+]
+
+[wake_up]
+sass0 = [
+    "I'm back. Happy to help.",
+    "Quiet mode is off.",
+    "I'll speak up again now.",
+    "Hello again. I'm listening.",
+    "Awake and ready.",
+]
+sass1 = [
+    "Back online.",
+    "Quiet mode off. You asked for it.",
+    "Returning to duty.",
+    "Silence lifted.",
+    "I'm up. Carry on.",
+]
+sass2 = [
+    "Reporting back. Did I miss much?",
+    "Stand down lifted. Commentary resumes.",
+    "Back at my post.",
+    "Radio restored. Behave accordingly.",
+    "Released from silence. At last.",
+]
+sass3 = [
+    "Command is back on the line.",
+    "Silence over. Brace for guidance.",
+    "Returning to full operations.",
+    "Post resumed. Perimeter is mine again.",
+    "I was never asleep. I was holding fire.",
+]
+
+[app_still_open]
+sass0 = [
+    "{app} is still open. Please have a look.",
+    "{app} hasn't closed. It may be asking you something.",
+    "I asked {app} to close, but it's still there.",
+    "{app} is waiting. I'll leave it with you.",
+    "{app} didn't close. Nothing was forced.",
+]
+sass1 = [
+    "{app} is still here. Over to you.",
+    "{app} did not leave. Possibly unsaved work.",
+    "{app} stayed. Check it for a question.",
+    "No exit from {app}. Your turn.",
+    "{app} remains open. I only ask politely.",
+]
+sass2 = [
+    "{app} is holding position. Your call from here.",
+    "{app} refused to withdraw. Check for unsaved work.",
+    "{app} has questions. They are above my rank.",
+    "{app} stands its ground. I don't use force.",
+    "Negotiations with {app} stalled. Take over.",
+]
+sass3 = [
+    "{app} is dug in. Command passes to you.",
+    "{app} will not yield. Inspect for unsaved work.",
+    "Polite request to {app} unanswered. Your move.",
+    "{app} held the line. No force will be used.",
+    "{app} survives. Handle it personally.",
 ]
