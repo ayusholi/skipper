@@ -35,14 +35,35 @@ pub struct Flight {
     pub home: (i32, i32),
     pub target: (i32, i32),
     started: Instant,
+    /// How long he stays at the target.
+    stay: Duration,
 }
 
 impl Flight {
     pub fn new(now: Instant, home: (i32, i32), target: (i32, i32)) -> Flight {
+        Flight::staying(now, home, target, PRESS)
+    }
+
+    /// Out to `target`, stay there for `stay`, and home.
+    pub fn staying(now: Instant, home: (i32, i32), target: (i32, i32), stay: Duration) -> Flight {
         Flight {
             home,
             target,
             started: now,
+            stay,
+        }
+    }
+
+    /// Head home from wherever he is now. Already on his way home: no change.
+    pub fn come_home(&mut self, now: Instant) {
+        let elapsed = now.saturating_duration_since(self.started);
+        if elapsed < LEG {
+            // Turn round where he is: as if he'd arrived here and stayed no time.
+            self.target = self.frame(now).at;
+            self.started = now.checked_sub(LEG).unwrap_or(now);
+            self.stay = Duration::ZERO;
+        } else if elapsed < LEG + self.stay {
+            self.stay = elapsed - LEG;
         }
     }
 
@@ -64,15 +85,15 @@ impl Flight {
                 at: self.along(ease(t)),
                 tilt: LEAN * rightward * (PI * t).sin(),
             }
-        } else if elapsed < LEG + PRESS {
+        } else if elapsed < LEG + self.stay {
             // Still: the hand does the pressing, and a dip would pull it off target.
             Frame {
                 phase: Phase::Press,
                 at: self.target,
                 tilt: 0.0,
             }
-        } else if elapsed < LEG + PRESS + LEG {
-            let t = share(LEG + PRESS, LEG);
+        } else if elapsed < LEG + self.stay + LEG {
+            let t = share(LEG + self.stay, LEG);
             Frame {
                 phase: Phase::Home,
                 at: self.along(1.0 - ease(t)),
@@ -154,6 +175,29 @@ mod tests {
         for ms in [600, 900, 1199] {
             assert_eq!(at(ms).at, (200, 100), "{ms}");
         }
+    }
+
+    #[test]
+    fn a_long_stay_ends_early_when_called_home() {
+        let t0 = Instant::now();
+        let mut f = Flight::staying(t0, (1000, 800), (200, 100), Duration::from_secs(10));
+        assert_eq!(f.frame(t0 + Duration::from_secs(5)).phase, Phase::Press);
+        f.come_home(t0 + Duration::from_secs(5));
+        assert_eq!(f.frame(t0 + Duration::from_millis(5100)).phase, Phase::Home);
+        assert_eq!(f.frame(t0 + Duration::from_secs(6)).phase, Phase::Done);
+    }
+
+    #[test]
+    fn called_home_on_the_way_out_turns_round() {
+        let t0 = Instant::now();
+        let mut f = Flight::staying(t0, (1000, 800), (200, 100), Duration::from_secs(10));
+        let mid = f.frame(t0 + Duration::from_millis(300)).at;
+        f.come_home(t0 + Duration::from_millis(300));
+        let next = f.frame(t0 + Duration::from_millis(310));
+        assert_eq!(next.phase, Phase::Home);
+        assert!((next.at.0 - mid.0).abs() < 30, "{mid:?} {next:?}");
+        let done = t0 + Duration::from_millis(300) + LEG;
+        assert_eq!(f.frame(done).phase, Phase::Done);
     }
 
     #[test]

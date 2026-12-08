@@ -226,6 +226,12 @@ fn thick(pm: &mut Pixmap, path: &Path, color: Color, width: f32, ts: Transform) 
     pm.stroke_path(path, &paint, &s, ts, None);
 }
 
+/// Where the left hand reaches at the far end of a tap's poke.
+pub fn tap_point() -> (f32, f32) {
+    let p = pose_at(Move::Tap, Side::Left, Duration::from_millis(200)).expect("inside the tap");
+    joints(&p)[2]
+}
+
 /// Where the right hand closes its grip in a press.
 pub fn press_hit_point() -> (f32, f32) {
     let p = pose_at(Move::Press, Side::Right, PRESS_HIT).expect("the hit is inside the press");

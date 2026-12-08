@@ -41,6 +41,7 @@ mod badges;
 mod brain;
 mod clicks;
 mod input;
+mod nudge;
 #[path = "app/tray.rs"]
 mod tray_menu;
 
