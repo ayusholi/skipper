@@ -1,0 +1,693 @@
+//! Doing what the brain says, and telling it what came of that.
+
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
+
+use skipper_protocol::{Action, BodyEvent, BrainCommand, Mood, SoundName};
+use winit::event::MouseButton;
+use winit::event_loop::ActiveEventLoop;
+
+use crate::config;
+use crate::lines;
+use crate::link::policy::{self, Kind, Moment, Verdict};
+use crate::link::{Link, LinkEvent};
+use crate::login;
+use crate::open;
+use crate::render::animation::Expression;
+use crate::render::bubble::Lifetime;
+use crate::sound::{Cue, Sound};
+use crate::watch::apps::{Offer, Reader, pretty_name};
+
+use super::App;
+use super::app_closer::{BUTTONS, Start};
+
+/// A yes covers the action with the same request id for this long.
+const APPROVAL: Duration = Duration::from_secs(60);
+/// A line arriving this soon after typing counts as the answer to it.
+const REPLY: Duration = Duration::from_secs(10);
+/// An unanswered question goes away after this, and counts as a no.
+const QUESTION_STAYS: Duration = Duration::from_secs(60);
+/// How long a line's mood stays on the face.
+const FACE: Duration = Duration::from_secs(4);
+/// Things waiting for the bubble. Beyond this the oldest goes.
+const WAITING: usize = 10;
+const MAX_TEXT: usize = 400;
+const MAX_LABEL: usize = 14;
+
+/// Something the brain wants in the bubble.
+#[derive(Debug)]
+pub(super) enum Item {
+    Say {
+        text: String,
+        sticky: bool,
+        mood: Mood,
+        sound: Option<SoundName>,
+        /// Told back to the brain when clicked.
+        id: Option<String>,
+    },
+    Confirm {
+        request_id: String,
+        text: String,
+        yes: String,
+        no: String,
+    },
+    /// Our own question before closing a window the user hasn't just approved.
+    Close { request_id: String, offer: Offer },
+}
+
+impl Item {
+    fn kind(&self) -> Kind {
+        match self {
+            Item::Say { sticky: true, .. } => Kind::Sticky,
+            Item::Say { .. } => Kind::Remark,
+            Item::Confirm { .. } | Item::Close { .. } => Kind::Question,
+        }
+    }
+}
+
+pub(super) struct Brain {
+    link: Option<Link>,
+    online: bool,
+    waiting: VecDeque<(Item, Instant)>,
+    /// The request the user last said yes to.
+    approved: Option<(String, Instant)>,
+    /// The request whose window is being closed now.
+    closing_for: Option<String>,
+    typed_at: Option<Instant>,
+}
+
+impl Brain {
+    pub(super) fn new(link: Option<Link>) -> Brain {
+        Brain {
+            link,
+            online: false,
+            waiting: VecDeque::new(),
+            approved: None,
+            closing_for: None,
+            typed_at: None,
+        }
+    }
+
+    /// The link is switched on, connected or not.
+    pub(super) fn linked(&self) -> bool {
+        self.link.is_some()
+    }
+
+    pub(super) fn offline(&self) -> bool {
+        self.linked() && !self.online
+    }
+
+    pub(super) fn online(&self) -> bool {
+        self.online
+    }
+
+    /// A line that must be read is waiting its turn.
+    pub(super) fn waiting_to_ring(&self) -> bool {
+        self.waiting.iter().any(|(i, _)| i.kind() == Kind::Sticky)
+    }
+
+    /// Dropped if there's no brain to hear it (only typed text is kept).
+    pub(super) fn send(&self, event: BodyEvent) {
+        if let Some(link) = &self.link {
+            link.send(event);
+        }
+    }
+
+    fn result(&self, request_id: String, ok: bool, detail: Option<&str>) {
+        self.send(BodyEvent::ActionResult {
+            request_id,
+            ok,
+            detail: detail.map(String::from),
+        });
+    }
+
+    /// The window we were closing for the brain has closed, or hasn't.
+    pub(super) fn closed(&mut self, ok: bool) {
+        if let Some(request_id) = self.closing_for.take() {
+            self.result(request_id, ok, (!ok).then_some("it is still open"));
+        }
+    }
+
+    fn queue(&mut self, item: Item) {
+        // A line sent again replaces the copy still waiting.
+        if let Item::Say { id: Some(new), .. } = &item {
+            self.waiting
+                .retain(|(i, _)| !matches!(i, Item::Say { id: Some(old), .. } if old == new));
+        }
+        if self.waiting.len() >= WAITING {
+            self.waiting.pop_front();
+        }
+        self.waiting.push_back((item, Instant::now()));
+    }
+
+    /// Its bubble was taken for something else. Remarks aren't worth repeating.
+    pub(super) fn put_back(&mut self, item: Item) {
+        if item.kind() != Kind::Remark && (self.online || item.kind() == Kind::Sticky) {
+            self.waiting.push_front((item, Instant::now()));
+        }
+    }
+
+    fn replying(&self) -> bool {
+        self.typed_at.is_some_and(|t| t.elapsed() < REPLY)
+    }
+
+    fn closing_pending(&self) -> bool {
+        self.closing_for.is_some()
+            || self
+                .waiting
+                .iter()
+                .any(|(i, _)| matches!(i, Item::Close { .. }))
+    }
+}
+
+impl App {
+    pub(super) fn on_link(&mut self, event_loop: &ActiveEventLoop, news: LinkEvent) {
+        match news {
+            LinkEvent::Online => {
+                self.set_online(true);
+                self.report_in();
+            }
+            LinkEvent::Offline => {
+                self.set_online(false);
+                // Its questions can't be answered any more.
+                self.brain.approved = None;
+                self.brain
+                    .waiting
+                    .retain(|(i, _)| i.kind() != Kind::Question);
+                if self.showing_question() {
+                    self.close_bubble();
+                }
+            }
+            LinkEvent::QueueFull => {
+                self.say(event_loop, lines::QUEUE_FULL, true);
+                self.beep(Cue::Own(Sound::Fall));
+            }
+            LinkEvent::Command(command) => self.obey(command),
+        }
+    }
+
+    fn set_online(&mut self, online: bool) {
+        self.brain.online = online;
+        // The dot comes or goes.
+        if let Some(robot) = self.robot.as_mut() {
+            robot.drawn_key = None;
+            robot.overlay.window.request_redraw();
+        }
+    }
+
+    /// What a brain needs to know on every connect.
+    fn report_in(&mut self) {
+        self.brain.send(BodyEvent::QuietChanged {
+            quiet: self.config.stand_down,
+        });
+        self.brain.send(BodyEvent::FullscreenChanged {
+            fullscreen: self.fullscreen,
+        });
+        // Sent on every connect; the brain knows which logins it has greeted.
+        match login::path().map(|p| login::id(&p)) {
+            Some(Ok(session)) => self.brain.send(BodyEvent::Login { session }),
+            Some(Err(e)) => log!("couldn't tell the brain about this login: {e}"),
+            None => {}
+        }
+    }
+
+    fn obey(&mut self, command: BrainCommand) {
+        match command {
+            BrainCommand::Say {
+                text,
+                mood,
+                sticky,
+                sound,
+                id,
+            } => {
+                if sticky {
+                    if id.is_some() && id == self.showing_id() {
+                        return;
+                    }
+                    self.make_way(sound);
+                }
+                self.brain.queue(Item::Say {
+                    text: clip(&text, MAX_TEXT),
+                    sticky,
+                    mood,
+                    sound,
+                    id,
+                });
+                self.apply_mood(Instant::now());
+            }
+            BrainCommand::AskConfirm {
+                request_id,
+                text,
+                yes_label,
+                no_label,
+            } => self.brain.queue(Item::Confirm {
+                request_id,
+                text: clip(&text, MAX_TEXT),
+                yes: clip(&yes_label, MAX_LABEL),
+                no: clip(&no_label, MAX_LABEL),
+            }),
+            BrainCommand::SetMood { mood } => {
+                self.mood = expression(mood);
+                // Quietly: whatever changed it came with its own sound.
+                self.shown_mood = self.mood;
+                self.apply_mood(Instant::now());
+            }
+            BrainCommand::ShowIcon { icon, tooltip, url } => {
+                self.show_icon(icon, clip(&tooltip, MAX_TEXT), url)
+            }
+            BrainCommand::ClearIcon { icon } => self.clear_icon(icon),
+            BrainCommand::SetQuiet { quiet } => self.set_stand_down(quiet),
+            BrainCommand::RunAction { request_id, action } => self.run_action(request_id, action),
+        }
+    }
+
+    /// A line that must be read: bring him back from the tray, and clear away
+    /// anything that was only passing.
+    fn make_way(&mut self, sound: Option<SoundName>) {
+        if self.user_hidden {
+            self.user_hidden = false;
+            self.apply_visibility();
+        }
+        let passing = self
+            .bubble
+            .as_ref()
+            .is_some_and(|b| b.item.as_ref().is_none_or(|i| i.kind() == Kind::Remark));
+        if passing {
+            self.close_bubble();
+        }
+        // Behind a fullscreen window the bubble waits, but the sound doesn't.
+        if self.hidden
+            && let Some(name) = sound
+        {
+            self.play(name, true);
+        }
+    }
+
+    fn showing_id(&self) -> Option<String> {
+        match self.bubble.as_ref().and_then(|b| b.item.as_ref()) {
+            Some(Item::Say { id, .. }) => id.clone(),
+            _ => None,
+        }
+    }
+
+    /// Something typed. All of it is the brain's to understand.
+    pub(super) fn on_typed(&mut self, event_loop: &ActiveEventLoop, typed: &str) {
+        let typed = typed.trim();
+        if typed.is_empty() {
+            return;
+        }
+        if !self.brain.online
+            && let Some(quiet) = policy::while_away(typed)
+        {
+            // Not queued: it would be stale, or undo a later change.
+            self.stand_down_aloud(event_loop, quiet);
+            return;
+        }
+        if !self.brain.linked() {
+            self.say(event_loop, lines::NO_BRAIN, true);
+            self.beep(Cue::Own(Sound::Hmm));
+            return;
+        }
+        self.brain.send(BodyEvent::UserText {
+            text: typed.to_string(),
+            age_seconds: 0,
+        });
+        self.brain.typed_at = Some(Instant::now());
+        if self.brain.online {
+            if let Some(robot) = self.robot.as_mut() {
+                robot
+                    .animator
+                    .react(Instant::now(), Expression::Thinking, FACE / 2);
+            }
+        } else {
+            self.say(event_loop, lines::OFFLINE, true);
+            self.beep(Cue::Own(Sound::Hmm));
+        }
+    }
+
+    /// Clicked with nothing to dismiss. The brain finds the words; without it,
+    /// a face and a chirp.
+    pub(super) fn poke(&mut self) {
+        if self.brain.online {
+            self.brain.send(BodyEvent::RobotClicked);
+            return;
+        }
+        if let Some(robot) = self.robot.as_mut() {
+            robot
+                .animator
+                .react(Instant::now(), Expression::Pleased, FACE / 2);
+        }
+        self.beep(Cue::Own(Sound::Chirp));
+    }
+
+    // ---- stand down ------------------------------------------------------------
+
+    /// Silence everything but the user's reminders until switched off again.
+    pub(super) fn set_stand_down(&mut self, on: bool) {
+        if self.config.stand_down == on {
+            return;
+        }
+        self.config.stand_down = on;
+        if let Err(e) = config::save_stand_down(&self.config_path, on) {
+            log!("couldn't save {}: {e}", self.config_path.display());
+        }
+    }
+
+    /// Switched here rather than by the brain: say so, and let the brain know.
+    fn stand_down_aloud(&mut self, event_loop: &ActiveEventLoop, on: bool) {
+        if on {
+            // Said first, so its sound isn't silenced by what it announces.
+            self.say(event_loop, lines::STAND_DOWN, true);
+            self.beep(Cue::Own(Sound::Sleepy));
+        }
+        self.set_stand_down(on);
+        self.brain.send(BodyEvent::QuietChanged { quiet: on });
+        if !on {
+            self.say(event_loop, lines::WAKE_UP, true);
+            self.beep(Cue::Own(Sound::Rise));
+        }
+    }
+
+    pub(super) fn toggle_stand_down(&mut self, event_loop: &ActiveEventLoop) {
+        self.stand_down_aloud(event_loop, !self.config.stand_down);
+    }
+
+    // ---- the bubble ----------------------------------------------------------
+
+    /// Put up the first waiting thing that may be shown now.
+    pub(super) fn show_waiting(&mut self, event_loop: &ActiveEventLoop) {
+        if self.brain.waiting.is_empty() {
+            return;
+        }
+        let free = self.robot.is_some()
+            && !self.hidden
+            && self.bubble.is_none()
+            && self.input.is_none()
+            && self.menu.is_none()
+            && self.trip.is_none();
+        let silenced = self.silenced();
+        let replying = self.brain.replying();
+        let mut index = 0;
+        while let Some((item, since)) = self.brain.waiting.get(index) {
+            let moment = Moment {
+                silenced,
+                replying,
+                free,
+                age: since.elapsed(),
+            };
+            match policy::verdict(item.kind(), moment) {
+                Verdict::Hold => index += 1,
+                Verdict::Drop => {
+                    self.brain.waiting.remove(index);
+                }
+                Verdict::Show => {
+                    if let Some((item, _)) = self.brain.waiting.remove(index) {
+                        self.show_item(event_loop, item);
+                    }
+                    return;
+                }
+            }
+        }
+    }
+
+    fn show_item(&mut self, event_loop: &ActiveEventLoop, item: Item) {
+        match &item {
+            Item::Say { text, .. } => self.say(event_loop, text, true),
+            Item::Confirm { text, yes, no, .. } => {
+                self.say_with(event_loop, text, true, &[yes, no])
+            }
+            Item::Close { offer, .. } => {
+                let text = format!("Close {}? Your call.", offer.name);
+                self.say_with(event_loop, &text, true, &BUTTONS);
+            }
+        }
+        let Some(bubble) = self.bubble.as_mut() else {
+            return log!("couldn't show what the brain sent");
+        };
+        match item.kind() {
+            Kind::Sticky => bubble.life.pin(),
+            Kind::Question => bubble.life = Lifetime::lasting(Instant::now(), QUESTION_STAYS),
+            Kind::Remark => {}
+        }
+        match &item {
+            Item::Say {
+                mood,
+                sound,
+                sticky,
+                ..
+            } => {
+                if let (Some(robot), face) = (self.robot.as_mut(), expression(*mood))
+                    && face != Expression::Idle
+                {
+                    robot.animator.react(Instant::now(), face, FACE);
+                }
+                if let Some(name) = *sound {
+                    self.play(name, *sticky || self.brain.replying());
+                }
+            }
+            Item::Confirm { .. } | Item::Close { .. } => self.beep(Cue::Own(Sound::Hmm)),
+        }
+        if let Some(bubble) = self.bubble.as_mut() {
+            bubble.item = Some(item);
+        }
+        self.apply_mood(Instant::now());
+    }
+
+    /// `urgent` gets through quiet hours, as the text does.
+    fn play(&self, name: SoundName, urgent: bool) {
+        if self.config.sound_enabled && (urgent || !(self.silenced() || self.hidden)) {
+            self.sound.play(match name {
+                SoundName::Chirp => Sound::Chirp,
+                SoundName::Rise => Sound::Rise,
+                SoundName::Fall => Sound::Fall,
+                SoundName::Whirr => Sound::Whirr,
+                SoundName::Hmm => Sound::Hmm,
+                SoundName::Trill => Sound::Trill,
+                SoundName::Sleepy => Sound::Sleepy,
+                SoundName::Whoosh => Sound::Whoosh,
+            });
+        }
+    }
+
+    pub(super) fn showing_sticky(&self) -> bool {
+        self.bubble
+            .as_ref()
+            .and_then(|b| b.item.as_ref())
+            .is_some_and(|i| i.kind() == Kind::Sticky)
+    }
+
+    fn showing_question(&self) -> bool {
+        self.bubble
+            .as_ref()
+            .and_then(|b| b.item.as_ref())
+            .is_some_and(|i| i.kind() == Kind::Question)
+    }
+
+    /// A click inside a bubble the brain filled.
+    pub(super) fn click_brain_bubble(&mut self, button: MouseButton) {
+        if !self.showing_question() {
+            // Read and acknowledged.
+            let id = self.showing_id();
+            self.brain.send(BodyEvent::BubbleClicked { id });
+            let item = self.bubble.as_mut().and_then(|b| b.item.take());
+            if item.is_some_and(|i| i.kind() == Kind::Sticky) {
+                self.close_bubble();
+                self.apply_mood(Instant::now());
+            } else if let Some(bubble) = self.bubble.as_mut() {
+                bubble.life.pin();
+            }
+            return;
+        }
+        // Only one of its buttons is an answer.
+        let Some(bubble) = self.bubble.as_ref() else {
+            return;
+        };
+        if button != MouseButton::Left {
+            return;
+        }
+        let scale = bubble.overlay.window.scale_factor() as f32;
+        let at = (bubble.cursor.0 as f32, bubble.cursor.1 as f32);
+        let chosen = bubble
+            .layout
+            .button_at(at, bubble.placement.tail_right, scale);
+        if let Some(chosen) = chosen {
+            self.settle_question(chosen == 0);
+        }
+    }
+
+    /// The robot was clicked while a question or a sticky line was up: that
+    /// dismisses it. False if there was neither.
+    pub(super) fn dismiss_brain_bubble(&mut self) -> bool {
+        let kind = self.bubble.as_ref().and_then(|b| b.item.as_ref());
+        match kind.map(Item::kind) {
+            Some(Kind::Question) => self.settle_question(false),
+            Some(Kind::Sticky) => {
+                let id = self.showing_id();
+                self.brain.send(BodyEvent::BubbleClicked { id });
+                if let Some(bubble) = self.bubble.as_mut() {
+                    bubble.item = None;
+                }
+                self.close_bubble();
+                self.apply_mood(Instant::now());
+            }
+            Some(Kind::Remark) | None => return false,
+        }
+        true
+    }
+
+    /// The bubble's time is up. An unanswered question counts as a no.
+    pub(super) fn expire_bubble(&mut self) {
+        if self.showing_question() {
+            self.settle_question(false);
+        } else {
+            self.close_bubble();
+        }
+    }
+
+    fn settle_question(&mut self, yes: bool) {
+        let item = self.bubble.as_mut().and_then(|b| b.item.take());
+        self.close_bubble();
+        match item {
+            Some(Item::Confirm { request_id, .. }) => {
+                if yes {
+                    self.brain.approved = Some((request_id.clone(), Instant::now()));
+                }
+                self.brain
+                    .send(BodyEvent::ConfirmAnswer { request_id, yes });
+            }
+            Some(Item::Close { request_id, offer }) => {
+                if yes {
+                    self.begin_close(request_id, offer);
+                } else {
+                    self.brain.result(request_id, false, Some("you said no"));
+                }
+            }
+            Some(Item::Say { .. }) | None => {}
+        }
+    }
+
+    // ---- actions -------------------------------------------------------------
+
+    fn run_action(&mut self, request_id: String, action: Action) {
+        match action {
+            Action::OpenUrl { url } => {
+                if open::safe_url(&url) {
+                    self.launch("xdg-open", url, request_id);
+                } else {
+                    let why = "only http, https and mailto links are opened";
+                    self.brain.result(request_id, false, Some(why));
+                }
+            }
+            Action::OpenApp { app } => match open::desktop_entry(&app, &open::data_dirs()) {
+                Some(id) => self.launch("gtk-launch", id, request_id),
+                None => self
+                    .brain
+                    .result(request_id, false, Some("no installed app has that id")),
+            },
+            Action::CloseWindow { window_id } => self.close_for_brain(request_id, window_id),
+        }
+    }
+
+    fn launch(&self, program: &'static str, argument: String, request_id: String) {
+        let link = self.brain.link.clone();
+        open::launch(program, argument, move |outcome| {
+            if let Err(e) = &outcome {
+                log!("{e}");
+            }
+            if let Some(link) = link {
+                link.send(BodyEvent::ActionResult {
+                    request_id,
+                    ok: outcome.is_ok(),
+                    detail: outcome.err(),
+                });
+            }
+        });
+    }
+
+    /// Never without the user's yes: either the one just given for this request,
+    /// or one asked for here and now.
+    fn close_for_brain(&mut self, request_id: String, window: u32) {
+        let busy = self.trip.is_some()
+            || self.closing.is_some()
+            || self.brain.closing_pending()
+            || self
+                .bubble
+                .as_ref()
+                .is_some_and(|b| matches!(b.item, Some(Item::Close { .. })));
+        if busy {
+            let why = "busy with another window";
+            return self.brain.result(request_id, false, Some(why));
+        }
+        let offer = match self.closable(window) {
+            Ok(offer) => offer,
+            Err(why) => return self.brain.result(request_id, false, Some(why)),
+        };
+        let approved = self
+            .brain
+            .approved
+            .take()
+            .is_some_and(|(id, at)| id == request_id && at.elapsed() < APPROVAL);
+        if approved {
+            self.begin_close(request_id, offer);
+        } else {
+            self.brain.queue(Item::Close { request_id, offer });
+        }
+    }
+
+    /// The window, if it's one that may be closed at all.
+    fn closable(&self, window: u32) -> Result<Offer, &'static str> {
+        let scan = Reader::open(self.config.never_flag.clone())
+            .and_then(|r| r.scan())
+            .map_err(|_| "couldn't look at the windows")?;
+        let found = scan
+            .windows
+            .iter()
+            .find(|w| w.id == window)
+            .ok_or("there is no such window")?;
+        if let Some(why) = found.ignored {
+            return Err(why);
+        }
+        if !found.closable {
+            return Err("it doesn't take close requests");
+        }
+        let app = found.app();
+        Ok(Offer {
+            name: pretty_name(&found.class),
+            window,
+            windows: 1,
+            minutes: 0,
+            mb: scan.memory.get(&app).copied().unwrap_or(0),
+            app,
+        })
+    }
+
+    fn begin_close(&mut self, request_id: String, offer: Offer) {
+        match self.start_close(offer) {
+            Start::Flying => self.brain.closing_for = Some(request_id),
+            Start::AlreadyGone => {
+                self.brain
+                    .result(request_id, true, Some("it was already closed"))
+            }
+            Start::Failed(why) => self.brain.result(request_id, false, Some(why)),
+        }
+    }
+}
+
+fn expression(mood: Mood) -> Expression {
+    match mood {
+        Mood::Idle => Expression::Idle,
+        Mood::Alert => Expression::Alert,
+        Mood::Pleased => Expression::Pleased,
+        Mood::Annoyed => Expression::Annoyed,
+        Mood::Sleeping => Expression::Sleeping,
+        Mood::Thinking => Expression::Thinking,
+    }
+}
+
+/// At most `max` characters, with nothing the font can't be asked to draw.
+fn clip(text: &str, max: usize) -> String {
+    text.chars()
+        .map(|c| if c.is_control() && c != '\n' { ' ' } else { c })
+        .take(max)
+        .collect()
+}

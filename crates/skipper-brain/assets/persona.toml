@@ -1,0 +1,22 @@
+# Who Skipper is. All 0 to 1.
+half_life_minutes = 180
+
+[traits]
+decisiveness = 0.8
+deadpan = 0.9
+protectiveness = 0.8
+talkativeness = 0.4
+
+# Where each part of his mood settles when nothing is happening.
+[baseline]
+energy = 0.6
+irritation = 0.1
+pride = 0.3
+concern = 0.1
+
+# Seconds before the same kind of behaviour may happen again.
+[cooldown_seconds]
+face_only = 0
+quip = 3
+nudge = 1800
+offer_action = 600

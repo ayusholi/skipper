@@ -1,0 +1,602 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use skipper_protocol::{Action, BodyEvent, BrainCommand};
+
+use super::*;
+use crate::clock::FakeClock;
+use crate::persona::bank::Bank;
+use crate::persona::event::Event;
+
+const BODY: &str = "laptop";
+
+struct Rig {
+    mind: Mind,
+    clock: Arc<FakeClock>,
+}
+
+/// A brain at the given UTC hour, with a laptop connected.
+fn rig(hour: u8, minute: u8) -> Rig {
+    let clock = Arc::new(FakeClock::at(2026, 12, 8, hour, minute));
+    let mut mind = Mind::new(
+        crate::db::open_in_memory().unwrap(),
+        clock.clone(),
+        Settings::default(),
+        7,
+    )
+    .unwrap();
+    mind.connected(BODY);
+    Rig { mind, clock }
+}
+
+impl Rig {
+    fn send(&mut self, event: BodyEvent) -> Vec<BrainCommand> {
+        commands(self.mind.event(BODY, event))
+    }
+
+    fn typed(&mut self, text: &str) -> Vec<BrainCommand> {
+        self.send(BodyEvent::UserText {
+            text: text.into(),
+            age_seconds: 0,
+        })
+    }
+
+    fn pass(&mut self, minutes: u64) -> Vec<BrainCommand> {
+        self.clock.advance(Duration::from_secs(minutes * 60));
+        commands(self.mind.tick())
+    }
+
+    /// At the keyboard for `minutes`, one reading every 15 s.
+    fn work(&mut self, minutes: u64) -> Vec<BrainCommand> {
+        let mut all = Vec::new();
+        for _ in 0..minutes * 4 {
+            self.clock.advance(Duration::from_secs(15));
+            all.extend(self.send(BodyEvent::UserActive { seconds: 60 }));
+            all.extend(commands(self.mind.tick()));
+        }
+        all
+    }
+
+    fn click(&mut self) -> Vec<BrainCommand> {
+        self.clock.advance(Duration::from_secs(10));
+        self.send(BodyEvent::RobotClicked)
+    }
+}
+
+fn commands(out: Vec<Out>) -> Vec<BrainCommand> {
+    out.into_iter()
+        .inspect(|o| assert_eq!(o.to, BODY))
+        .map(|o| o.command)
+        .collect()
+}
+
+fn lines(commands: &[BrainCommand]) -> Vec<String> {
+    commands
+        .iter()
+        .filter_map(|c| match c {
+            BrainCommand::Say { text, .. } | BrainCommand::AskConfirm { text, .. } => {
+                Some(text.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Is `line` one of these templates with its blanks filled in?
+fn from(templates: &[String], line: &str) -> bool {
+    templates.iter().any(|t| {
+        let mut rest = line;
+        let mut parts = t.split('{').enumerate();
+        parts.all(|(i, part)| {
+            let literal = if i == 0 {
+                part
+            } else {
+                part.split_once('}').map_or("", |p| p.1)
+            };
+            match rest.find(literal) {
+                Some(at) if i > 0 || at == 0 => {
+                    rest = &rest[at + literal.len()..];
+                    true
+                }
+                _ => false,
+            }
+        })
+    })
+}
+
+fn app_idle() -> BodyEvent {
+    BodyEvent::AppIdle {
+        window_id: 7,
+        wm_class: "org.gimp.Gimp".into(),
+        title: "untitled".into(),
+        pid: Some(1),
+        idle_minutes: 25,
+        memory_mb: 640,
+        windows: 1,
+    }
+}
+
+fn login(session: &str) -> BodyEvent {
+    BodyEvent::Login {
+        session: session.into(),
+    }
+}
+
+fn idle_app(minutes: u64, mb: u64) -> BodyEvent {
+    let mut event = app_idle();
+    if let BodyEvent::AppIdle {
+        idle_minutes,
+        memory_mb,
+        ..
+    } = &mut event
+    {
+        *idle_minutes = minutes;
+        *memory_mb = mb;
+    }
+    event
+}
+
+fn confirm(commands: &[BrainCommand]) -> Option<String> {
+    commands.iter().find_map(|c| match c {
+        BrainCommand::AskConfirm { request_id, .. } => Some(request_id.clone()),
+        _ => None,
+    })
+}
+
+// ---- the three asked for ----------------------------------------------------
+
+#[test]
+fn three_ignored_break_nudges_raise_irritation_and_change_the_lines() {
+    let bank = Bank::builtin();
+    let plain = bank.lines(Event::BreakNudge, 2);
+    let sharp = bank.sharp(Event::BreakNudge);
+    let mut r = rig(9, 0);
+    let before = r.mind.mood().irritation;
+
+    // Nudges come at 50, 80 and 110 minutes; each is ignored 15 minutes later.
+    let first = lines(&r.work(51));
+    assert_eq!(first.len(), 1, "{first:?}");
+    assert!(from(plain, &first[0]), "calm: {first:?}");
+
+    let rest = lines(&r.work(76));
+    assert_eq!(rest.len(), 2, "{rest:?}");
+    let after = r.mind.mood().irritation;
+    assert!(after > before + 0.3, "{before} -> {after}");
+    assert_eq!(r.mind.tally(NudgeKind::Break), (0, 3));
+
+    let fourth = lines(&r.work(20));
+    assert_eq!(fourth.len(), 1, "{fourth:?}");
+    assert!(from(sharp, &fourth[0]), "irritated: {fourth:?}");
+}
+
+#[test]
+fn quiet_hours_suppress_everything_except_reminders() {
+    let mut r = rig(22, 0);
+    r.typed("remind me in 90m to lock the door");
+    r.pass(61); // 23:01
+    assert!(lines(&r.click()).is_empty());
+    assert!(lines(&r.send(login("night"))).is_empty());
+    assert!(confirm(&r.send(app_idle())).is_none());
+    // Two hours at the keys, late at night: a face at most.
+    let worked = r.work(28);
+    assert!(
+        lines(&worked).iter().all(|l| l.contains("lock the door")),
+        "{worked:?}"
+    );
+    let all = r.pass(30);
+    assert!(
+        worked.iter().chain(&all).any(|c| matches!(
+            c,
+            BrainCommand::Say { sticky: true, text, .. } if text.contains("lock the door")
+        )),
+        "the reminder must get through"
+    );
+    let more = r.work(60);
+    assert!(lines(&more).is_empty(), "{more:?}");
+}
+
+#[test]
+fn stand_down_is_as_quiet() {
+    let mut r = rig(10, 0);
+    r.send(BodyEvent::QuietChanged { quiet: true });
+    assert!(lines(&r.click()).is_empty());
+    assert!(lines(&r.work(60)).is_empty());
+    assert!(confirm(&r.send(app_idle())).is_none());
+    r.typed("timer 1m");
+    assert!(!lines(&r.pass(2)).is_empty());
+}
+
+#[test]
+fn a_muted_topic_stays_silent_until_it_expires() {
+    let mut r = rig(9, 0);
+    let reply = lines(&r.typed("stop nagging about breaks for 2 days"));
+    assert_eq!(reply.len(), 1);
+    assert!(lines(&r.work(60)).is_empty(), "muted today");
+    // Other topics still work.
+    assert!(confirm(&r.send(app_idle())).is_some());
+    r.pass(24 * 60);
+    assert!(lines(&r.work(60)).is_empty(), "muted tomorrow");
+    r.pass(24 * 60);
+    assert_eq!(lines(&r.work(60)).len(), 1, "expired");
+}
+
+// ---- the rest ---------------------------------------------------------------
+
+#[test]
+fn nothing_is_closed_without_a_yes() {
+    let mut r = rig(10, 0);
+    let asked = r.send(app_idle());
+    let id = confirm(&asked).expect("a question");
+    assert!(lines(&asked)[0].contains("Gimp") && lines(&asked)[0].contains("640"));
+    assert!(
+        !asked
+            .iter()
+            .any(|c| matches!(c, BrainCommand::RunAction { .. }))
+    );
+    // An answer to something never asked does nothing.
+    assert!(
+        r.send(BodyEvent::ConfirmAnswer {
+            request_id: "made-up".into(),
+            yes: true
+        })
+        .is_empty()
+    );
+    let yes = r.send(BodyEvent::ConfirmAnswer {
+        request_id: id.clone(),
+        yes: true,
+    });
+    assert!(yes.contains(&BrainCommand::RunAction {
+        request_id: id.clone(),
+        action: Action::CloseWindow { window_id: 7 },
+    }));
+    // The same yes can't be spent twice.
+    assert!(
+        r.send(BodyEvent::ConfirmAnswer {
+            request_id: id.clone(),
+            yes: true
+        })
+        .is_empty()
+    );
+    let done = r.send(BodyEvent::ActionResult {
+        request_id: id,
+        ok: true,
+        detail: None,
+    });
+    assert!(lines(&done)[0].contains("Gimp"), "{done:?}");
+}
+
+#[test]
+fn it_says_which_window_when_there_are_several() {
+    let mut r = rig(10, 0);
+    let mut event = app_idle();
+    if let BodyEvent::AppIdle { windows, .. } = &mut event {
+        *windows = 3;
+    }
+    let said = lines(&r.send(event));
+    assert!(said[0].contains("3 windows"), "{said:?}");
+}
+
+#[test]
+fn a_no_is_remembered_and_costs_trust() {
+    let mut r = rig(10, 0);
+    let before = (r.mind.trust(), r.mind.mood().pride);
+    let id = confirm(&r.send(app_idle())).unwrap();
+    let no = r.send(BodyEvent::ConfirmAnswer {
+        request_id: id,
+        yes: false,
+    });
+    assert!(
+        !no.iter()
+            .any(|c| matches!(c, BrainCommand::RunAction { .. }))
+    );
+    assert_eq!(r.mind.tally(NudgeKind::App), (0, 1));
+    assert!(r.mind.trust() < before.0);
+    r.pass(61);
+    let id = confirm(&r.send(app_idle())).unwrap();
+    r.send(BodyEvent::ConfirmAnswer {
+        request_id: id,
+        yes: true,
+    });
+    assert_eq!(r.mind.tally(NudgeKind::App), (1, 1));
+    assert!(r.mind.mood().pride > before.1);
+}
+
+#[test]
+fn a_break_taken_counts_as_accepted() {
+    let mut r = rig(9, 0);
+    r.work(51);
+    r.clock.advance(Duration::from_secs(6 * 60));
+    r.send(BodyEvent::UserIdle { seconds: 360 });
+    assert_eq!(r.mind.tally(NudgeKind::Break), (1, 0));
+}
+
+#[test]
+fn thanks_makes_him_pleased_with_himself() {
+    let mut r = rig(10, 0);
+    let before = r.mind.mood().pride;
+    assert_eq!(lines(&r.typed("thanks")).len(), 1);
+    assert!((r.mind.mood().pride - before - 0.2).abs() < 0.001);
+}
+
+#[test]
+fn a_long_stretch_late_at_night_worries_him() {
+    let mut r = rig(21, 30);
+    let before = r.mind.mood().concern;
+    r.work(55);
+    assert!(r.mind.mood().concern > before + 0.15);
+}
+
+#[test]
+fn sass_is_set_and_kept() {
+    let mut r = rig(10, 0);
+    r.typed("sass 0");
+    let polite = Bank::builtin();
+    let said = lines(&r.click());
+    assert!(from(polite.lines(Event::Click, 0), &said[0]), "{said:?}");
+    assert_eq!(r.mind.sass(), 0);
+}
+
+#[test]
+fn status_is_reported_in_words() {
+    let mut r = rig(10, 0);
+    let said = lines(&r.typed("status"));
+    assert_eq!(said.len(), 1);
+    assert!(said[0].to_lowercase().contains("steady"), "{said:?}");
+}
+
+#[test]
+fn reminders_are_kept_until_acknowledged() {
+    let mut r = rig(10, 0);
+    r.typed("remind me in 5m to stretch");
+    assert!(lines(&r.typed("list"))[0].contains("stretch"));
+    let due = r.pass(5);
+    let id = due.iter().find_map(|c| match c {
+        BrainCommand::Say {
+            id, sticky: true, ..
+        } => id.clone(),
+        _ => None,
+    });
+    let id = id.expect("a sticky line with an id");
+    assert!(lines(&r.pass(1)).is_empty(), "not repeated while showing");
+    // The robot restarts before it's clicked: it comes back, as overdue.
+    r.mind.disconnected(BODY);
+    r.mind.connected(BODY);
+    assert!(lines(&r.pass(5))[0].contains("stretch"));
+    r.send(BodyEvent::BubbleClicked { id: Some(id) });
+    assert!(!lines(&r.typed("list"))[0].contains("stretch"));
+}
+
+#[test]
+fn time_spent_waiting_for_the_brain_counts() {
+    let mut r = rig(10, 0);
+    r.send(BodyEvent::UserText {
+        text: "timer 10m".into(),
+        age_seconds: 8 * 60,
+    });
+    assert!(lines(&r.pass(1)).is_empty());
+    assert!(
+        !lines(&r.pass(1)).is_empty(),
+        "due ten minutes after typing"
+    );
+}
+
+#[test]
+fn an_important_reminder_left_overdue_is_said_plainly_and_without_jokes() {
+    let mut r = rig(10, 0);
+    r.typed("sass 3");
+    r.typed("remind me in 5m to take the tablets!");
+    r.mind.disconnected(BODY);
+    r.pass(60);
+    r.mind.connected(BODY);
+    let said = r.pass(1);
+    let bank = Bank::builtin();
+    let line = &lines(&said)[0];
+    assert!(from(bank.lines(Event::ReminderOverdue, 0), line), "{line}");
+}
+
+#[test]
+fn mood_survives_a_restart() {
+    let dir = crate::test_dir("mind-restart");
+    let path = dir.join("brain.db");
+    let clock = Arc::new(FakeClock::at(2026, 12, 8, 10, 0));
+    let open = || {
+        Mind::new(
+            crate::db::open(&path).unwrap(),
+            clock.clone(),
+            Settings::default(),
+            1,
+        )
+        .unwrap()
+    };
+    let mut first = open();
+    first.connected(BODY);
+    first.event(
+        BODY,
+        BodyEvent::UserText {
+            text: "thanks".into(),
+            age_seconds: 0,
+        },
+    );
+    let pride = first.mood().pride;
+    clock.advance(Duration::from_secs(4 * 60));
+    first.tick(); // saves every few minutes
+    drop(first);
+    let again = open();
+    assert!((again.mood().pride - pride).abs() < 0.01);
+}
+
+#[test]
+fn reminders_are_taken_over_from_the_old_file() {
+    let dir = crate::test_dir("mind-import");
+    let old = dir.join("reminders.toml");
+    std::fs::write(
+        &old,
+        "[[reminder]]\nid = 3\ndue = \"2026-12-08T10:30:00Z\"\ntext = \"call mum\"\n",
+    )
+    .unwrap();
+    let mut r = rig(10, 0);
+    assert_eq!(r.mind.import_reminders(&old).unwrap(), 1);
+    assert!(!old.exists(), "moved aside");
+    assert!(lines(&r.typed("list"))[0].contains("call mum"));
+    assert_eq!(r.mind.import_reminders(&old).unwrap(), 0);
+}
+
+// ---- what the brain decides for itself --------------------------------------
+
+#[test]
+fn he_greets_once_per_login() {
+    let mut r = rig(9, 0);
+    assert_eq!(lines(&r.send(login("monday"))).len(), 1);
+    assert!(lines(&r.send(login("monday"))).is_empty());
+    // The robot restarting, or the link dropping, is not a new login.
+    r.mind.disconnected(BODY);
+    r.mind.connected(BODY);
+    r.clock.advance(Duration::from_secs(600));
+    assert!(lines(&r.send(login("monday"))).is_empty());
+    assert_eq!(lines(&r.send(login("tuesday"))).len(), 1);
+}
+
+#[test]
+fn the_greeting_follows_the_time_of_day() {
+    let bank = Bank::builtin();
+    for (hour, event) in [
+        (9, Event::GreetingMorning),
+        (14, Event::GreetingAfternoon),
+        (19, Event::GreetingEvening),
+        (22, Event::GreetingNight),
+    ] {
+        let said = lines(&rig(hour, 0).send(login("a")));
+        assert!(from(bank.lines(event, 2), &said[0]), "{hour}: {said:?}");
+    }
+}
+
+#[test]
+fn break_nudges_wait_out_the_engines_cooldown() {
+    let mut r = rig(9, 0);
+    assert_eq!(lines(&r.work(51)).len(), 1);
+    assert!(lines(&r.work(28)).is_empty());
+    assert_eq!(lines(&r.work(3)).len(), 1);
+}
+
+#[test]
+fn only_an_app_idle_and_big_enough_is_offered() {
+    let mut r = rig(10, 0);
+    assert!(confirm(&r.send(idle_app(19, 640))).is_none(), "used lately");
+    assert!(confirm(&r.send(idle_app(25, 300))).is_none(), "small");
+    assert!(confirm(&r.send(idle_app(20, 301))).is_some());
+}
+
+#[test]
+fn an_app_is_asked_about_once_an_hour() {
+    let mut r = rig(10, 0);
+    let id = confirm(&r.send(app_idle())).unwrap();
+    r.send(BodyEvent::ConfirmAnswer {
+        request_id: id,
+        yes: false,
+    });
+    r.pass(59);
+    assert!(confirm(&r.send(app_idle())).is_none());
+    r.pass(2);
+    assert!(confirm(&r.send(app_idle())).is_some());
+}
+
+#[test]
+fn nobody_is_asked_while_away_or_over_a_fullscreen_window() {
+    let mut r = rig(10, 0);
+    r.send(BodyEvent::UserIdle { seconds: 120 });
+    assert!(confirm(&r.send(app_idle())).is_none(), "away");
+    r.send(BodyEvent::UserActive { seconds: 1 });
+    r.send(BodyEvent::FullscreenChanged { fullscreen: true });
+    assert!(confirm(&r.send(app_idle())).is_none(), "fullscreen");
+    r.send(BodyEvent::FullscreenChanged { fullscreen: false });
+    assert!(confirm(&r.send(app_idle())).is_some());
+}
+
+// ---- the decision log -------------------------------------------------------
+
+fn decisions(r: &Rig) -> Vec<String> {
+    r.mind.recent_log().map(String::from).collect()
+}
+
+#[test]
+fn a_decision_is_one_line_with_scores_winner_and_reason() {
+    let mut r = rig(10, 0);
+    r.send(app_idle());
+    let log = decisions(&r);
+    assert_eq!(log.len(), 1, "{log:?}");
+    let line = &log[0];
+    assert!(
+        line.starts_with("decision event=app_idle(Gimp,25m,640MB) "),
+        "{line}"
+    );
+    assert!(line.contains(" top=\"offer_action "), "{line}");
+    let top = line
+        .split("top=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap();
+    assert_eq!(top.split(", ").count(), 3, "{top}");
+    assert!(line.contains(" winner=offer_action why=\"beat "), "{line}");
+    assert!(line.contains(" sass=2 trust=0.50"), "{line}");
+    assert!(!line.contains('\n'));
+}
+
+#[test]
+fn the_log_says_why_he_held_back_and_does_not_repeat_itself() {
+    let mut r = rig(9, 0);
+    r.send(BodyEvent::FullscreenChanged { fullscreen: true });
+    r.work(55); // due from minute 50, read every 15 s
+    let log = decisions(&r);
+    assert_eq!(log.len(), 1, "{log:?}");
+    assert!(
+        log[0].contains("winner=held why=\"something is fullscreen\""),
+        "{log:?}"
+    );
+
+    let mut quiet = rig(23, 30);
+    quiet.send(app_idle());
+    assert!(
+        decisions(&quiet)[0].contains("why=\"quiet hours"),
+        "{:?}",
+        decisions(&quiet)
+    );
+}
+
+#[test]
+fn apps_below_the_thresholds_are_not_decisions() {
+    let mut r = rig(10, 0);
+    r.send(idle_app(3, 640));
+    r.send(idle_app(25, 40));
+    assert!(decisions(&r).is_empty());
+}
+
+#[test]
+fn what_came_of_a_nudge_is_logged_too() {
+    let mut r = rig(10, 0);
+    let id = confirm(&r.send(app_idle())).unwrap();
+    r.send(BodyEvent::ConfirmAnswer {
+        request_id: id,
+        yes: false,
+    });
+    let log = decisions(&r);
+    assert!(
+        log.iter()
+            .any(|l| l.starts_with("outcome event=app_offer(Gimp) result=dismissed ")),
+        "{log:?}"
+    );
+}
+
+#[test]
+fn reminder_text_never_reaches_the_log() {
+    let mut r = rig(10, 0);
+    r.typed("remind me in 1m to see the doctor");
+    r.pass(2);
+    let log = decisions(&r);
+    assert!(
+        log.iter().any(|l| l.contains("event=reminder_due(#1)")),
+        "{log:?}"
+    );
+    assert!(!log.join(" ").contains("doctor"));
+}

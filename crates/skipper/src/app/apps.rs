@@ -1,0 +1,221 @@
+//! Reporting unused apps, and the trip over to close one.
+//!
+//! The brain decides whether to offer. Nothing is closed without the user's yes,
+//! and only by asking the window.
+
+use std::time::{Duration, Instant};
+
+use skipper_protocol::BodyEvent;
+use winit::event_loop::ActiveEventLoop;
+
+use crate::lines;
+use crate::sound::{Cue, Sound};
+use crate::watch::apps::{Offer, Scan};
+use crate::window::flight::{Flight, Phase};
+use crate::window::geometry::clamp_to_screen;
+
+use super::App;
+
+/// How long a window gets to close before it's handed back to the user.
+const CLOSE_WAIT: Duration = Duration::from_secs(5);
+const CLOSE_CHECK: Duration = Duration::from_millis(250);
+/// Frame length in flight.
+const FLIGHT_STEP: Duration = Duration::from_millis(16);
+pub(super) const BUTTONS: [&str; 2] = ["Close", "Leave it"];
+
+/// What came of a confirmed close.
+pub(super) enum Start {
+    Flying,
+    AlreadyGone,
+    Failed(&'static str),
+}
+
+/// A confirmed close that's under way.
+pub(super) struct Trip {
+    offer: Offer,
+    flight: Flight,
+    phase: Phase,
+}
+
+/// A window that has been asked to close.
+pub(super) struct Closing {
+    window: u32,
+    name: String,
+    give_up: Instant,
+    next_check: Instant,
+    /// Whether it closed, once known and until it has been dealt with.
+    outcome: Option<bool>,
+}
+
+impl App {
+    /// Report the apps sitting unused. Nothing is decided here.
+    pub(super) fn on_scan(&mut self, scan: Scan) {
+        let now = Instant::now();
+        self.tracker.observe(now, &scan);
+        for app in self.tracker.idle_apps(now, &scan) {
+            let class = scan.windows.iter().find(|w| w.id == app.window);
+            self.brain.send(BodyEvent::AppIdle {
+                window_id: app.window,
+                wm_class: class.map_or_else(|| app.app.clone(), |w| w.class.clone()),
+                // Titles can be private, and the brain has no use for them.
+                title: String::new(),
+                pid: None,
+                idle_minutes: app.minutes,
+                memory_mb: app.mb,
+                windows: u32::try_from(app.windows).unwrap_or(u32::MAX),
+            });
+        }
+    }
+
+    /// The window offered is still there and still belongs to that app.
+    fn still_that_window(&self, offer: &Offer) -> Option<bool> {
+        let x11 = self.x11.as_ref()?;
+        let listed = x11.client_list()?.contains(&offer.window);
+        Some(
+            listed
+                && x11
+                    .class_of(offer.window)
+                    .is_some_and(|c| c.to_lowercase() == offer.app),
+        )
+    }
+
+    pub(super) fn start_close(&mut self, offer: Offer) -> Start {
+        match self.still_that_window(&offer) {
+            Some(true) => {}
+            Some(false) => return Start::AlreadyGone,
+            None => return Start::Failed("couldn't look at the window"),
+        }
+        let (Some(x11), Some(robot)) = (&self.x11, &self.robot) else {
+            return Start::Failed("the robot isn't up");
+        };
+        if !x11.takes_close_requests(offer.window) {
+            return Start::Failed("it doesn't take close requests");
+        }
+        log!("closing {}, as asked", offer.name);
+        let size = robot.overlay.window.inner_size();
+        let size = (size.width as i32, size.height as i32);
+        // Perched on the window's top-right corner.
+        let target = x11.frame_rect(offer.window).map_or(robot.at, |f| {
+            let at = (f.x + f.w - size.0 * 3 / 4, f.y - size.1 / 4);
+            clamp_to_screen(at, size, &x11.monitors())
+        });
+        self.menu = None;
+        self.press = None;
+        self.clicks.cancel();
+        self.trip = Some(Trip {
+            flight: Flight::new(Instant::now(), robot.at, target),
+            phase: Phase::Out,
+            offer,
+        });
+        self.beep(Cue::Flying);
+        Start::Flying
+    }
+
+    /// Move the robot along. Returns when it next needs attention.
+    pub(super) fn advance_trip(&mut self, now: Instant) -> Option<Instant> {
+        let trip = self.trip.as_ref()?;
+        let (flight, window, was) = (trip.flight, trip.offer.window, trip.phase);
+        // Hidden mid-flight (a fullscreen window came up): skip the show, not the job.
+        let frame = flight.frame(if self.hidden {
+            now + Duration::from_secs(60)
+        } else {
+            now
+        });
+        let passed = |p: Phase| order(was) < order(p) && order(frame.phase) >= order(p);
+        let (raise, close) = (passed(Phase::Press), passed(Phase::Home));
+        if let (Some(x11), Some(robot)) = (&self.x11, &mut self.robot) {
+            if raise {
+                x11.activate(window);
+            }
+            robot.at = frame.at;
+            robot.overlay.move_to(frame.at.0, frame.at.1);
+            robot.tilt = frame.tilt;
+            robot.drawn_key = None;
+        }
+        if raise {
+            self.beep(Cue::Own(Sound::Chirp));
+        }
+        if close {
+            self.send_close();
+        }
+        if frame.phase == Phase::Done {
+            self.trip = None;
+            return None;
+        }
+        if let Some(trip) = self.trip.as_mut() {
+            trip.phase = frame.phase;
+        }
+        Some(now + FLIGHT_STEP)
+    }
+
+    fn send_close(&mut self) {
+        let Some(trip) = &self.trip else {
+            return;
+        };
+        // Check again: this is the moment it counts.
+        if self.still_that_window(&trip.offer) == Some(true)
+            && let Some(x11) = &self.x11
+        {
+            x11.request_close(trip.offer.window);
+        }
+        let now = Instant::now();
+        self.closing = Some(Closing {
+            window: trip.offer.window,
+            name: trip.offer.name.clone(),
+            give_up: now + CLOSE_WAIT,
+            next_check: now + CLOSE_CHECK,
+            outcome: None,
+        });
+    }
+
+    /// Did it close? Returns when to look again.
+    pub(super) fn check_closing(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        now: Instant,
+    ) -> Option<Instant> {
+        // Called every frame: don't bother the X server unless something is closing.
+        let closing = self.closing.as_mut()?;
+        if closing.outcome.is_none() && now >= closing.next_check {
+            closing.next_check = now + CLOSE_CHECK;
+            let listed = self.x11.as_ref().and_then(|x| x.client_list());
+            if listed.is_some_and(|l| !l.contains(&closing.window)) {
+                closing.outcome = Some(true);
+            } else if now >= closing.give_up {
+                closing.outcome = Some(false);
+            }
+            if let Some(closed) = closing.outcome {
+                self.brain.closed(closed);
+            }
+        }
+        let next = closing.next_check;
+        if let Some(closed) = closing.outcome {
+            // The brain has the words. Without it, say it plainly once home.
+            if self.brain.online() {
+                self.closing = None;
+                return None;
+            }
+            if self.trip.is_none() && !self.hidden {
+                let (line, sound) = if closed {
+                    (lines::closed(&closing.name), Sound::Trill)
+                } else {
+                    (lines::still_open(&closing.name), Sound::Hmm)
+                };
+                self.closing = None;
+                self.say(event_loop, &line, true);
+                self.beep(Cue::Own(sound));
+                return None;
+            }
+        }
+        Some(next.max(now + CLOSE_CHECK))
+    }
+}
+
+fn order(phase: Phase) -> u8 {
+    match phase {
+        Phase::Out => 0,
+        Phase::Press => 1,
+        Phase::Home => 2,
+        Phase::Done => 3,
+    }
+}

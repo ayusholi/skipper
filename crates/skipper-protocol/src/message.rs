@@ -1,0 +1,206 @@
+//! The messages. Change a name or a field's meaning and `PROTOCOL_VERSION` goes up.
+
+use serde::{Deserialize, Serialize};
+
+pub const PROTOCOL_VERSION: u32 = 2;
+
+/// Where both ends find the shared token: this keyring entry, or the variable.
+pub const TOKEN_SERVICE: &str = "skipper";
+pub const TOKEN_USER: &str = "brain-token";
+pub const TOKEN_ENV: &str = "SKIPPER_TOKEN";
+
+/// One message as it travels. The receiver decides what to do about another version.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Envelope<T> {
+    pub protocol_version: u32,
+    #[serde(flatten)]
+    pub message: T,
+}
+
+impl<T> Envelope<T> {
+    /// `message`, stamped with the version this build speaks.
+    pub fn new(message: T) -> Envelope<T> {
+        Envelope {
+            protocol_version: PROTOCOL_VERSION,
+            message,
+        }
+    }
+}
+
+/// Body to brain: what happened.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum BodyEvent {
+    /// First message on a connection. The version is in the envelope.
+    Hello {
+        body_id: String,
+        device: DeviceKind,
+    },
+    /// Typed into the input box, as typed. `age_seconds` is how long it waited
+    /// for the brain, so "in 5 minutes" still counts from when it was typed.
+    UserText {
+        text: String,
+        #[serde(default)]
+        age_seconds: u64,
+    },
+    /// The answer to an `ask_confirm`.
+    ConfirmAnswer {
+        request_id: String,
+        yes: bool,
+    },
+    /// `id` is the clicked `say`'s, if it had one.
+    BubbleClicked {
+        #[serde(default)]
+        id: Option<String>,
+    },
+    RobotClicked,
+    /// At the keyboard, and for how long without a real break.
+    UserActive {
+        seconds: u64,
+    },
+    /// No input for this long.
+    UserIdle {
+        seconds: u64,
+    },
+    /// An app window has sat unused.
+    AppIdle {
+        window_id: u32,
+        wm_class: String,
+        title: String,
+        /// Not every window says which process it belongs to.
+        pid: Option<u32>,
+        idle_minutes: u64,
+        memory_mb: u64,
+        /// How many windows the app has; `window_id` is the one used last.
+        #[serde(default)]
+        windows: u32,
+    },
+    AppClosed {
+        window_id: u32,
+        wm_class: String,
+    },
+    /// Stand down was switched on or off on this device (also sent on connect).
+    QuietChanged {
+        quiet: bool,
+    },
+    /// A new desktop session.
+    /// `session` is the same for as long as the desktop login lasts.
+    Login {
+        #[serde(default)]
+        session: String,
+    },
+    FullscreenChanged {
+        fullscreen: bool,
+    },
+    /// How a `run_action` went.
+    ActionResult {
+        request_id: String,
+        ok: bool,
+        detail: Option<String>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceKind {
+    Laptop,
+    Phone,
+}
+
+/// Brain to body: what to do.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum BrainCommand {
+    Say {
+        text: String,
+        mood: Mood,
+        /// Stays until clicked.
+        sticky: bool,
+        /// None = silent.
+        sound: Option<SoundName>,
+        /// Echoed by `bubble_clicked`.
+        #[serde(default)]
+        id: Option<String>,
+    },
+    SetMood {
+        mood: Mood,
+    },
+    /// A question with two buttons; answered with `confirm_answer`.
+    AskConfirm {
+        request_id: String,
+        text: String,
+        yes_label: String,
+        no_label: String,
+    },
+    ShowIcon {
+        icon: IconKind,
+        tooltip: String,
+        /// Opened when the icon is clicked.
+        url: Option<String>,
+    },
+    ClearIcon {
+        icon: IconKind,
+    },
+    /// Do something on this device; answered with `action_result`.
+    RunAction {
+        request_id: String,
+        action: Action,
+    },
+    SetQuiet {
+        quiet: bool,
+    },
+}
+
+/// The robot's lasting moods.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mood {
+    Idle,
+    Alert,
+    Pleased,
+    Annoyed,
+    Sleeping,
+    Thinking,
+}
+
+/// The sounds a body can make.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SoundName {
+    Chirp,
+    Rise,
+    Fall,
+    Whirr,
+    Hmm,
+    Trill,
+    Sleepy,
+    Whoosh,
+}
+
+/// A small badge by the robot. One of each kind at most.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IconKind {
+    Mail,
+    MailBill,
+    MailParcel,
+    MailSecurity,
+    MailCalendar,
+    Note,
+    Idea,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Action {
+    /// Ask a window to close. Never a kill.
+    CloseWindow {
+        window_id: u32,
+    },
+    OpenUrl {
+        url: String,
+    },
+    OpenApp {
+        app: String,
+    },
+}

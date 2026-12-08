@@ -1,0 +1,11 @@
+# What each event does to his mood. Missing numbers are zero.
+break_nudge_ignored = { irritation = 0.15 }
+break_taken         = { pride = 0.05, irritation = -0.1, concern = -0.15 }
+thanks              = { pride = 0.2, irritation = -0.1 }
+offer_accepted      = { pride = 0.1 }
+offer_dismissed     = { irritation = 0.05 }
+close_failed        = { irritation = 0.05 }
+long_stretch_late   = { concern = 0.2 }
+security_mail       = { concern = 0.4, energy = 0.2 }
+important_overdue   = { concern = 0.3 }
+reminder_done       = { pride = 0.05 }

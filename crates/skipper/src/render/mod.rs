@@ -1,0 +1,13 @@
+//! Everything Skipper draws: face, moods, animations, speech bubble and menu.
+
+pub mod animation;
+pub mod badge;
+pub mod bubble;
+mod face;
+pub mod input;
+mod matrix;
+pub mod menu;
+mod paint;
+pub mod reactions;
+pub mod robot;
+pub mod text;

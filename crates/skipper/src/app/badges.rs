@@ -1,0 +1,197 @@
+//! The icons beside the robot: one little window each, at most one of a kind.
+
+use std::time::{Duration, Instant};
+
+use skipper_protocol::IconKind;
+use winit::dpi::PhysicalSize;
+use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event_loop::ActiveEventLoop;
+use winit::platform::x11::WindowType;
+use winit::window::WindowId;
+
+use crate::open;
+use crate::render::badge::{self, CELL, POP};
+use crate::window::Overlay;
+use crate::window::geometry::{Rect, place_badges};
+
+use super::{App, robot_area};
+
+const FRAME: Duration = Duration::from_millis(16);
+
+pub(super) struct Badge {
+    kind: IconKind,
+    tooltip: String,
+    url: Option<String>,
+    born: Instant,
+    /// None while hidden, or before it has been made.
+    overlay: Option<Overlay>,
+    at: (i32, i32),
+    /// The bounce is over and the last frame drawn.
+    settled: bool,
+    /// Its window couldn't be made; don't keep trying.
+    failed: bool,
+}
+
+impl App {
+    pub(super) fn show_icon(&mut self, kind: IconKind, tooltip: String, url: Option<String>) {
+        match self.badges.iter_mut().find(|b| b.kind == kind) {
+            // Same kind again: new details, and another hop to be noticed.
+            Some(badge) => {
+                badge.tooltip = tooltip;
+                badge.url = url;
+                badge.born = Instant::now();
+                badge.settled = false;
+            }
+            None => self.badges.push(Badge {
+                kind,
+                tooltip,
+                url,
+                born: Instant::now(),
+                overlay: None,
+                at: (0, 0),
+                settled: false,
+                failed: false,
+            }),
+        }
+    }
+
+    pub(super) fn clear_icon(&mut self, kind: IconKind) {
+        self.badges.retain(|b| b.kind != kind);
+        self.follow_robot();
+    }
+
+    /// Make, move and animate the badge windows. Returns when to come back.
+    pub(super) fn sync_badges(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        now: Instant,
+    ) -> Option<Instant> {
+        if self.badges.is_empty() {
+            return None;
+        }
+        if self.hidden {
+            self.badges.iter_mut().for_each(|b| b.overlay = None);
+            return None;
+        }
+        let (Some(x11), Some(robot)) = (&self.x11, &self.robot) else {
+            return None;
+        };
+        let scale = robot.overlay.window.scale_factor() as f32;
+        let cell = ((CELL.0 * scale) as i32, (CELL.1 * scale) as i32);
+        let size = robot.overlay.window.inner_size();
+        let body = Rect::new(
+            robot.at.0,
+            robot.at.1,
+            size.width as i32,
+            size.height as i32,
+        );
+        let places = place_badges(body, cell, self.badges.len(), robot_area(x11, robot));
+        let mut wake = None;
+        let mut appeared = false;
+        for (b, at) in self.badges.iter_mut().zip(places) {
+            let since = now.saturating_duration_since(b.born);
+            if b.overlay.is_none() && !b.failed {
+                let px = PhysicalSize::new(cell.0 as u32, cell.1 as u32).into();
+                match Overlay::create(event_loop, x11, "Skipper badge", px, WindowType::Utility) {
+                    Ok(mut overlay) => {
+                        badge::draw(&mut overlay.pixmap, b.kind, scale, since);
+                        overlay.show(at.0, at.1);
+                        b.overlay = Some(overlay);
+                        b.at = at;
+                        appeared = true;
+                    }
+                    Err(e) => {
+                        log!("couldn't show a badge: {e}");
+                        b.failed = true;
+                    }
+                }
+            }
+            let Some(overlay) = b.overlay.as_mut() else {
+                continue;
+            };
+            if b.at != at {
+                b.at = at;
+                overlay.move_to(at.0, at.1);
+            }
+            if !b.settled {
+                badge::draw(&mut overlay.pixmap, b.kind, scale, since);
+                overlay.window.request_redraw();
+                if since >= POP {
+                    b.settled = true;
+                } else {
+                    wake = Some(now + FRAME);
+                }
+            }
+        }
+        // An open bubble moves over to make room.
+        if appeared {
+            self.follow_robot();
+        }
+        wake
+    }
+
+    /// The robot, widened to take in the badges, so the bubble doesn't cover them.
+    pub(super) fn bubble_anchor(&self) -> Option<Rect> {
+        let robot = self.robot.as_ref()?.overlay.rect();
+        let shown = self.badges.iter().filter(|b| b.overlay.is_some());
+        Some(shown.fold(robot, |all, b| {
+            let width = b.overlay.as_ref().map_or(0, |o| o.rect().w);
+            let left = all.x.min(b.at.0);
+            let right = (all.x + all.w).max(b.at.0 + width);
+            Rect::new(left, all.y, right - left, all.h)
+        }))
+    }
+
+    pub(super) fn badge_for(&self, id: WindowId) -> Option<IconKind> {
+        self.badges
+            .iter()
+            .find(|b| b.overlay.as_ref().is_some_and(|o| o.window.id() == id))
+            .map(|b| b.kind)
+    }
+
+    pub(super) fn badge_event(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        kind: IconKind,
+        event: WindowEvent,
+    ) {
+        let Some(b) = self.badges.iter_mut().find(|b| b.kind == kind) else {
+            return;
+        };
+        match event {
+            WindowEvent::RedrawRequested => {
+                if let (Some(overlay), Some(x11)) = (b.overlay.as_mut(), &self.x11) {
+                    overlay.present(x11);
+                }
+            }
+            // Hovering says what it is, if nothing else is being said.
+            WindowEvent::CursorEntered { .. } => {
+                if self.bubble.is_none() && self.input.is_none() && !b.tooltip.is_empty() {
+                    let tooltip = b.tooltip.clone();
+                    self.say(event_loop, &tooltip, false);
+                }
+            }
+            WindowEvent::MouseInput {
+                button: MouseButton::Left,
+                state: ElementState::Released,
+                ..
+            } => match &b.url {
+                Some(url) if open::safe_url(url) => {
+                    open::launch("xdg-open", url.clone(), |outcome| {
+                        if let Err(e) = outcome {
+                            log!("{e}");
+                        }
+                    });
+                }
+                Some(_) => log!("not opening a badge link that isn't web or mail"),
+                None => {}
+            },
+            WindowEvent::MouseInput {
+                button: MouseButton::Right,
+                state: ElementState::Released,
+                ..
+            } => self.clear_icon(kind),
+            _ => {}
+        }
+    }
+}

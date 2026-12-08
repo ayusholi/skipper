@@ -1,34 +1,63 @@
 # Skipper
 
 A tiny original desktop robot that lives in the bottom-right corner of my Ubuntu (GNOME) laptop.
-Single user (me), local-first, written in Rust. Personal project, no repo yet.
+Single user (me), local-first, written in Rust. Personal project in a local git repo.
 
 ## Stack (keep it)
+Body:
 - winit 0.30, X11 backend only (runs under XWayland on GNOME Wayland)
 - x11rb 0.14 (+randr) for window hints, always-on-top, positioning, and reading other windows
 - tiny-skia for drawing, fontdue for text
 - serde + toml for config, directories for paths, fastrand for randomness
+- tokio-tungstenite for the link to the brain, on its own thread
+
+Brain: tokio + axum, rusqlite (bundled), jiff for time, keyring, tracing.
+
 - Add new crates only when a step needs them; prefer small, pure-Rust crates. Check the current version and API docs before using a crate.
 
 ## Rules
 - The robot window never takes keyboard focus unless I open the input box.
 - Idle CPU under 2%, RAM under 80 MB. No busy loops: sleep until the next frame or event; drop to a low frame rate when nothing animates.
 - A panic or error in any feature (watcher, sound, tray, LLM) must not kill the robot. Log it and carry on.
-- Config: `~/.config/skipper/config.toml` (create with defaults if missing). Data: `~/.local/share/skipper/`. Logs: `~/.local/state/skipper/`.
+- Config: `~/.config/skipper/config.toml` for the body, `~/.config/skipper/brain.toml` for the brain
+  (create with defaults if missing). Quiet hours are set in both and should match. Data: `~/.local/share/skipper/`. Logs: `~/.local/state/skipper/`.
 - Nothing leaves the laptop unless a feature that needs the internet is switched on in config.
 - Skipper never closes, kills or changes anything without my confirmation in that moment.
 - Close apps politely (ask the window to close), never kill a process.
 
 ## Module layout
-src/main.rs        event loop wiring only
-src/window/        X11 window setup, always-on-top, positioning, drag
-src/render/        face, moods, animations, speech bubble, input box
-src/voice/         personality: quip bank, sass level, line picking (text only)
-src/sound/         synthesized robot beeps
-src/tasks/         reminders, timers, break nudges, greeting
-src/watch/         idle detection, app watcher
-src/tray/          tray icon and menu
-src/config.rs      config load/save
+```
+crates/skipper/src/          the body
+  main.rs                    event loop wiring only
+  app.rs, app/               windows, input, bubbles, badges, doing what the brain says
+  window/                    X11 window setup, always-on-top, positioning, drag, flight
+  render/                    face, moods, animations, speech bubble, input box, menu, badges
+  sound/                     synthesized robot beeps
+  watch/                     idle, fullscreen, app and system watchers
+  tray/                      tray icon, menu, start on login
+  link/                      WebSocket client, offline queue
+  lines.rs                   the few canned lines for when the brain can't speak
+  quiet.rs, login.rs         quiet hours; once-per-login marker
+  open.rs                    safe opening of links and apps
+  config.rs                  config load/save
+
+crates/skipper-brain/        the brain
+  src/persona/               traits, mood, drives, behaviour picker, quip bank, LineWriter
+  src/mind/                  events in, commands out
+  src/reminders.rs, breaks.rs
+  src/server.rs, registry.rs, token.rs     /health, /ws, connected bodies, auth
+  src/db.rs, config.rs, clock.rs, paths.rs, logs.rs
+  assets/                    persona.toml, appraisals.toml, quips.toml (built into the binary)
+  migrations/                numbered SQL files
+
+crates/skipper-protocol/src/ message.rs (BodyEvent, BrainCommand), command.rs (parser), time.rs
+```
+
+## Build and test
+- `cargo test` and `cargo clippy --workspace --all-targets` cover all three crates.
+- `./install.sh` installs both binaries and restarts the brain service. Restart the robot with
+  `skipper --sleep`, then `skipper`.
+- Time-dependent brain logic takes a `Clock`, so tests use a fake one.
 
 ## Personality (for all text Skipper shows)
 Skipper is an original small robot who talks like a dry, decisive field commander.
@@ -36,4 +65,33 @@ Short (1-3 sentences), useful part first, joke optional and last. Deadpan. Light
 (objective, intel, perimeter, stand down) only now and then. No emoji, no slang, no catchphrases,
 no quotes from films or shows, no references to penguins or any other characters.
 Protective of me: when something is serious, drop the jokes and be plain and kind.
-Sass level 0-3 from config: 0 plain and polite, 3 full commander. Never cruel.
+Sass level 0-3 from `brain.toml`, or `sass N` typed to him: 0 plain and polite, 3 full commander.
+Never cruel.
+
+## Architecture (from Step B1 on)
+Skipper is a Cargo workspace with three crates:
+- `skipper` (the body): the robot window. It draws, plays sounds, watches the desktop and runs
+  desktop actions. It holds no reminders, memory or personality logic. It reports events to the
+  brain and does what the brain tells it.
+- `skipper-brain`: a long-running service (tokio + axum). It owns the personality engine,
+  reminders, memory, tools, Notion, Gmail, notifications and, later, the LLM. It must never
+  assume X11 or a desktop, because it will later run on a headless Linux server.
+- `skipper-protocol`: the shared message types (serde, JSON) and the text-command parser.
+  Every message carries a protocol version.
+
+Body and brain talk over one WebSocket. The brain's address and auth token come from config,
+never hard-coded. If the brain is unreachable, the body keeps working: faces, sounds, drag,
+quiet hours, plus a canned "brain offline" line. It queues typed text and resends it on reconnect.
+
+## Brain rules
+- All brain state lives in one SQLite file (`~/.local/share/skipper/brain.db` on the laptop).
+  Schema changes go through numbered migrations.
+- Secrets (Notion token, Gmail tokens, WebSocket token) are never written into config files or
+  logs. On the laptop they live in the GNOME keyring (Secret Service). On a server they come from
+  environment variables (a systemd EnvironmentFile with 600 permissions).
+- Every tool or action has a risk level: `auto`, `confirm` (Skipper asks in the bubble and waits
+  for my yes) or `never`. Closing apps is always `confirm`.
+- The personality engine decides whether and when Skipper acts. Text generation (quip bank now,
+  LLM later) only decides the words.
+- No LLM calls until Step B12. Leave clear trait seams (`Classifier`, `LineWriter`) where an LLM
+  will plug in later.

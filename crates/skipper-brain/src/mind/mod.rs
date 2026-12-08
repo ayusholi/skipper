@@ -1,0 +1,965 @@
+//! Where events meet the behaviour engine. Events come in from the bodies and
+//! commands go out; nothing here touches a socket or a screen.
+
+use std::collections::{HashMap, VecDeque};
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use jiff::{Timestamp, ZonedDateTime};
+use rusqlite::Connection;
+use skipper_protocol::command::{self, Command, EXAMPLES, short_duration};
+use skipper_protocol::{Action, BodyEvent, BrainCommand, Mood, SoundName};
+use tracing::{info, warn};
+
+use crate::breaks::Breaks;
+use crate::clock::Clock;
+use crate::config::{Config, QuietHours};
+use crate::persona::appraisal::Appraisal;
+use crate::persona::event::Event;
+use crate::persona::mood::Levels;
+use crate::persona::relationship::{self, NudgeKind, Topic};
+use crate::persona::{self, Behaviour, Context, Decision, Persona, Risk, Stimulus};
+use crate::reminders;
+
+/// How long after a break nudge counts as having ignored it.
+const IGNORED_AFTER: i64 = 15 * 60;
+/// Idle this long and there's nobody to ask.
+const AWAY: Duration = Duration::from_secs(60);
+/// Once asked about, an app isn't brought up again for this long.
+const ASK_AGAIN: i64 = 60 * 60;
+/// The same non-event is logged once in this long.
+const SAME_AGAIN: i64 = 10 * 60;
+/// Log lines kept in memory.
+const RECENT: usize = 200;
+/// Idle this long is a real break.
+const REAL_BREAK: Duration = Duration::from_secs(5 * 60);
+/// An unanswered question is forgotten after this.
+const ASK_LASTS: i64 = 10 * 60;
+/// Later than this and a reminder counts as missed.
+const OVERDUE: i64 = 60;
+const SAVE_EVERY: i64 = 3 * 60;
+const MUTE_DAYS: u32 = 7;
+const LIST_SHOWN: usize = 8;
+const REMINDER_ID: &str = "reminder-";
+
+/// What a body should do.
+#[derive(Debug)]
+pub struct Out {
+    pub to: String,
+    pub command: BrainCommand,
+}
+
+#[derive(Clone, Copy)]
+pub struct Settings {
+    pub sass_level: u8,
+    pub break_after_minutes: u32,
+    pub app_idle_minutes: u32,
+    pub app_min_memory_mb: u32,
+    pub quiet_hours: QuietHours,
+}
+
+impl Default for Settings {
+    fn default() -> Settings {
+        Settings::from(&Config::default())
+    }
+}
+
+impl From<&Config> for Settings {
+    fn from(c: &Config) -> Settings {
+        Settings {
+            sass_level: c.sass_level.min(3),
+            break_after_minutes: c.break_after_minutes,
+            app_idle_minutes: c.app_idle_minutes,
+            app_min_memory_mb: c.app_min_memory_mb,
+            quiet_hours: c.quiet_hours,
+        }
+    }
+}
+
+/// What we know about one body.
+struct Device {
+    connected: bool,
+    /// Stand down.
+    quiet: bool,
+    fullscreen: bool,
+    /// Nobody at the keys.
+    away: bool,
+    breaks: Breaks,
+    /// A break nudge waiting to be taken up or ignored.
+    nudged_at: Option<Timestamp>,
+    /// This stretch has already counted as a late one.
+    late_noted: bool,
+    last_active: Timestamp,
+    /// The face it was last told to wear.
+    face: Option<Mood>,
+}
+
+/// A question about closing a window.
+struct Ask {
+    body: String,
+    window_id: u32,
+    app: String,
+    approved: bool,
+    asked: Timestamp,
+}
+
+/// An app window that has sat unused.
+struct Idle {
+    window_id: u32,
+    wm_class: String,
+    minutes: u64,
+    memory_mb: u64,
+    windows: u32,
+}
+
+/// How a line is to be delivered.
+#[derive(Default)]
+struct Delivery {
+    sticky: bool,
+    plain: bool,
+    id: Option<String>,
+    mood: Option<Mood>,
+    /// Appended after the line.
+    more: String,
+}
+
+pub struct Mind {
+    db: Connection,
+    clock: Arc<dyn Clock>,
+    settings: Settings,
+    persona: Persona,
+    devices: HashMap<String, Device>,
+    asks: HashMap<String, Ask>,
+    /// Reminders on show, and where.
+    shown: HashMap<i64, String>,
+    questions: u64,
+    saved: Timestamp,
+    /// When each body's app was last asked about.
+    offered: HashMap<(String, String), Timestamp>,
+    /// What was last logged about each thing, to keep the log readable.
+    logged: HashMap<String, (String, Timestamp)>,
+    recent: VecDeque<String>,
+}
+
+/// A database error is logged and otherwise ignored: he carries on.
+fn ok<T: Default>(result: rusqlite::Result<T>) -> T {
+    result.unwrap_or_else(|e| {
+        warn!("database: {e}");
+        T::default()
+    })
+}
+
+impl Mind {
+    pub fn new(
+        db: Connection,
+        clock: Arc<dyn Clock>,
+        settings: Settings,
+        seed: u64,
+    ) -> Result<Mind, String> {
+        let mut persona = Persona::new(persona::Config::builtin(), seed);
+        persona.load(&db).map_err(|e| format!("mood: {e}"))?;
+        let saved = clock.now().timestamp();
+        Ok(Mind {
+            db,
+            clock,
+            settings,
+            persona,
+            devices: HashMap::new(),
+            asks: HashMap::new(),
+            shown: HashMap::new(),
+            questions: 0,
+            saved,
+            offered: HashMap::new(),
+            logged: HashMap::new(),
+            recent: VecDeque::new(),
+        })
+    }
+
+    pub fn mood(&self) -> Levels {
+        self.persona.mood(self.now())
+    }
+
+    pub fn trust(&self) -> f32 {
+        relationship::trust(&self.db).unwrap_or(0.5)
+    }
+
+    /// (accepted, dismissed)
+    pub fn tally(&self, kind: NudgeKind) -> (u32, u32) {
+        ok(relationship::tally(&self.db, kind))
+    }
+
+    pub fn sass(&self) -> u8 {
+        ok(relationship::meta(&self.db, "sass"))
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(self.settings.sass_level)
+            .min(3)
+    }
+
+    /// The latest decision and outcome lines, oldest first.
+    pub fn recent_log(&self) -> impl Iterator<Item = &str> {
+        self.recent.iter().map(String::as_str)
+    }
+
+    pub fn import_reminders(&mut self, path: &Path) -> Result<usize, String> {
+        reminders::import(&mut self.db, path)
+    }
+
+    pub fn save(&mut self) {
+        let now = self.now();
+        if let Err(e) = self.persona.save(&self.db, now) {
+            warn!("couldn't save the mood: {e}");
+        }
+        self.saved = now;
+    }
+
+    fn now(&self) -> Timestamp {
+        self.clock.now().timestamp()
+    }
+
+    fn device(&mut self, body: &str) -> &mut Device {
+        let now = self.now();
+        let after = self.settings.break_after_minutes;
+        self.devices
+            .entry(body.to_string())
+            .or_insert_with(|| Device {
+                connected: false,
+                quiet: false,
+                fullscreen: false,
+                away: false,
+                breaks: Breaks::new(after),
+                nudged_at: None,
+                late_noted: false,
+                last_active: now,
+                face: None,
+            })
+    }
+
+    pub fn connected(&mut self, body: &str) -> Vec<Out> {
+        let now = self.now();
+        let device = self.device(body);
+        device.connected = true;
+        device.last_active = now;
+        device.face = None;
+        let mut out = Vec::new();
+        self.faces(&mut out);
+        out
+    }
+
+    pub fn disconnected(&mut self, body: &str) {
+        self.device(body).connected = false;
+        self.asks.retain(|_, a| a.body != body);
+        // Whatever was on its screen wasn't acknowledged.
+        self.shown.retain(|_, on| on != body);
+    }
+
+    pub fn event(&mut self, body: &str, event: BodyEvent) -> Vec<Out> {
+        let now = self.now();
+        let mut out = Vec::new();
+        if matches!(
+            event,
+            BodyEvent::UserText { .. } | BodyEvent::RobotClicked | BodyEvent::BubbleClicked { .. }
+        ) {
+            self.device(body).last_active = now;
+        }
+        match event {
+            BodyEvent::UserText { text, age_seconds } => {
+                self.typed(body, &text, age_seconds, &mut out)
+            }
+            BodyEvent::RobotClicked => {
+                if self.react(body, Stimulus::Poked, "poked", "poked") == Behaviour::Quip {
+                    self.say(body, Event::Click, &[], Delivery::default(), &mut out);
+                }
+            }
+            BodyEvent::Login { session } => self.greet(body, &session, &mut out),
+            // How long they've been at it is the robot's view; breaks are
+            // judged here, from the readings themselves.
+            BodyEvent::UserActive { .. } => self.idle(body, Duration::ZERO, &mut out),
+            BodyEvent::UserIdle { seconds } => {
+                self.idle(body, Duration::from_secs(seconds), &mut out)
+            }
+            BodyEvent::AppIdle {
+                window_id,
+                wm_class,
+                idle_minutes,
+                memory_mb,
+                windows,
+                ..
+            } => {
+                let idle = Idle {
+                    window_id,
+                    wm_class,
+                    minutes: idle_minutes,
+                    memory_mb,
+                    windows,
+                };
+                self.app_idle(body, idle, &mut out)
+            }
+            BodyEvent::ConfirmAnswer { request_id, yes } => {
+                self.answered(body, &request_id, yes, &mut out)
+            }
+            BodyEvent::ActionResult { request_id, ok, .. } => {
+                self.acted(body, &request_id, ok, &mut out)
+            }
+            BodyEvent::BubbleClicked { id } => self.acknowledged(id.as_deref()),
+            BodyEvent::QuietChanged { quiet } => self.device(body).quiet = quiet,
+            BodyEvent::FullscreenChanged { fullscreen } => {
+                self.device(body).fullscreen = fullscreen
+            }
+            BodyEvent::Hello { .. } | BodyEvent::AppClosed { .. } => {}
+        }
+        self.faces(&mut out);
+        out
+    }
+
+    /// Whatever the passing of time brings. Called about once a second.
+    pub fn tick(&mut self) -> Vec<Out> {
+        let now = self.now();
+        let mut out = Vec::new();
+        self.ring(&mut out);
+        self.asks
+            .retain(|_, a| now.as_second() - a.asked.as_second() < ASK_LASTS);
+        if now.as_second() - self.saved.as_second() >= SAVE_EVERY {
+            self.save();
+        }
+        self.faces(&mut out);
+        out
+    }
+
+    // ---- deciding and saying --------------------------------------------------
+
+    fn is_quiet(&mut self, body: &str) -> bool {
+        let local = self.clock.now();
+        let time = skipper_protocol::TimeOfDay {
+            hour: local.hour() as u8,
+            minute: local.minute() as u8,
+        };
+        self.settings.quiet_hours.contains(time) || self.device(body).quiet
+    }
+
+    /// Ask the behaviour engine, and log what it said. `label` describes the
+    /// event; `key` says which thing it is about.
+    fn react(&mut self, body: &str, stimulus: Stimulus, label: &str, key: &str) -> Behaviour {
+        let now = self.now();
+        let topic = match stimulus {
+            Stimulus::WorkedTooLong => Some(Topic::Breaks),
+            Stimulus::AppIdle => Some(Topic::Apps),
+            Stimulus::Login => Some(Topic::Greetings),
+            Stimulus::Poked => Some(Topic::Chatter),
+            _ => None,
+        };
+        let context = Context {
+            quiet: self.is_quiet(body),
+            muted: topic.is_some_and(|t| ok(relationship::is_muted(&self.db, t, now))),
+            sass: self.sass(),
+            trust: self.trust(),
+        };
+        let Decision {
+            winner,
+            ranked,
+            why,
+        } = self.persona.deliberate(stimulus, context, now);
+        let top: Vec<String> = ranked
+            .iter()
+            .take(3)
+            .map(|(b, score)| format!("{} {score:.2}", b.name()))
+            .collect();
+        let acts = matches!(
+            winner,
+            Behaviour::Quip | Behaviour::Nudge | Behaviour::OfferAction
+        );
+        self.decided(label, key, &top.join(", "), winner.name(), &why, acts);
+        winner
+    }
+
+    /// Something stopped it before there was anything to weigh up.
+    fn held(&mut self, label: &str, key: &str, why: &str) {
+        self.decided(label, key, "-", "held", why, false);
+    }
+
+    /// One line per decision. Doing nothing for the same reason, over and over,
+    /// is only worth saying now and then.
+    fn decided(&mut self, label: &str, key: &str, top: &str, winner: &str, why: &str, acts: bool) {
+        let now = self.now();
+        // Without the numbers, so a countdown doesn't count as news.
+        let gist: String = format!("{winner} {why}")
+            .chars()
+            .filter(|c| !c.is_ascii_digit())
+            .collect();
+        let repeat = self.logged.get(key).is_some_and(|(last, at)| {
+            *last == gist && now.as_second() - at.as_second() < SAME_AGAIN
+        });
+        if repeat && !acts {
+            return;
+        }
+        self.logged.insert(key.to_string(), (gist, now));
+        let m = self.persona.mood(now);
+        let line = format!(
+            "decision event={label} top=\"{top}\" winner={winner} why=\"{why}\" \
+             mood=\"energy {:.2}, irritation {:.2}, pride {:.2}, concern {:.2}\" sass={} trust={:.2}",
+            m.energy,
+            m.irritation,
+            m.pride,
+            m.concern,
+            self.sass(),
+            self.trust()
+        );
+        self.note(line);
+    }
+
+    /// What came of something he did.
+    fn outcome(&mut self, label: &str, result: &str) {
+        let m = self.persona.mood(self.now());
+        let line = format!(
+            "outcome event={label} result={result} irritation={:.2} pride={:.2} concern={:.2} trust={:.2}",
+            m.irritation,
+            m.pride,
+            m.concern,
+            self.trust()
+        );
+        self.note(line);
+    }
+
+    fn note(&mut self, line: String) {
+        info!("{line}");
+        if self.recent.len() >= RECENT {
+            self.recent.pop_front();
+        }
+        self.recent.push_back(line);
+    }
+
+    fn say(
+        &mut self,
+        body: &str,
+        event: Event,
+        vars: &[(&str, &str)],
+        how: Delivery,
+        out: &mut Vec<Out>,
+    ) {
+        let now = self.now();
+        let sass = self.sass();
+        let Some(line) = self.persona.line(event, sass, vars, how.plain, now) else {
+            return warn!("no line for {}", event.key());
+        };
+        let mood = how.mood.unwrap_or_else(|| self.persona.face(now));
+        out.push(Out {
+            to: body.to_string(),
+            command: BrainCommand::Say {
+                text: format!("{line}{}", how.more),
+                mood,
+                sticky: how.sticky,
+                sound: Some(sound_for(event)),
+                id: how.id,
+            },
+        });
+    }
+
+    /// Tell any body whose face is out of date.
+    fn faces(&mut self, out: &mut Vec<Out>) {
+        let face = self.persona.face(self.now());
+        for (body, device) in &mut self.devices {
+            if device.connected && device.face != Some(face) {
+                device.face = Some(face);
+                out.push(Out {
+                    to: body.clone(),
+                    command: BrainCommand::SetMood { mood: face },
+                });
+            }
+        }
+    }
+
+    // ---- things that happen ---------------------------------------------------
+
+    /// Once per login, whether or not he turns out to say anything.
+    fn greet(&mut self, body: &str, session: &str, out: &mut Vec<Out>) {
+        let (greeting, time) = match self.clock.now().hour() {
+            5..12 => (Event::GreetingMorning, "morning"),
+            12..17 => (Event::GreetingAfternoon, "afternoon"),
+            17..22 => (Event::GreetingEvening, "evening"),
+            _ => (Event::GreetingNight, "night"),
+        };
+        let label = format!("login({time})");
+        let kept = format!("greeted:{body}");
+        if !session.is_empty() {
+            if ok(relationship::meta(&self.db, &kept)).as_deref() == Some(session) {
+                return self.held(&label, "login", "already greeted this login");
+            }
+            ok(relationship::set_meta(&self.db, &kept, session));
+        }
+        if self.react(body, Stimulus::Login, &label, "login") == Behaviour::Quip {
+            self.say(body, greeting, &[], Delivery::default(), out);
+        }
+    }
+
+    fn idle(&mut self, body: &str, idle: Duration, out: &mut Vec<Out>) {
+        let now = self.now();
+        let hour = self.clock.now().hour();
+        let seconds = u64::try_from(now.as_second()).unwrap_or(0);
+        let wall = SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
+        let device = self.device(body);
+        device.away = idle >= AWAY;
+        if !device.away {
+            device.last_active = now;
+        }
+        let rested = idle >= REAL_BREAK;
+        if rested {
+            device.late_noted = false;
+        }
+        // What came of the last nudge?
+        let outcome = device.nudged_at.and_then(|at| {
+            let waited = now.as_second() - at.as_second();
+            (rested || waited >= IGNORED_AFTER).then_some(rested)
+        });
+        if outcome.is_some() {
+            device.nudged_at = None;
+        }
+        let due = device.breaks.update(wall, idle);
+        if let Some(taken) = outcome {
+            self.persona.appraise(
+                if taken {
+                    Appraisal::BreakTaken
+                } else {
+                    Appraisal::BreakNudgeIgnored
+                },
+                now,
+            );
+            ok(relationship::record(&self.db, NudgeKind::Break, taken));
+            self.outcome("break_nudge", if taken { "taken" } else { "ignored" });
+        }
+        let Some(minutes) = due else {
+            return;
+        };
+        let late = !(5..22).contains(&hour);
+        let device = self.device(body);
+        if late && !device.late_noted {
+            device.late_noted = true;
+            self.persona.appraise(Appraisal::LongStretchLate, now);
+        }
+        let label = format!("worked_too_long({minutes}m)");
+        // Not over a film: it stays due.
+        if self.device(body).fullscreen {
+            return self.held(&label, "break", "something is fullscreen");
+        }
+        if self.react(body, Stimulus::WorkedTooLong, &label, "break") == Behaviour::Nudge {
+            self.device(body).nudged_at = Some(now);
+            let minutes = minutes.to_string();
+            let vars = [("minutes", minutes.as_str())];
+            self.say(body, Event::BreakNudge, &vars, Delivery::default(), out);
+        }
+    }
+
+    fn app_idle(&mut self, body: &str, idle: Idle, out: &mut Vec<Out>) {
+        // The robot mentions every unused app; these are the ones that count.
+        if idle.minutes < u64::from(self.settings.app_idle_minutes)
+            || idle.memory_mb <= u64::from(self.settings.app_min_memory_mb)
+        {
+            return;
+        }
+        let app = pretty_name(&idle.wm_class);
+        let label = format!("app_idle({app},{}m,{}MB)", idle.minutes, idle.memory_mb);
+        let key = format!("app:{app}");
+        let now = self.now();
+        let asked = (body.to_string(), idle.wm_class.to_lowercase());
+        let device = self.device(body);
+        let (away, fullscreen) = (device.away, device.fullscreen);
+        let why = if away {
+            Some("you're away from the keys")
+        } else if fullscreen {
+            Some("something is fullscreen")
+        } else if self.asks.values().any(|a| a.body == body) {
+            Some("a question is already open")
+        } else if self
+            .offered
+            .get(&asked)
+            .is_some_and(|at| now.as_second() - at.as_second() < ASK_AGAIN)
+        {
+            Some("asked about this app within the hour")
+        } else {
+            None
+        };
+        if let Some(why) = why {
+            return self.held(&label, &key, why);
+        }
+        if self.react(body, Stimulus::AppIdle, &label, &key) != Behaviour::OfferAction {
+            return;
+        }
+        self.offered.insert(asked, now);
+        let (minutes, mb) = (idle.minutes.to_string(), idle.memory_mb.to_string());
+        let vars = [
+            ("app", app.as_str()),
+            ("minutes", minutes.as_str()),
+            ("mb", mb.as_str()),
+        ];
+        let sass = self.sass();
+        let Some(mut text) = self.persona.line(Event::AppIdle, sass, &vars, false, now) else {
+            return;
+        };
+        if idle.windows > 1 {
+            text.push_str(&format!(
+                "\nIt has {} windows. I'd close the last one you used.",
+                idle.windows
+            ));
+        }
+        self.questions += 1;
+        // Never reused, even after a restart.
+        let request_id = format!("close-{}-{}", now.as_second(), self.questions);
+        self.asks.insert(
+            request_id.clone(),
+            Ask {
+                body: body.to_string(),
+                window_id: idle.window_id,
+                app,
+                approved: false,
+                asked: now,
+            },
+        );
+        out.push(Out {
+            to: body.to_string(),
+            command: BrainCommand::AskConfirm {
+                request_id,
+                text,
+                yes_label: "Close".into(),
+                no_label: "Leave it".into(),
+            },
+        });
+    }
+
+    fn answered(&mut self, body: &str, request_id: &str, yes: bool, out: &mut Vec<Out>) {
+        let now = self.now();
+        let Some(ask) = self
+            .asks
+            .get_mut(request_id)
+            .filter(|a| a.body == body && !a.approved)
+        else {
+            return;
+        };
+        ask.approved = yes;
+        let window_id = ask.window_id;
+        let label = format!("app_offer({})", ask.app);
+        if !yes {
+            self.asks.remove(request_id);
+        }
+        self.persona.appraise(
+            if yes {
+                Appraisal::OfferAccepted
+            } else {
+                Appraisal::OfferDismissed
+            },
+            now,
+        );
+        ok(relationship::record(&self.db, NudgeKind::App, yes));
+        self.outcome(&label, if yes { "accepted" } else { "dismissed" });
+        // Closing is always "confirm", and this is the confirmation.
+        if persona::may_act(Risk::Confirm, yes) {
+            out.push(Out {
+                to: body.to_string(),
+                command: BrainCommand::RunAction {
+                    request_id: request_id.to_string(),
+                    action: Action::CloseWindow { window_id },
+                },
+            });
+        }
+    }
+
+    fn acted(&mut self, body: &str, request_id: &str, worked: bool, out: &mut Vec<Out>) {
+        let Some(ask) = self.asks.remove(request_id).filter(|a| a.approved) else {
+            return;
+        };
+        let (stimulus, event) = if worked {
+            (Stimulus::CloseDone, Event::AppClosed)
+        } else {
+            let now = self.now();
+            self.persona.appraise(Appraisal::CloseFailed, now);
+            (Stimulus::CloseFailed, Event::AppStillOpen)
+        };
+        let what = if worked { "close_done" } else { "close_failed" };
+        let label = format!("{what}({})", ask.app);
+        if self.react(body, stimulus, &label, what) == Behaviour::Quip {
+            self.say(body, event, &[("app", &ask.app)], Delivery::default(), out);
+        }
+    }
+
+    /// A reminder's bubble was clicked: it's done with.
+    fn acknowledged(&mut self, id: Option<&str>) {
+        let Some(id) = id
+            .and_then(|i| i.strip_prefix(REMINDER_ID))
+            .and_then(|n| n.parse().ok())
+        else {
+            return;
+        };
+        if self.shown.remove(&id).is_some() && ok(reminders::remove(&self.db, id)).is_some() {
+            let now = self.now();
+            self.persona.appraise(Appraisal::ReminderDone, now);
+            self.outcome(&format!("reminder(#{id})"), "acknowledged");
+        }
+    }
+
+    /// Put up whatever is due, on the body used most recently.
+    fn ring(&mut self, out: &mut Vec<Out>) {
+        let Some(body) = self
+            .devices
+            .iter()
+            .filter(|(_, d)| d.connected)
+            .max_by_key(|(_, d)| d.last_active)
+            .map(|(name, _)| name.clone())
+        else {
+            return;
+        };
+        let local = self.clock.now();
+        let now = local.timestamp();
+        let due: Vec<_> = ok(reminders::all(&self.db))
+            .into_iter()
+            .filter(|r| r.due <= now && !self.shown.contains_key(&r.id))
+            .collect();
+        for r in due {
+            let overdue = now.as_second() - r.due.as_second() > OVERDUE;
+            let stimulus = Stimulus::ReminderDue {
+                important: r.important,
+                overdue,
+            };
+            if stimulus.is_serious() {
+                self.persona.appraise(Appraisal::ImportantOverdue, now);
+            }
+            let mut label = format!("reminder_due(#{}", r.id);
+            if r.important {
+                label.push_str(",important");
+            }
+            if overdue {
+                label.push_str(",overdue");
+            }
+            label.push(')');
+            let key = format!("reminder:{}", r.id);
+            if self.react(&body, stimulus, &label, &key) != Behaviour::Nudge {
+                continue;
+            }
+            let event = if overdue {
+                Event::ReminderOverdue
+            } else {
+                Event::ReminderDue
+            };
+            let when = reminders::describe(r.due, &local);
+            let vars = [("task", r.text.as_str()), ("when", when.as_str())];
+            let how = Delivery {
+                sticky: true,
+                plain: stimulus.is_serious(),
+                id: Some(format!("{REMINDER_ID}{}", r.id)),
+                mood: Some(Mood::Alert),
+                ..Delivery::default()
+            };
+            self.say(&body, event, &vars, how, out);
+            self.shown.insert(r.id, body.clone());
+        }
+    }
+
+    // ---- typed commands -------------------------------------------------------
+
+    /// Answered whether or not he's meant to be quiet: the user asked.
+    fn typed(&mut self, body: &str, text: &str, age_seconds: u64, out: &mut Vec<Out>) {
+        if text.trim().is_empty() {
+            return;
+        }
+        let now = self.clock.now();
+        // "In five minutes" counts from when it was typed.
+        let typed_at = Timestamp::from_second(
+            now.timestamp()
+                .as_second()
+                .saturating_sub(i64::try_from(age_seconds).unwrap_or(0)),
+        )
+        .map(|t| ZonedDateTime::new(t, now.time_zone().clone()))
+        .unwrap_or_else(|_| now.clone());
+        let after = |wait: Duration| {
+            Timestamp::from_second(typed_at.timestamp().as_second() + wait.as_secs() as i64).ok()
+        };
+        let reply = Delivery::default();
+        match command::parse(text) {
+            Command::RemindIn(wait, task, important) => {
+                self.remind(body, after(wait), &task, important, out)
+            }
+            Command::RemindAt(time, task, important) => {
+                let due = reminders::next_at(time, &typed_at);
+                self.remind(body, due, &task, important, out)
+            }
+            Command::Timer(wait) => {
+                let task = format!("{} timer", short_duration(wait));
+                self.remind(body, after(wait), &task, false, out)
+            }
+            Command::List => self.list(body, out),
+            Command::Cancel(id) => {
+                let number = id.to_string();
+                match ok(reminders::remove(&self.db, i64::from(id))) {
+                    Some(gone) => {
+                        self.shown.remove(&gone.id);
+                        let vars = [("task", gone.text.as_str())];
+                        self.say(body, Event::ReminderCancelled, &vars, reply, out);
+                    }
+                    None => {
+                        let vars = [("number", number.as_str())];
+                        self.say(body, Event::NoSuchReminder, &vars, reply, out);
+                    }
+                }
+            }
+            Command::Quiet => {
+                self.device(body).quiet = true;
+                // Said first, so its sound isn't silenced by what it announces.
+                self.say(body, Event::QuietModeOn, &[], reply, out);
+                out.push(set_quiet(body, true));
+            }
+            Command::WakeUp => {
+                self.device(body).quiet = false;
+                out.push(set_quiet(body, false));
+                let more = if self.is_quiet(body) {
+                    format!("\nQuiet hours run until {}.", self.settings.quiet_hours.end)
+                } else {
+                    String::new()
+                };
+                let how = Delivery { more, ..reply };
+                self.say(body, Event::WakeUp, &[], how, out);
+            }
+            Command::StopNagging { topic, days } => self.mute(body, &topic, days, out),
+            Command::Status => {
+                let moment = now.timestamp();
+                let m = self.persona.mood(moment);
+                info!(
+                    "mood: energy {:.2}, irritation {:.2}, pride {:.2}, concern {:.2}; trust {:.2}",
+                    m.energy,
+                    m.irritation,
+                    m.pride,
+                    m.concern,
+                    self.trust()
+                );
+                let feeling = self.persona.feeling(moment);
+                self.say(body, Event::Status, &[("mood", feeling)], reply, out);
+            }
+            Command::Sass(level) => {
+                ok(relationship::set_meta(&self.db, "sass", &level.to_string()));
+                let level = level.to_string();
+                self.say(body, Event::SassSet, &[("level", &level)], reply, out);
+            }
+            Command::Thanks => {
+                self.persona.appraise(Appraisal::Thanks, now.timestamp());
+                self.say(body, Event::Thanks, &[], reply, out);
+            }
+            Command::Unknown => {
+                let example = EXAMPLES[fastrand::usize(..EXAMPLES.len())];
+                self.say(
+                    body,
+                    Event::NotUnderstood,
+                    &[("example", example)],
+                    reply,
+                    out,
+                );
+            }
+        }
+    }
+
+    fn remind(
+        &mut self,
+        body: &str,
+        due: Option<Timestamp>,
+        task: &str,
+        important: bool,
+        out: &mut Vec<Out>,
+    ) {
+        let saved = due.map(|due| (due, reminders::add(&self.db, due, task, important)));
+        let Some((due, Ok(id))) = saved else {
+            return self.say(body, Event::Error, &[], Delivery::default(), out);
+        };
+        let when = reminders::describe(due, &self.clock.now());
+        let task = format!("{task} (#{id})");
+        let vars = [("task", task.as_str()), ("when", when.as_str())];
+        let more = if important {
+            "\nMarked important.".into()
+        } else {
+            String::new()
+        };
+        let how = Delivery {
+            more,
+            ..Delivery::default()
+        };
+        self.say(body, Event::ReminderSet, &vars, how, out);
+    }
+
+    fn list(&mut self, body: &str, out: &mut Vec<Out>) {
+        let all = ok(reminders::all(&self.db));
+        if all.is_empty() {
+            return self.say(body, Event::NothingPending, &[], Delivery::default(), out);
+        }
+        let now = self.clock.now();
+        let mut lines: Vec<String> = all
+            .iter()
+            .take(LIST_SHOWN)
+            .map(|r| {
+                let when = reminders::describe(r.due, &now);
+                let flag = if r.important { " (important)" } else { "" };
+                format!("{}. {when} {}{flag}", r.id, r.text)
+            })
+            .collect();
+        if all.len() > LIST_SHOWN {
+            lines.push(format!("and {} more", all.len() - LIST_SHOWN));
+        }
+        out.push(Out {
+            to: body.to_string(),
+            command: BrainCommand::Say {
+                text: lines.join("\n"),
+                mood: self.persona.face(now.timestamp()),
+                sticky: false,
+                sound: Some(SoundName::Chirp),
+                id: None,
+            },
+        });
+    }
+
+    fn mute(&mut self, body: &str, words: &str, days: Option<u32>, out: &mut Vec<Out>) {
+        let Some(topic) = Topic::parse(words) else {
+            let vars = [("topic", words)];
+            return self.say(body, Event::MuteUnknown, &vars, Delivery::default(), out);
+        };
+        let days = days.unwrap_or(MUTE_DAYS);
+        let until = Timestamp::from_second(self.now().as_second() + i64::from(days) * 86_400);
+        if !until.is_ok_and(|until| relationship::mute(&self.db, topic, until).is_ok()) {
+            return self.say(body, Event::Error, &[], Delivery::default(), out);
+        }
+        info!("muted {} for {days} days", topic.name());
+        let span = if days == 1 {
+            "1 day".to_string()
+        } else {
+            format!("{days} days")
+        };
+        let vars = [("topic", topic.name()), ("days", span.as_str())];
+        self.say(body, Event::Muted, &vars, Delivery::default(), out);
+    }
+}
+
+fn set_quiet(body: &str, quiet: bool) -> Out {
+    Out {
+        to: body.to_string(),
+        command: BrainCommand::SetQuiet { quiet },
+    }
+}
+
+/// "org.gnome.Calculator" → "Calculator".
+fn pretty_name(class: &str) -> String {
+    let last = class.rsplit('.').next().unwrap_or(class);
+    let mut chars = last.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => "Something".into(),
+    }
+}
+
+fn sound_for(event: Event) -> SoundName {
+    use Event::*;
+    use SoundName::*;
+    match event {
+        Click | DoubleClick | NothingPending | Status => Chirp,
+        ReminderDue | ReminderOverdue | AppClosed | Thanks => Trill,
+        ReminderSet | WakeUp | Muted | SassSet | SecurityMail | GreetingMorning
+        | GreetingAfternoon | GreetingEvening | GreetingNight => Rise,
+        ReminderCancelled | Error => Fall,
+        NoSuchReminder | NotUnderstood | AppStillOpen | BreakNudge | AppIdle | MuteUnknown => Hmm,
+        QuietModeOn => Sleepy,
+    }
+}
+
+#[cfg(test)]
+mod tests;

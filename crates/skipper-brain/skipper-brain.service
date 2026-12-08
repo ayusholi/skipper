@@ -1,0 +1,11 @@
+[Unit]
+Description=Skipper brain (reminders, memory and personality for the Skipper robot)
+
+[Service]
+ExecStart=%h/.local/bin/skipper-brain
+# Also covers a keyring that isn't unlocked yet right after login.
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
