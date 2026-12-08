@@ -914,3 +914,33 @@ sass3 = [
     "Please open your mail and check the security alert.",
     "A security email needs your eyes.",
 ]
+
+[mail_nudge]
+sass0 = [
+    "{mail} Click me when you have a moment.",
+    "{mail} Click me and I'll show you.",
+    "{mail} It's still unread. Click me to see it.",
+    "{mail} Click me to read the details.",
+    "{mail} Whenever you're ready, click me.",
+]
+sass1 = [
+    "{mail} Click me for it.",
+    "{mail} Still unread. Click me.",
+    "{mail} One click and it's yours.",
+    "{mail} Click me to clear it.",
+    "{mail} Waiting on you. Click me.",
+]
+sass2 = [
+    "{mail} Intel waiting. Click me.",
+    "{mail} Unread for a while now. Click me.",
+    "{mail} Requesting one click.",
+    "{mail} Click me and we're done here.",
+    "{mail} The envelope stays until you click me.",
+]
+sass3 = [
+    "{mail} It has waited long enough. Click me.",
+    "{mail} I came all the way over here. Click me.",
+    "{mail} Click me. That's the whole job.",
+    "{mail} Still unread. I noticed. Click me.",
+    "{mail} Click me, then carry on.",
+]

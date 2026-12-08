@@ -116,6 +116,29 @@ struct Idle {
     windows: u32,
 }
 
+/// Unseen mail, and the nudges about it so far.
+struct MailWatch {
+    since: Timestamp,
+    sent: u8,
+    last: Timestamp,
+}
+
+impl MailWatch {
+    fn new(since: Timestamp) -> MailWatch {
+        MailWatch {
+            since,
+            sent: 0,
+            last: since,
+        }
+    }
+}
+
+/// Mail unseen this long gets the first nudge; the second comes this long after it.
+const FIRST_NUDGE: i64 = 2 * 60;
+const SECOND_NUDGE: i64 = 10 * 60;
+/// Last at the keys within this long counts as working.
+const WORKING: i64 = 60;
+
 /// How a line is to be delivered.
 #[derive(Default)]
 struct Delivery {
@@ -139,6 +162,8 @@ pub struct Mind {
     questions: u64,
     /// The expired sign-in is still waiting for someone to hear it.
     sign_in_expired: bool,
+    /// Unseen mail being watched for a nudge. Not kept across restarts.
+    mail_watch: Option<MailWatch>,
     saved: Timestamp,
     /// When each body's app was last asked about.
     offered: HashMap<(String, String), Timestamp>,
@@ -175,6 +200,7 @@ impl Mind {
             shown: HashMap::new(),
             questions: 0,
             sign_in_expired: false,
+            mail_watch: None,
             saved,
             offered: HashMap::new(),
             logged: HashMap::new(),
@@ -251,6 +277,9 @@ impl Mind {
         self.faces(&mut out);
         if !ok(mail::all(&self.db)).is_empty() {
             out.push(envelope(body, true, false));
+            if self.mail_watch.is_none() {
+                self.mail_watch = Some(MailWatch::new(now));
+            }
         }
         if std::mem::take(&mut self.sign_in_expired) {
             out.push(self.sign_in_notice(body));
@@ -332,6 +361,7 @@ impl Mind {
         let now = self.now();
         let mut out = Vec::new();
         self.ring(&mut out);
+        self.nudge_mail(&mut out);
         self.asks
             .retain(|_, a| now.as_second() - a.asked.as_second() < ASK_LASTS);
         if now.as_second() - self.saved.as_second() >= SAVE_EVERY {
@@ -360,6 +390,12 @@ impl Mind {
             }
         };
         let waiting = !ok(mail::all(&self.db)).is_empty();
+        if added > 0 {
+            self.mail_watch = Some(MailWatch::new(self.now()));
+        }
+        if !waiting {
+            self.mail_watch = None;
+        }
         let mut out = Vec::new();
         if added == 0 && (removed == 0 || waiting) {
             return out;
@@ -389,6 +425,63 @@ impl Mind {
         Ok((added, removed))
     }
 
+    /// Mail unseen while someone is working: go and tap them, twice at most.
+    fn nudge_mail(&mut self, out: &mut Vec<Out>) {
+        let now = self.now().as_second();
+        let Some(watch) = &self.mail_watch else {
+            return;
+        };
+        let due = match watch.sent {
+            0 => now - watch.since.as_second() >= FIRST_NUDGE,
+            1 => now - watch.last.as_second() >= SECOND_NUDGE,
+            _ => false,
+        };
+        if !due {
+            return;
+        }
+        let label = format!("mail_nudge({})", watch.sent + 1);
+        let Some(body) = self.last_used_body() else {
+            return self.held(&label, "mail_nudge", "no body connected");
+        };
+        let quiet = self.is_quiet(&body);
+        let device = self.device(&body);
+        let why = if quiet {
+            Some("quiet")
+        } else if device.fullscreen {
+            Some("something is fullscreen")
+        } else if device.away || now - device.last_active.as_second() > WORKING {
+            Some("nobody at the keys")
+        } else {
+            None
+        };
+        if let Some(why) = why {
+            return self.held(&label, "mail_nudge", why);
+        }
+        let waiting = ok(mail::all(&self.db));
+        let Some(newest) = waiting.first() else {
+            self.mail_watch = None;
+            return;
+        };
+        let mail = announcement(newest, waiting.len() - 1);
+        let sass = self.sass();
+        let at = self.now();
+        let Some(text) = self
+            .persona
+            .line(Event::MailNudge, sass, &[("mail", &mail)], false, at)
+        else {
+            return warn!("no line for mail_nudge");
+        };
+        if let Some(watch) = self.mail_watch.as_mut() {
+            watch.sent += 1;
+            watch.last = at;
+        }
+        self.decided(&label, "mail_nudge", "-", "nudge", "mail unseen", true);
+        out.push(Out {
+            to: body,
+            command: BrainCommand::Nudge { text },
+        });
+    }
+
     pub fn mail_signin_expired(&mut self) -> Vec<Out> {
         let Some(body) = self.last_used_body() else {
             self.sign_in_expired = true;
@@ -412,6 +505,7 @@ impl Mind {
         let text = announcement(newest, waiting.len() - 1);
         out.push(self.plain_sticky(body, text));
         ok(mail::empty(&self.db));
+        self.mail_watch = None;
         for body in self.connected_bodies() {
             out.push(envelope(&body, false, false));
         }
@@ -1091,6 +1185,7 @@ fn sound_for(event: Event) -> SoundName {
     match event {
         Click | DoubleClick | NothingPending | Status => Chirp,
         ReminderDue | ReminderOverdue | AppClosed | Thanks => Trill,
+        MailNudge => Chirp,
         ReminderSet | WakeUp | Muted | SassSet | SecurityMail | GreetingMorning
         | GreetingAfternoon | GreetingEvening | GreetingNight => Rise,
         ReminderCancelled | Error => Fall,

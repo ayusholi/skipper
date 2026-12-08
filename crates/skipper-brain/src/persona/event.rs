@@ -42,4 +42,5 @@ events! {
     MuteUnknown => "mute_unknown",
     Thanks => "thanks",
     SecurityMail => "security_mail",
+    MailNudge => "mail_nudge",
 }

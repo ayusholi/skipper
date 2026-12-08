@@ -118,6 +118,7 @@ mod tests {
                 Event::SassSet => &["level"],
                 Event::Muted => &["topic", "days"],
                 Event::MuteUnknown => &["topic"],
+                Event::MailNudge => &["mail"],
                 _ => &[],
             };
             let all = (0..=3)
@@ -141,6 +142,7 @@ mod tests {
                         Event::Status => "{mood}",
                         Event::SassSet => "{level}",
                         Event::Muted | Event::MuteUnknown => "{topic}",
+                        Event::MailNudge => "{mail}",
                         _ => "",
                     };
                     assert!(l.contains(must), "{}: no {must} in {l}", e.key());

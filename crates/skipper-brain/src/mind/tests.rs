@@ -802,3 +802,109 @@ fn sender_and_subject_are_never_logged() {
             .all(|l| !l.contains("Priya") && !l.contains("Invoice"))
     );
 }
+
+// ---- mail nudge ---------------------------------------------------------------
+
+fn nudges(commands: &[BrainCommand]) -> Vec<String> {
+    commands
+        .iter()
+        .filter_map(|c| match c {
+            BrainCommand::Nudge { text } => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn unseen_mail_nudges_at_two_minutes_while_working() {
+    let mut r = rig(10, 0);
+    r.checked(found(vec![invoice()], &[]));
+    assert!(nudges(&r.work(1)).is_empty());
+    let n = nudges(&r.work(2));
+    assert_eq!(n.len(), 1, "{n:?}");
+    assert!(
+        n[0].contains("Priya Rao") && n[0].contains("Invoice for November"),
+        "{n:?}"
+    );
+}
+
+#[test]
+fn second_nudge_after_ten_more_minutes_and_never_a_third() {
+    let mut r = rig(10, 0);
+    r.checked(found(vec![invoice()], &[]));
+    assert_eq!(nudges(&r.work(3)).len(), 1);
+    // The first came at minute 2, so the second is due at minute 12.
+    assert!(nudges(&r.work(8)).is_empty());
+    assert_eq!(nudges(&r.work(2)).len(), 1);
+    assert!(nudges(&r.work(30)).is_empty());
+}
+
+#[test]
+fn new_mail_starts_the_count_again() {
+    let mut r = rig(10, 0);
+    r.checked(found(vec![invoice()], &[]));
+    assert_eq!(nudges(&r.work(15)).len(), 2);
+    r.checked(found(vec![mail("a", "Sam", "Lunch?", 900)], &[]));
+    assert_eq!(nudges(&r.work(3)).len(), 1);
+}
+
+#[test]
+fn no_nudge_when_away_quiet_or_fullscreen_but_it_stays_due() {
+    let mut r = rig(10, 0);
+    r.checked(found(vec![invoice()], &[]));
+    r.send(BodyEvent::UserIdle { seconds: 600 });
+    assert!(nudges(&r.pass(5)).is_empty(), "away");
+    r.send(BodyEvent::QuietChanged { quiet: true });
+    assert!(nudges(&r.work(2)).is_empty(), "stand down");
+    r.send(BodyEvent::QuietChanged { quiet: false });
+    r.send(BodyEvent::FullscreenChanged { fullscreen: true });
+    assert!(nudges(&r.work(2)).is_empty(), "fullscreen");
+    r.send(BodyEvent::FullscreenChanged { fullscreen: false });
+    assert_eq!(nudges(&r.work(1)).len(), 1, "due as soon as allowed");
+}
+
+#[test]
+fn no_nudge_in_quiet_hours() {
+    let mut r = rig(23, 30);
+    r.checked(found(vec![invoice()], &[]));
+    assert!(nudges(&r.work(5)).is_empty());
+}
+
+#[test]
+fn a_click_stops_the_nudges() {
+    let mut r = rig(10, 0);
+    r.checked(found(vec![invoice()], &[]));
+    r.work(1);
+    r.click();
+    assert!(nudges(&r.work(20)).is_empty());
+}
+
+#[test]
+fn gone_mail_is_not_nudged() {
+    let mut r = rig(10, 0);
+    r.checked(found(vec![invoice()], &[]));
+    r.checked(found(vec![], &["inv"]));
+    assert!(nudges(&r.work(5)).is_empty());
+}
+
+#[test]
+fn waiting_mail_at_connect_starts_the_count() {
+    let path = crate::test_dir("mind-nudge").join("brain.db");
+    let clock = Arc::new(FakeClock::at(2026, 12, 8, 10, 0));
+    let start = || {
+        let db = crate::db::open(&path).unwrap();
+        Mind::new(db, clock.clone(), Settings::default(), 7).unwrap()
+    };
+    let mut first = start();
+    first.mail_checked(found(vec![invoice()], &[]));
+    drop(first);
+    clock.advance(Duration::from_secs(3600));
+    let mut mind = start();
+    mind.connected(BODY);
+    let mut r = Rig {
+        mind,
+        clock: clock.clone(),
+    };
+    assert!(nudges(&r.work(1)).is_empty(), "a fresh two minutes");
+    assert_eq!(nudges(&r.work(2)).len(), 1);
+}
