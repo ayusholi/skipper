@@ -5,11 +5,14 @@ use std::time::{Duration, Instant};
 use skipper_protocol::Outcome;
 use winit::event_loop::ActiveEventLoop;
 
+use skipper_protocol::Place;
+
+use crate::act::place::{Stage, resolve};
 use crate::render::arm::{Move, Side, tap_point};
 use crate::render::bubble::Lifetime;
 use crate::sound::Cue;
 use crate::window::flight::{Flight, Phase};
-use crate::window::geometry::{Rect, clamp_to_screen};
+use crate::window::geometry::{Rect, clamp_to_screen, figure_rect};
 
 use crate::watch::zone::NUDGE_STALE;
 
@@ -83,20 +86,19 @@ impl App {
         // The idle readings are 15 s apart: look again now.
         self.pointer.saw(now, x11.pointer());
         let at = robot.at;
-        let size = robot.overlay.window.inner_size();
-        let size = (size.width as i32, size.height as i32);
         let scale = robot.overlay.window.scale_factor() as f32;
         let pointer = self.pointer.fresh(now, NUDGE_STALE);
         if pointer.is_none() {
             log!("pointer position unknown: nudging from the bottom of the screen");
         }
-        let (target, side) = nudge_spot(
-            pointer,
-            size,
-            scale,
-            robot_area(x11, robot),
-            &x11.monitors(),
-        );
+        let area = robot_area(x11, robot);
+        let monitors = x11.monitors();
+        let target = self.with_stage(pointer, |stage, rng| {
+            visit_target(stage, scale, area, &monitors, rng)
+        });
+        let Some((target, side)) = target else {
+            return log!("not nudging: nowhere to stand");
+        };
         self.stop_activity(Outcome::Interrupted);
         self.cancel_reflex_move();
         self.menu = None;
@@ -162,6 +164,37 @@ impl App {
         }
         Some(now + STEP)
     }
+}
+
+/// Where to stand for a visit, and which arm taps. First the spot by the pointer (or the
+/// bottom middle with no pointer), but only if his figure there misses the work zone;
+/// else beside the work; else beside the pointer; else nowhere. Physical px.
+pub(super) fn visit_target(
+    stage: &Stage,
+    scale: f32,
+    area: Rect,
+    monitors: &[Rect],
+    rng: &mut fastrand::Rng,
+) -> Option<((i32, i32), Side)> {
+    let (at, side) = nudge_spot(stage.pointer, stage.size, scale, area, monitors);
+    let window = Rect::new(at.0, at.1, stage.size.0, stage.size.1);
+    let clear = stage
+        .zone
+        .is_none_or(|z| !z.intersects(&figure_rect(window, scale)));
+    if clear {
+        return Some((at, side));
+    }
+    let spot =
+        resolve(Place::NearWork, stage, rng).or_else(|| resolve(Place::NearPointer, stage, rng))?;
+    // Tap toward the work, or toward the pointer when there is no zone.
+    let toward = stage.zone.map(|z| z.centre()).or(stage.pointer)?;
+    let mid = spot.0 + stage.size.0 / 2;
+    let side = if toward.0 < mid {
+        Side::Left
+    } else {
+        Side::Right
+    };
+    Some((spot, side))
 }
 
 /// Gap between the pointer and the tapping hand, logical px.
@@ -257,5 +290,92 @@ mod tests {
         let screen = Rect::new(0, 0, 1920, 1080);
         let ((x, y), side) = nudge_spot(None, (160, 140), 1.0, area, &[screen]);
         assert_eq!((x, y, side), (880, 940, Side::Left));
+    }
+
+    fn stage<'a>(areas: &'a [Rect], zone: Option<Rect>, pointer: Option<(i32, i32)>) -> Stage<'a> {
+        Stage {
+            areas,
+            zone,
+            pointer,
+            home: (1700, 900),
+            at: (1700, 900),
+            size: (160, 140),
+        }
+    }
+
+    const SCREEN: Rect = Rect {
+        x: 0,
+        y: 0,
+        w: 1920,
+        h: 1080,
+    };
+
+    fn target(st: &Stage, seed: u64) -> Option<((i32, i32), Side)> {
+        visit_target(
+            st,
+            1.0,
+            SCREEN,
+            &[SCREEN],
+            &mut fastrand::Rng::with_seed(seed),
+        )
+    }
+
+    #[test]
+    fn visit_goes_to_pointer_outside_zone() {
+        let areas = [SCREEN];
+        let zone = Rect::new(100, 100, 600, 500);
+        let st = stage(&areas, Some(zone), Some((1200, 500)));
+        let want = nudge_spot(Some((1200, 500)), (160, 140), 1.0, SCREEN, &[SCREEN]);
+        assert_eq!(target(&st, 1), Some(want));
+    }
+
+    #[test]
+    fn visit_with_no_zone_is_unchanged() {
+        let areas = [SCREEN];
+        for pointer in [Some((800, 500)), None] {
+            let st = stage(&areas, None, pointer);
+            let want = nudge_spot(pointer, (160, 140), 1.0, SCREEN, &[SCREEN]);
+            assert_eq!(target(&st, 3), Some(want));
+        }
+    }
+
+    #[test]
+    fn visit_stops_beside_the_zone_when_pointer_inside() {
+        let areas = [SCREEN];
+        let zone = Rect::new(600, 100, 600, 500);
+        let st = stage(&areas, Some(zone), Some((800, 300)));
+        let (at, side) = target(&st, 5).expect("a spot");
+        assert!(at.0 + 160 <= zone.x || at.0 >= zone.x + zone.w, "{at:?}");
+        let toward_right = zone.centre().0 > at.0 + 80;
+        assert_eq!(
+            side,
+            if toward_right {
+                Side::Right
+            } else {
+                Side::Left
+            }
+        );
+    }
+
+    #[test]
+    fn visit_never_lands_in_zone() {
+        let areas = [SCREEN];
+        let zone = Rect::new(500, 200, 900, 700);
+        for seed in 0..200u64 {
+            let pointer = Some((600 + (seed as i32 * 3) % 700, 300 + (seed as i32 * 7) % 500));
+            let st = stage(&areas, Some(zone), pointer);
+            if let Some((at, _)) = target(&st, seed) {
+                let fig = figure_rect(Rect::new(at.0, at.1, 160, 140), 1.0);
+                assert!(!zone.intersects(&fig), "{seed}: {at:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn visit_skipped_when_nowhere() {
+        // The work fills the whole screen: no side, no pointer spot.
+        let areas = [SCREEN];
+        let st = stage(&areas, Some(Rect::new(0, 0, 1920, 1080)), Some((800, 500)));
+        assert_eq!(target(&st, 9), None);
     }
 }

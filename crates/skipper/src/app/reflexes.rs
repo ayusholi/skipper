@@ -219,7 +219,7 @@ impl App {
         })
     }
 
-    fn with_stage<T>(
+    pub(super) fn with_stage<T>(
         &self,
         pointer: Option<(i32, i32)>,
         f: impl FnOnce(&Stage, &mut fastrand::Rng) -> Option<T>,
