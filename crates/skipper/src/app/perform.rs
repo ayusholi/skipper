@@ -520,6 +520,21 @@ impl App {
         }
     }
 
+    /// While the brain is offline, give him something small to do now and then. Returns when
+    /// the next one is due, only while that's worth waking for.
+    pub(super) fn check_fallback(&mut self, now: Instant) -> Option<Instant> {
+        if !self.brain.offline() || self.running.is_some() {
+            return None;
+        }
+        let silenced = self.silenced();
+        let catalogue = &self.catalogue;
+        let quiet_ok = |id: &str| catalogue.get(id).is_some_and(|s| s.quiet_ok);
+        if let Some((id, place)) = self.fallback.due(now, silenced, &quiet_ok) {
+            self.start_activity(id.to_string(), place, None, false);
+        }
+        Some(self.fallback.next())
+    }
+
     /// The dev hook: run its activity a few seconds after he's up.
     pub(super) fn check_hook(&mut self, now: Instant) -> Option<Instant> {
         let up = !self.waking(now) && !self.sleeping();

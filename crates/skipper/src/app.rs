@@ -197,6 +197,8 @@ pub struct App {
     catalogue: Catalogue,
     /// The activity under way.
     running: Option<perform::Running>,
+    /// What he does to keep busy while the brain is offline.
+    fallback: crate::act::fallback::Fallback,
     /// `SKIPPER_PERFORM`, until it has run.
     hook: Option<perform::Hook>,
 }
@@ -246,6 +248,7 @@ impl App {
             front_app: None,
             catalogue: Catalogue::builtin(),
             running: None,
+            fallback: crate::act::fallback::Fallback::new(Instant::now(), seed()),
             hook: perform::Hook::from_env(),
         }
     }
@@ -867,6 +870,7 @@ impl ApplicationHandler<UserEvent> for App {
         let visit_wake = self.advance_visit(event_loop, now);
         let hook_wake = self.check_hook(now);
         let act_wake = self.advance_activity(event_loop, now);
+        let fallback_wake = self.check_fallback(now);
         let closing_wake = self.check_closing(event_loop, now);
         if self.hidden {
             // Hidden while switching off: nothing left to show.
@@ -945,6 +949,7 @@ impl ApplicationHandler<UserEvent> for App {
             badge_wake,
             hook_wake,
             act_wake,
+            fallback_wake,
         ]
         .into_iter()
         .flatten()

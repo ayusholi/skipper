@@ -165,6 +165,7 @@ impl App {
         match news {
             LinkEvent::Online => {
                 self.set_online(true);
+                self.fallback.reset(Instant::now());
                 // The brain says again if mail is still waiting.
                 self.mail = false;
                 self.apply_mood(Instant::now());
