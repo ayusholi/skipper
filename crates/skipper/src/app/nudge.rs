@@ -114,7 +114,7 @@ impl App {
             return log!("not nudging: nowhere to stand");
         };
         self.stop_activity(Outcome::Interrupted);
-        self.cancel_reflex_move();
+        self.halt_reflex_move();
         self.menu = None;
         self.press = None;
         self.clicks.cancel();

@@ -500,6 +500,7 @@ impl App {
             return;
         };
         log!("{} ended: {outcome:?}", run.id);
+        let flying = matches!(run.travel, Some(Moving::Fly(_)));
         // A fresh gap before the fallback picks anything again.
         self.fallback.reset(Instant::now());
         // An interrupted edge peek must not leave him partly off-screen.
@@ -519,6 +520,10 @@ impl App {
                 robot.drawn_key = None;
             }
             robot.next_frame = Instant::now();
+        }
+        // Cut short in the air: he comes down rather than hover, maybe over the work.
+        if flying {
+            self.land(Instant::now());
         }
         if run.from_brain && self.brain.online() {
             self.brain.send(BodyEvent::ActivityEnded {

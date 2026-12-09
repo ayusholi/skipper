@@ -442,7 +442,7 @@ impl App {
         if hidden {
             log!("hiding");
             self.stop_activity(Outcome::Interrupted);
-            self.cancel_reflex_move();
+            self.halt_reflex_move();
             // A line held for his step aside waits for him to come back.
             if let Some(item) = self.ring_after_move.take() {
                 self.brain.put_back(item);

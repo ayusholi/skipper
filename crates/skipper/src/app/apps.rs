@@ -112,7 +112,7 @@ impl App {
             perch_on_screen((f.x + f.w, f.y), size, scale, &x11.monitors())
         });
         self.stop_activity(Outcome::Interrupted);
-        self.cancel_reflex_move();
+        self.halt_reflex_move();
         self.menu = None;
         self.press = None;
         self.clicks.cancel();

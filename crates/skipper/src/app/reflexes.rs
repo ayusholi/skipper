@@ -12,7 +12,7 @@ use crate::render::animation::{Body, Expression, Facing};
 use crate::render::arm::{Move, Side};
 use crate::sound::{Cue, Sound};
 use crate::watch::zone::REFLEX_STALE;
-use crate::window::geometry::{Rect, figure_rect};
+use crate::window::geometry::{Rect, clamp_to_screen, figure_rect};
 use crate::window::hitbox::hitbox;
 
 use super::perform::{Moving, POLL_IDLE, moving_for, travel_at};
@@ -43,6 +43,8 @@ pub(super) struct ReflexMove {
     body: Body,
     /// The face once he has got there.
     then: (Expression, Duration),
+    /// Coming down after a flight was cut short: cancelling it doesn't land him again.
+    landing: bool,
 }
 
 impl ReflexMove {
@@ -68,6 +70,33 @@ fn path_blocked(
 ) -> bool {
     let figure = |p: (i32, i32)| figure_rect(Rect::new(p.0, p.1, size.0, size.1), scale);
     zone.is_some_and(|z| z.intersects(&figure(at).union(&figure(to))))
+}
+
+/// Bottom spots tried when landing; the nearest is taken.
+const LANDING_TRIES: usize = 8;
+
+/// Whether a move stopped part way has to land him: a flight does, unless it was
+/// itself a landing.
+fn lands_after(flying: bool, landing: bool) -> bool {
+    flying && !landing
+}
+
+/// Where he comes down when a flight is cut short: the nearest free spot on the bottom
+/// of his monitor, else an edge, else where he is, pulled back on screen.
+fn landing_spot(stage: &Stage, monitors: &[Rect], rng: &mut fastrand::Rng) -> (i32, i32) {
+    let at = stage.at;
+    let dist2 = |p: &(i32, i32)| {
+        let (dx, dy) = ((p.0 - at.0) as i64, (p.1 - at.1) as i64);
+        dx * dx + dy * dy
+    };
+    let nearest = |place: Place, rng: &mut fastrand::Rng| {
+        (0..LANDING_TRIES)
+            .filter_map(|_| resolve(place, stage, rng))
+            .min_by_key(dist2)
+    };
+    nearest(Place::Bottom, rng)
+        .or_else(|| nearest(Place::Edge, rng))
+        .unwrap_or_else(|| clamp_to_screen(at, stage.size, monitors))
 }
 
 /// Whether anything of higher priority holds, so reflexes aren't sensed.
@@ -287,13 +316,43 @@ impl App {
         then: (Expression, Duration),
         follows: bool,
     ) {
+        self.start_move(now, to, speed, then, follows, false);
+    }
+
+    /// A flight was cut short: come down on the nearest allowed spot. Quietly, and as a
+    /// move of its own, so activities wait and a drag or hiding stops it.
+    pub(super) fn land(&mut self, now: Instant) {
+        let Some(x11) = &self.x11 else {
+            return;
+        };
+        let monitors = x11.monitors();
+        let to = self.with_stage(None, |stage, rng| Some(landing_spot(stage, &monitors, rng)));
+        self.start_move(
+            now,
+            to,
+            Speed::Run,
+            (Expression::Idle, Duration::ZERO),
+            false,
+            true,
+        );
+    }
+
+    fn start_move(
+        &mut self,
+        now: Instant,
+        to: Option<(i32, i32)>,
+        speed: Speed,
+        then: (Expression, Duration),
+        follows: bool,
+        landing: bool,
+    ) {
         let px_per_s = speed.px_per_sec() * self.scale();
         let started = to.and_then(|to| {
             let robot = self.robot.as_ref()?;
             let at = robot.at;
             let route = self.with_stage(None, |stage, _| Some(route(at, to, stage)))?;
             let moving = moving_for(route, at, now, px_per_s)?;
-            if matches!(moving, Moving::Fly(_)) {
+            if matches!(moving, Moving::Fly(_)) && !landing {
                 self.beep(Cue::Flying);
             }
             let facing = if to.0 < at.0 {
@@ -310,6 +369,7 @@ impl App {
                     ..Body::NEUTRAL
                 },
                 then,
+                landing,
             })
         });
         match started {
@@ -346,7 +406,8 @@ impl App {
             ) {
                 log!("the work zone is in the way: he stops following");
                 self.cancel_reflex_move();
-                return None;
+                // A flight cut short comes down.
+                return self.reflex_move.as_ref().map(|_| now + STEP);
             }
         }
         let (at, tilt, done) = travel_at(&self.reflex_move.as_ref()?.moving, now);
@@ -368,8 +429,21 @@ impl App {
         None
     }
 
-    /// Stop a flee or follow where he stands.
+    /// Stop a flee, follow or step aside. In the air, he lands.
     pub(super) fn cancel_reflex_move(&mut self) {
+        let Some(m) = self.reflex_move.take() else {
+            return;
+        };
+        self.set_tilt(0.0);
+        if lands_after(matches!(m.moving, Moving::Fly(_)), m.landing) {
+            log!("a flight was cut short: he lands");
+            self.land(Instant::now());
+        }
+    }
+
+    /// Stop any move where he stands, in the air or not: he's picked up, hidden or
+    /// off on a trip of his own.
+    pub(super) fn halt_reflex_move(&mut self) {
         if self.reflex_move.take().is_some() {
             self.set_tilt(0.0);
         }
@@ -377,7 +451,7 @@ impl App {
 
     /// He's been picked up: eyes wide, arms dangling.
     pub(super) fn reflex_picked_up(&mut self, now: Instant) {
-        self.cancel_reflex_move();
+        self.halt_reflex_move();
         self.report(ReflexKind::Dragged);
         if let Some(robot) = self.robot.as_mut() {
             robot.animator.react(now, Expression::Alert, DRAG_FACE);
@@ -452,5 +526,66 @@ mod tests {
                 "{i}"
             );
         }
+    }
+
+    const SCREEN: Rect = Rect::new(0, 0, 1920, 1080);
+
+    fn hovering(areas: &[Rect], zone: Option<Rect>) -> Stage<'_> {
+        Stage {
+            areas,
+            zone,
+            pointer: None,
+            home: (1700, 940),
+            at: (900, 300),
+            size: (160, 140),
+        }
+    }
+
+    fn land(st: &Stage) -> (i32, i32) {
+        landing_spot(st, &[SCREEN], &mut fastrand::Rng::with_seed(7))
+    }
+
+    #[test]
+    fn a_cut_short_flight_lands_on_the_bottom_out_of_the_work() {
+        let areas = [SCREEN];
+        let at = land(&hovering(&areas, None));
+        assert_eq!(at.1, 940, "{at:?}");
+        let zone = Rect::new(300, 0, 1000, 1080);
+        let at = land(&hovering(&areas, Some(zone)));
+        assert_eq!(at.1, 940, "{at:?}");
+        assert!(!zone.intersects(&Rect::new(at.0, at.1, 160, 140)), "{at:?}");
+    }
+
+    #[test]
+    fn a_cut_short_flight_lands_nearby() {
+        let areas = [SCREEN];
+        // Several bottom spots are tried and the nearest taken.
+        let at = land(&hovering(&areas, None));
+        assert!((at.0 - 900).abs() < 500, "{at:?}");
+    }
+
+    #[test]
+    fn with_the_bottom_taken_he_lands_on_an_edge() {
+        let areas = [SCREEN];
+        let zone = Rect::new(-24, 700, 1968, 400);
+        let at = land(&hovering(&areas, Some(zone)));
+        assert!(at.0 == 0 || at.0 == 1760, "{at:?}");
+        assert!(!zone.intersects(&Rect::new(at.0, at.1, 160, 140)), "{at:?}");
+    }
+
+    #[test]
+    fn with_nowhere_free_he_stays_on_screen_where_he_is() {
+        let areas = [SCREEN];
+        let mut st = hovering(&areas, Some(Rect::new(-24, -24, 1968, 1128)));
+        assert_eq!(land(&st), (900, 300));
+        st.at = (1850, 300);
+        assert_eq!(land(&st), (1760, 300));
+    }
+
+    #[test]
+    fn only_a_cut_short_flight_lands_and_a_landing_never_lands_again() {
+        assert!(lands_after(true, false));
+        assert!(!lands_after(false, false), "a drive just stops");
+        assert!(!lands_after(true, true), "cancelling a landing");
     }
 }
