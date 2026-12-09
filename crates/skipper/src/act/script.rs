@@ -560,6 +560,32 @@ steps = [{ do = "random", of = [[{ do = "wait", ms = 1 }], [{ do = "go" }]] }]
     }
 
     #[test]
+    fn emotion_scripts_load_without_skips() {
+        let text = include_str!("../../assets/choreography.toml");
+        let written: toml::Table = text.parse().unwrap();
+        let cat = Catalogue::builtin();
+        for id in [
+            "curious",
+            "laugh",
+            "surprised",
+            "proud",
+            "embarrassed",
+            "sad",
+            "cry",
+            "angry",
+            "grumble",
+            "excited",
+            "big_jump",
+        ] {
+            let loaded = cat
+                .get(id)
+                .unwrap_or_else(|| panic!("{id} missing or skipped"));
+            let steps = written[id]["steps"].as_array().unwrap().len();
+            assert_eq!(loaded.steps.len(), steps, "{id} lost steps");
+        }
+    }
+
+    #[test]
     fn turn_parses() {
         let t: toml::Table = "[s]\nsteps = [{ do = \"turn\" }]".parse().unwrap();
         let cat = Catalogue::parse(&t.to_string());

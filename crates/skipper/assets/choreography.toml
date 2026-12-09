@@ -195,8 +195,171 @@ steps = [
 steps = [
     { do = "arm", side = "right", move = "thump" },
     { do = "sound", cue = "static" },
+    { do = "effect", name = "spark" },
     { do = "face", expression = "annoyed", ms = 800 },
     { do = "arm", side = "right", move = "thump" },
     { do = "sound", cue = "static" },
+    { do = "effect", name = "spark" },
     { do = "face", expression = "idle", ms = 600 },
+]
+
+# The emotions. Each one is a scene: something happens, he reacts, he recovers.
+
+# Notices a spot beside him, leans in, tilts both ways, straightens.
+[curious]
+quiet_ok = true
+steps = [
+    { do = "body", ms = 400, lean = 8.0, head_tilt = 14.0 },
+    { do = "face", expression = "thinking", ms = 1200 },
+    { do = "body", ms = 500, head_tilt = -14.0 },
+    { do = "wait", ms = 700 },
+    { do = "body", ms = 400, lean = 0.0, head_tilt = 0.0 },
+    { do = "face", expression = "idle", ms = 200 },
+]
+
+# Shakes on the spot with a wide grin.
+[laugh]
+steps = [
+    { do = "face", expression = "laughing", ms = 300 },
+    { do = "repeat", times = 6, steps = [
+        { do = "body", ms = 120, lean = 4.0 },
+        { do = "body", ms = 120, lean = -4.0 },
+    ] },
+    { do = "body", ms = 250, lean = 0.0 },
+    { do = "face", expression = "idle", ms = 300 },
+]
+
+# A spark pops from his voice box; he hops back, blinks, carries on.
+[surprised]
+steps = [
+    { do = "effect", name = "spark" },
+    { do = "sound", cue = "static" },
+    { do = "face", expression = "surprised", ms = 200 },
+    { do = "body", ms = 150, hop = 6.0, lean = -8.0 },
+    { do = "body", ms = 200, hop = 0.0 },
+    { do = "wait", ms = 900 },
+    { do = "body", ms = 300, lean = 0.0 },
+    { do = "face", expression = "sleeping", ms = 150 },
+    { do = "face", expression = "idle", ms = 400 },
+]
+
+# Straightens, hands on hips, chin up, holds, relaxes.
+[proud]
+steps = [
+    { do = "body", ms = 400, lean = 0.0, crouch = 0.0 },
+    { do = "arms", left = "hands_on_hips", right = "hands_on_hips" },
+    { do = "face", expression = "pleased", ms = 400 },
+    { do = "body", ms = 400, head_tilt = -8.0 },
+    { do = "wait", ms = 1400 },
+    { do = "body", ms = 400, head_tilt = 0.0 },
+    { do = "face", expression = "idle", ms = 200 },
+]
+
+# Trips over nothing, hides his face, peeks, recovers.
+[embarrassed]
+steps = [
+    { do = "body", ms = 150, lean = 14.0, crouch = 0.4, jolt = 3.0 },
+    { do = "sound", cue = "thud" },
+    { do = "body", ms = 150, jolt = 0.0 },
+    { do = "arms", left = "cover_face", right = "cover_face" },
+    { do = "face", expression = "embarrassed", ms = 700 },
+    { do = "body", ms = 300, head_tilt = 8.0 },
+    { do = "wait", ms = 1000 },
+    { do = "body", ms = 400, lean = 0.0, crouch = 0.0, head_tilt = 0.0 },
+    { do = "face", expression = "idle", ms = 300 },
+]
+
+# A bolt drops off; he looks at it, droops, sighs, shrugs it off.
+[sad]
+steps = [
+    { do = "effect", name = "bolt" },
+    { do = "sound", cue = "thud" },
+    { do = "body", ms = 400, head_tilt = 12.0, lean = 6.0 },
+    { do = "face", expression = "sad", ms = 600 },
+    { do = "sound", cue = "sleepy" },
+    { do = "body", ms = 600, crouch = 0.3 },
+    { do = "wait", ms = 900 },
+    { do = "sound", cue = "fall" },
+    { do = "body", ms = 400, crouch = 0.0, lean = 0.0, head_tilt = 0.0 },
+    { do = "body", ms = 150, hop = 3.0 },
+    { do = "body", ms = 150, hop = 0.0 },
+    { do = "face", expression = "pleased", ms = 600 },
+]
+
+# Sits down and cries, sniffs, wipes his face, perks up, stands.
+[cry]
+steps = [
+    { do = "body", ms = 500, crouch = 1.0 },
+    { do = "face", expression = "crying", ms = 1000 },
+    { do = "sound", cue = "sleepy" },
+    { do = "body", ms = 120, hop = 3.0 },
+    { do = "body", ms = 120, hop = 0.0 },
+    { do = "wait", ms = 500 },
+    { do = "body", ms = 120, hop = 3.0 },
+    { do = "body", ms = 120, hop = 0.0 },
+    { do = "arm", side = "right", move = "wipe" },
+    { do = "wait", ms = 900 },
+    { do = "face", expression = "pleased", ms = 500 },
+    { do = "body", ms = 500, crouch = 0.0 },
+    { do = "face", expression = "idle", ms = 200 },
+]
+
+# A tread snags; he stomps it free and huffs.
+[angry]
+steps = [
+    { do = "body", ms = 150, jolt = 4.0 },
+    { do = "body", ms = 150, jolt = 0.0 },
+    { do = "face", expression = "annoyed", ms = 400 },
+    { do = "repeat", times = 3, steps = [
+        { do = "body", ms = 50, jolt = 4.0 },
+        { do = "sound", cue = "thud" },
+        { do = "body", ms = 50, jolt = -4.0 },
+        { do = "body", ms = 60, jolt = 0.0 },
+        { do = "wait", ms = 250 },
+    ] },
+    { do = "sound", cue = "fall" },
+    { do = "body", ms = 500, crouch = 0.2 },
+    { do = "body", ms = 400, crouch = 0.0 },
+    { do = "face", expression = "idle", ms = 300 },
+]
+
+# The mild version: a frown, one stomp, back to idle.
+[grumble]
+steps = [
+    { do = "face", expression = "annoyed", ms = 600 },
+    { do = "body", ms = 60, jolt = 4.0 },
+    { do = "sound", cue = "thud" },
+    { do = "body", ms = 60, jolt = 0.0 },
+    { do = "wait", ms = 900 },
+    { do = "face", expression = "idle", ms = 300 },
+]
+
+# Rapid small bounces, waves, a boing.
+[excited]
+steps = [
+    { do = "face", expression = "pleased", ms = 200 },
+    { do = "sound", cue = "boing" },
+    { do = "repeat", times = 5, steps = [
+        { do = "body", ms = 130, hop = 5.0 },
+        { do = "body", ms = 130, hop = 0.0 },
+    ] },
+    { do = "random", of = [
+        [{ do = "arms", left = "wave", right = "wave" }],
+        [{ do = "arms", left = "stretch", right = "stretch" }],
+    ] },
+    { do = "wait", ms = 1400 },
+    { do = "face", expression = "idle", ms = 300 },
+]
+
+# Crouches deep, launches three times higher than a tiny jump, lands hard.
+[big_jump]
+steps = [
+    { do = "body", ms = 350, crouch = 1.0 },
+    { do = "sound", cue = "boing" },
+    { do = "body", ms = 250, crouch = 0.0, hop = 18.0 },
+    { do = "body", ms = 250, hop = 0.0 },
+    { do = "sound", cue = "thud" },
+    { do = "body", ms = 150, crouch = 0.5 },
+    { do = "body", ms = 250, crouch = 0.0 },
+    { do = "face", expression = "pleased", ms = 500 },
 ]

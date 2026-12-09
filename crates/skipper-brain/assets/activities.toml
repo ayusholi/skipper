@@ -5,6 +5,7 @@ id = "random_walk"
 category = "locomotion"
 energy = 2
 mood = { energy = 0.5 }
+after = { energy = -0.05 }
 place = "anywhere"
 cooldown_min = 8
 weight = 1.0
@@ -15,6 +16,7 @@ id = "fast_run"
 category = "locomotion"
 energy = 3
 mood = { energy = 1.0 }
+after = { energy = -0.1 }
 place = "edge"
 cooldown_min = 15
 weight = 0.6
@@ -138,6 +140,7 @@ id = "clean_self"
 category = "idle"
 energy = 0
 mood = { pride = 0.3 }
+after = { pride = 0.05 }
 place = "here"
 cooldown_min = 15
 weight = 0.8
@@ -174,7 +177,128 @@ id = "fix_voice_box"
 category = "defect"
 energy = 0
 mood = { irritation = 0.5 }
+after = { irritation = 0.05 }
 place = "here"
 cooldown_min = 30
 weight = 0.5
 then = [{ id = "confused", odds = 0.4 }]
+
+[[activity]]
+id = "curious"
+category = "emotion"
+energy = 0
+mood = { energy = 0.2 }
+quiet_ok = true
+place = "here"
+cooldown_min = 20
+weight = 1.0
+
+[[activity]]
+id = "laugh"
+category = "emotion"
+energy = 1
+mood = { energy = 0.4, pride = 0.3 }
+after = { energy = 0.1, irritation = -0.1 }
+place = "here"
+cooldown_min = 25
+weight = 0.8
+
+[[activity]]
+id = "surprised"
+category = "emotion"
+energy = 1
+mood = { energy = 0.2 }
+place = "here"
+cooldown_min = 30
+weight = 0.7
+then = [{ id = "curious", odds = 0.3 }]
+
+[[activity]]
+id = "proud"
+category = "emotion"
+energy = 1
+mood = { pride = 1.0 }
+after = { pride = -0.05 }
+place = "here"
+cooldown_min = 30
+weight = 0.8
+
+[[activity]]
+id = "embarrassed"
+category = "emotion"
+energy = 2
+when = "user_idle"
+place = "here"
+cooldown_min = 30
+weight = 0.6
+then = [{ id = "laugh", odds = 0.3 }]
+
+[[activity]]
+id = "sad"
+category = "emotion"
+energy = 1
+mood = { concern = 0.8 }
+after = { concern = 0.05 }
+when = "user_idle"
+place = "here"
+cooldown_min = 60
+weight = 0.6
+then = [{ id = "curious", odds = 0.2 }]
+
+[[activity]]
+id = "cry"
+category = "emotion"
+energy = 1
+mood = { concern = 1.0 }
+after = { concern = -0.2 }
+when = "user_idle"
+place = "here"
+cooldown_min = 60
+weight = 0.3
+
+[[activity]]
+id = "angry"
+category = "emotion"
+energy = 2
+mood = { irritation = 1.0 }
+after = { irritation = -0.2 }
+when = "user_idle"
+sass = [2, 3]
+place = "here"
+cooldown_min = 30
+weight = 0.8
+
+[[activity]]
+id = "grumble"
+category = "emotion"
+energy = 1
+mood = { irritation = 1.0 }
+after = { irritation = -0.15 }
+when = "user_idle"
+sass = [0, 1]
+place = "here"
+cooldown_min = 20
+weight = 0.8
+
+[[activity]]
+id = "excited"
+category = "emotion"
+energy = 2
+mood = { energy = 1.0 }
+after = { energy = -0.1 }
+when = "user_idle"
+place = "here"
+cooldown_min = 30
+weight = 0.8
+
+[[activity]]
+id = "big_jump"
+category = "emotion"
+energy = 3
+mood = { energy = 0.8 }
+after = { energy = -0.15, pride = 0.1 }
+when = "user_idle"
+place = "here"
+cooldown_min = 45
+weight = 0.6
+then = [{ id = "proud", odds = 0.3 }]
