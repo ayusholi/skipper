@@ -14,7 +14,8 @@ use super::mood::Levels;
 pub enum Stimulus {
     /// The user clicked him.
     Poked,
-    Login,
+    /// The robot has just started: always worth a line.
+    Wake,
     WorkedTooLong,
     AppIdle,
     /// One of the user's own reminders.
@@ -44,12 +45,12 @@ impl Stimulus {
     /// The user did something to bring this about.
     pub(super) fn invited(self) -> bool {
         use Stimulus::*;
-        matches!(self, Poked | Login | CloseDone | CloseFailed)
+        matches!(self, Poked | Wake | CloseDone | CloseFailed)
     }
 
-    /// Reminders and serious things don't wait their turn.
+    /// Reminders, serious things and waking up don't wait their turn.
     pub(super) fn always(self) -> bool {
-        self.own_reminder() || self.is_serious()
+        self.own_reminder() || self.is_serious() || self == Stimulus::Wake
     }
 
     pub(super) fn own_reminder(self) -> bool {
@@ -60,7 +61,9 @@ impl Stimulus {
         use Behaviour::*;
         use Stimulus::*;
         match self {
-            Poked | Login | CloseDone | CloseFailed => &[StayQuiet, FaceOnly, Quip, LlmSay],
+            Poked | CloseDone | CloseFailed => &[StayQuiet, FaceOnly, Quip, LlmSay],
+            // Asked for on every start; quiet and mute still hold it back.
+            Wake => &[Quip, LlmSay],
             WorkedTooLong => &[StayQuiet, FaceOnly, Nudge, LlmSay],
             AppIdle => &[StayQuiet, FaceOnly, OfferAction, LlmSay],
             // Never anything but telling them.

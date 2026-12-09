@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 4;
+pub const PROTOCOL_VERSION: u32 = 5;
 
 /// Where both ends find the shared token: this keyring entry, or the variable.
 pub const TOKEN_SERVICE: &str = "skipper";
@@ -83,11 +83,11 @@ pub enum BodyEvent {
     QuietChanged {
         quiet: bool,
     },
-    /// A new desktop session.
-    /// `session` is the same for as long as the desktop login lasts.
-    Login {
+    /// The robot has just started (not a reconnect), with what the user seems
+    /// to be working on.
+    Awake {
         #[serde(default)]
-        session: String,
+        work: Work,
     },
     FullscreenChanged {
         fullscreen: bool,
@@ -98,6 +98,32 @@ pub enum BodyEvent {
         ok: bool,
         detail: Option<String>,
     },
+}
+
+/// What the user seems to be busy with, as far as the body can tell.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Work {
+    /// The git repo touched most recently.
+    #[serde(default)]
+    pub repo: Option<Repo>,
+    /// The app in front, by name. Never a window title.
+    #[serde(default)]
+    pub app: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Repo {
+    /// The folder's name.
+    pub name: String,
+    /// None when no branch is checked out.
+    #[serde(default)]
+    pub branch: Option<String>,
+    /// Subject line of the latest commit.
+    #[serde(default)]
+    pub last_commit: Option<String>,
+    /// Since anything in its `.git` last changed.
+    #[serde(default)]
+    pub minutes_ago: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

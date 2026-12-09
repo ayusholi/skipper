@@ -944,3 +944,68 @@ sass3 = [
     "{mail} Still unread. I noticed. Click me.",
     "{mail} Click me, then carry on.",
 ]
+
+# Said after the greeting when he starts. {repo} is a folder name, {branch} and
+# {last} (the latest commit subject) aren't always known.
+[work_repo]
+sass0 = [
+    "Looks like you're working on {repo}.",
+    "I see {repo} on the {branch} branch. Good luck with it.",
+    "Picking up {repo} again. Your last commit was \"{last}\".",
+    "You were last in {repo}. I'll stay out of the way.",
+    "{repo} is on {branch}. Let me know if you need anything.",
+]
+sass1 = [
+    "Back to {repo}, then.",
+    "{repo}, branch {branch}. Carry on.",
+    "Last commit in {repo}: \"{last}\". Continue from there.",
+    "Resuming {repo}. I'll watch the corners.",
+    "{repo} again. It missed you, probably.",
+]
+sass2 = [
+    "Objective: {repo}, branch {branch}.",
+    "Intel says {repo}. Last move was \"{last}\".",
+    "Resuming operations on {repo}.",
+    "{repo} on {branch}. Hold that line.",
+    "Back on {repo}. Pick up where \"{last}\" left off.",
+    "{repo} awaits. I've secured the perimeter.",
+]
+sass3 = [
+    "Target acquired: {repo}, branch {branch}.",
+    "Back into {repo}. Last seen at \"{last}\". Advance.",
+    "{repo} again. Finish what you started.",
+    "Mission {repo} resumes. No retreat to the inbox.",
+    "Branch {branch} of {repo}. Leave it better than you found it.",
+    "Operation {repo} is a go.",
+]
+
+# The app in front, when no repo was touched lately. {app} is its name.
+[work_app]
+sass0 = [
+    "I see you're in {app}.",
+    "{app} is in front. Ready when you are.",
+    "Looks like {app} today. I'll keep quiet unless needed.",
+    "You have {app} open. Let me know if I can help.",
+    "Working in {app}, I see. Good luck.",
+]
+sass1 = [
+    "{app} again. Carry on.",
+    "{app} in front. Noted.",
+    "Back in {app}, I see.",
+    "{app} it is. I'll keep watch.",
+    "So, {app}. Proceed.",
+]
+sass2 = [
+    "Current position: {app}. Proceed.",
+    "{app} has the floor. Make it count.",
+    "Intel says {app}. Stay on it.",
+    "Deployed to {app}. I'll hold the corner.",
+    "{app} in front. Keep it that way for a while.",
+]
+sass3 = [
+    "Theatre of operations: {app}. Advance.",
+    "{app}. One objective in it, then out.",
+    "Eyes on {app}. Nothing else gets through.",
+    "{app} is the front line today. Hold it.",
+    "Target window: {app}. Make progress, not tabs.",
+]

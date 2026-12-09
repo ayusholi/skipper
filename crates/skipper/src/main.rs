@@ -6,7 +6,6 @@ mod config;
 mod instance;
 mod lines;
 mod link;
-mod login;
 mod open;
 mod quiet;
 mod render;

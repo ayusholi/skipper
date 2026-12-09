@@ -49,7 +49,7 @@ impl Registry {
             | BubbleClicked { .. }
             | RobotClicked
             | UserActive { .. }
-            | Login { .. } => Some(now),
+            | Awake { .. } => Some(now),
             UserIdle { seconds } => now.checked_sub(Duration::from_secs(*seconds)),
             Hello { .. }
             | QuietChanged { .. }

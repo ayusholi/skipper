@@ -43,4 +43,6 @@ events! {
     Thanks => "thanks",
     SecurityMail => "security_mail",
     MailNudge => "mail_nudge",
+    WorkRepo => "work_repo",
+    WorkApp => "work_app",
 }

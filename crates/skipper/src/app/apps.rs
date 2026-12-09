@@ -57,6 +57,7 @@ impl App {
     /// Report the apps sitting unused. Nothing is decided here.
     pub(super) fn on_scan(&mut self, scan: Scan) {
         let now = Instant::now();
+        self.note_front_app(&scan);
         self.tracker.observe(now, &scan);
         for app in self.tracker.idle_apps(now, &scan) {
             let class = scan.windows.iter().find(|w| w.id == app.window);

@@ -3,8 +3,8 @@
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use skipper_protocol::{
-    Action, BodyEvent, BrainCommand, DeviceKind, Envelope, IconKind, Mood, PROTOCOL_VERSION,
-    SoundName,
+    Action, BodyEvent, BrainCommand, DeviceKind, Envelope, IconKind, Mood, PROTOCOL_VERSION, Repo,
+    SoundName, Work,
 };
 
 fn body_events() -> Vec<(&'static str, BodyEvent)> {
@@ -81,9 +81,17 @@ fn body_events() -> Vec<(&'static str, BodyEvent)> {
             },
         ),
         (
-            "login",
-            Login {
-                session: "9f3a".into(),
+            "awake",
+            Awake {
+                work: Work {
+                    repo: Some(Repo {
+                        name: "skipper".into(),
+                        branch: Some("main".into()),
+                        last_commit: Some("feat: he wakes up".into()),
+                        minutes_ago: 3,
+                    }),
+                    app: Some("Code".into()),
+                },
             },
         ),
         ("fullscreen_changed", FullscreenChanged { fullscreen: true }),
@@ -248,7 +256,7 @@ fn no_message_type_is_left_untested() {
             BodyEvent::UserIdle { .. } => 6,
             BodyEvent::AppIdle { .. } => 7,
             BodyEvent::AppClosed { .. } => 8,
-            BodyEvent::Login { .. } => 9,
+            BodyEvent::Awake { .. } => 9,
             BodyEvent::FullscreenChanged { .. } => 10,
             BodyEvent::ActionResult { .. } => 11,
             BodyEvent::QuietChanged { .. } => 12,
@@ -281,7 +289,7 @@ fn the_json_looks_like_this() {
     });
     assert_eq!(
         serde_json::to_value(&hello).unwrap(),
-        json!({"protocol_version": 4, "type": "hello", "body_id": "laptop-1", "device": "laptop"})
+        json!({"protocol_version": 5, "type": "hello", "body_id": "laptop-1", "device": "laptop"})
     );
     let close = Envelope::new(BrainCommand::RunAction {
         request_id: "r9".into(),
@@ -289,7 +297,7 @@ fn the_json_looks_like_this() {
     });
     assert_eq!(
         serde_json::to_value(&close).unwrap(),
-        json!({"protocol_version": 4, "type": "run_action", "request_id": "r9",
+        json!({"protocol_version": 5, "type": "run_action", "request_id": "r9",
                "action": {"type": "close_window", "window_id": 7}})
     );
 }
@@ -299,7 +307,7 @@ fn junk_is_rejected() {
     for text in [
         "{}",
         r#"{"protocol_version":1}"#,
-        r#"{"type":"login"}"#,
+        r#"{"type":"awake"}"#,
         r#"{"protocol_version":2,"type":"dance"}"#,
         r#"{"protocol_version":1,"type":"user_text"}"#,
         r#"{"protocol_version":1,"type":"user_idle","seconds":-1}"#,
@@ -334,6 +342,30 @@ fn icon_kinds_are_spelled_like_this() {
             "note",
             "idea"
         ])
+    );
+}
+
+/// Everything the body can't see may be left out.
+#[test]
+fn awake_with_nothing_known() {
+    let awake: Envelope<BodyEvent> =
+        serde_json::from_str(r#"{"protocol_version":5,"type":"awake"}"#).unwrap();
+    assert_eq!(
+        awake.message,
+        BodyEvent::Awake {
+            work: Work::default()
+        }
+    );
+    let awake = Envelope::new(BodyEvent::Awake {
+        work: Work {
+            repo: None,
+            app: Some("Code".into()),
+        },
+    });
+    assert_eq!(
+        serde_json::to_value(&awake).unwrap(),
+        json!({"protocol_version": 5, "type": "awake",
+               "work": {"repo": null, "app": "Code"}})
     );
 }
 

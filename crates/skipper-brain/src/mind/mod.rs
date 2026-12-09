@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime};
 use jiff::{Timestamp, ZonedDateTime};
 use rusqlite::Connection;
 use skipper_protocol::command::{self, Command, EXAMPLES, short_duration};
-use skipper_protocol::{Action, BodyEvent, BrainCommand, Mood, SoundName};
+use skipper_protocol::{Action, BodyEvent, BrainCommand, Mood, SoundName, Work};
 use tracing::{info, warn};
 
 use crate::breaks::Breaks;
@@ -44,6 +44,10 @@ const SAVE_EVERY: i64 = 3 * 60;
 const MUTE_DAYS: u32 = 7;
 const LIST_SHOWN: usize = 8;
 const REMINDER_ID: &str = "reminder-";
+/// A repo untouched for longer isn't what they're working on.
+const FRESH_REPO_MINUTES: u64 = 12 * 60;
+/// Commit subjects are cut to this many characters.
+const COMMIT_SHOWN: usize = 60;
 const SIGN_IN_EXPIRED: &str = "Gmail sign-in expired. Run skipper-brain gmail connect.";
 
 /// What a body should do.
@@ -315,7 +319,7 @@ impl Mind {
                     self.say(body, Event::Click, &[], Delivery::default(), &mut out);
                 }
             }
-            BodyEvent::Login { session } => self.greet(body, &session, &mut out),
+            BodyEvent::Awake { work } => self.wake(body, &work, &mut out),
             // How long they've been at it is the robot's view; breaks are
             // judged here, from the readings themselves.
             BodyEvent::UserActive { .. } => self.idle(body, Duration::ZERO, &mut out),
@@ -558,7 +562,7 @@ impl Mind {
         let topic = match stimulus {
             Stimulus::WorkedTooLong => Some(Topic::Breaks),
             Stimulus::AppIdle => Some(Topic::Apps),
-            Stimulus::Login => Some(Topic::Greetings),
+            Stimulus::Wake => Some(Topic::Greetings),
             Stimulus::Poked => Some(Topic::Chatter),
             _ => None,
         };
@@ -684,25 +688,59 @@ impl Mind {
 
     // ---- things that happen ---------------------------------------------------
 
-    /// Once per login, whether or not he turns out to say anything.
-    fn greet(&mut self, body: &str, session: &str, out: &mut Vec<Out>) {
+    /// The robot has just started: a greeting for the time of day, and a word
+    /// about what they're working on when that's known.
+    fn wake(&mut self, body: &str, work: &Work, out: &mut Vec<Out>) {
         let (greeting, time) = match self.clock.now().hour() {
             5..12 => (Event::GreetingMorning, "morning"),
             12..17 => (Event::GreetingAfternoon, "afternoon"),
             17..22 => (Event::GreetingEvening, "evening"),
             _ => (Event::GreetingNight, "night"),
         };
-        let label = format!("login({time})");
-        let kept = format!("greeted:{body}");
-        if !session.is_empty() {
-            if ok(relationship::meta(&self.db, &kept)).as_deref() == Some(session) {
-                return self.held(&label, "login", "already greeted this login");
+        let label = format!("wake({time})");
+        if self.react(body, Stimulus::Wake, &label, "wake") != Behaviour::Quip {
+            return;
+        }
+        let more = self
+            .work_line(work)
+            .map(|l| format!(" {l}"))
+            .unwrap_or_default();
+        let how = Delivery {
+            more,
+            ..Delivery::default()
+        };
+        self.say(body, greeting, &[], how, out);
+    }
+
+    /// A line about the repo touched lately, else the app in front.
+    fn work_line(&mut self, work: &Work) -> Option<String> {
+        let now = self.now();
+        let sass = self.sass();
+        if let Some(repo) = work
+            .repo
+            .as_ref()
+            .filter(|r| r.minutes_ago <= FRESH_REPO_MINUTES && !r.name.trim().is_empty())
+        {
+            let last = repo
+                .last_commit
+                .as_deref()
+                .map(|c| clip(c.trim(), COMMIT_SHOWN));
+            let mut vars = vec![("repo", repo.name.trim())];
+            if let Some(branch) = repo.branch.as_deref().filter(|b| !b.trim().is_empty()) {
+                vars.push(("branch", branch.trim()));
             }
-            ok(relationship::set_meta(&self.db, &kept, session));
+            if let Some(last) = last.as_deref().filter(|c| !c.is_empty()) {
+                vars.push(("last", last));
+            }
+            return self.persona.line(Event::WorkRepo, sass, &vars, false, now);
         }
-        if self.react(body, Stimulus::Login, &label, "login") == Behaviour::Quip {
-            self.say(body, greeting, &[], Delivery::default(), out);
-        }
+        let app = work
+            .app
+            .as_deref()
+            .map(str::trim)
+            .filter(|a| !a.is_empty())?;
+        self.persona
+            .line(Event::WorkApp, sass, &[("app", app)], false, now)
     }
 
     fn idle(&mut self, body: &str, idle: Duration, out: &mut Vec<Out>) {
@@ -1146,6 +1184,15 @@ fn envelope(body: &str, waiting: bool, chime: bool) -> Out {
 }
 
 /// "Mail from Priya Rao: Invoice for November. And 2 more."
+/// At most `max` characters, with an ellipsis if anything was cut.
+fn clip(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let cut: String = text.chars().take(max.saturating_sub(3)).collect();
+    format!("{}...", cut.trim_end())
+}
+
 fn announcement(newest: &Mail, others: usize) -> String {
     let Mail {
         sender, subject, ..
@@ -1186,6 +1233,7 @@ fn sound_for(event: Event) -> SoundName {
         Click | DoubleClick | NothingPending | Status => Chirp,
         ReminderDue | ReminderOverdue | AppClosed | Thanks => Trill,
         MailNudge => Chirp,
+        WorkRepo | WorkApp => Rise,
         ReminderSet | WakeUp | Muted | SassSet | SecurityMail | GreetingMorning
         | GreetingAfternoon | GreetingEvening | GreetingNight => Rise,
         ReminderCancelled | Error => Fall,

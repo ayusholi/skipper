@@ -26,7 +26,7 @@ impl App {
             }
             Action::ToggleAutostart => self.toggle_autostart(event_loop),
             Action::OpenConfig => open_config(&self.config_path),
-            Action::Quit => event_loop.exit(),
+            Action::Quit => self.go_to_sleep(event_loop),
         }
         // Send the menu its state again, even if nothing changed.
         self.tray_state = None;

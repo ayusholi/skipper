@@ -24,6 +24,9 @@ pub struct Config {
     pub never_flag: Vec<String>,
     /// Robot window's top-left in X root coordinates (physical px). None = default corner.
     pub position: Option<(i32, i32)>,
+    /// Folders whose git repos he looks at on start, to say what you're working on.
+    /// `~/` means the home folder. Empty: he doesn't look.
+    pub work_dirs: Vec<String>,
     // A TOML table, so it has to stay after the plain values.
     pub quiet_hours: QuietHours,
 }
@@ -37,6 +40,7 @@ impl Default for Config {
             brain_url: DEFAULT_BRAIN_URL.into(),
             never_flag: Vec::new(),
             position: None,
+            work_dirs: vec!["~/Developer".into()],
             quiet_hours: QuietHours::default(),
         }
     }

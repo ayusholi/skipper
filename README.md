@@ -119,7 +119,11 @@ resident memory over the app's processes, which counts shared memory more than o
 
 ## Greeting and breaks
 
-He says hello once per login, by the time of day and his mood. After `break_after_minutes` (in
+He switches on like an old tube screen (dot, line, picture) and, every time he starts, says hello
+by the time of day and his mood, plus a word on what you're working on: the git repo touched last
+in `work_dirs` (`config.toml`, default `["~/Developer"]`; name, branch and last commit subject,
+read from `.git`), else the app in front. Not in quiet hours or stand down, or with greetings
+muted. `skipper --sleep` (or Quit) lets him nod off and switch off to a dot first. After `break_after_minutes` (in
 `brain.toml`) of work without a 5-minute gap he suggests a break; how soon he may say it again is
 `nudge` under `[cooldown_seconds]` in `persona.toml` (30 minutes). 0 minutes switches this off. Idle time
 comes from the X11 ScreenSaver extension, or from GNOME where that's missing (Wayland).

@@ -4,7 +4,6 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
 use skipper_protocol::BodyEvent;
-use tiny_skia::{FilterQuality, Pixmap, PixmapPaint, Transform};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, MouseButton, WindowEvent};
@@ -21,6 +20,7 @@ use crate::render::arm::{Move, Side};
 use crate::render::badge;
 use crate::render::bubble::{self, BubbleLayout, Lifetime, Reveal, Tail};
 use crate::render::menu::{self, ITEMS, MenuItem};
+use crate::render::power::{Look, Power};
 use crate::render::reactions::reaction_for;
 use crate::render::robot::{FrameKey, RobotRenderer};
 use crate::render::text::Text;
@@ -44,6 +44,7 @@ mod input;
 mod nudge;
 #[path = "app/tray.rs"]
 mod tray_menu;
+mod wake;
 
 use app_closer::{Closing, Trip};
 use badges::Badge;
@@ -100,6 +101,10 @@ struct Robot {
     at: (i32, i32),
     /// Lean while flying, radians clockwise.
     tilt: f32,
+    /// Switching on or off.
+    power: Option<Power>,
+    /// Size and glow from switching on or off.
+    look: Look,
 }
 
 struct Bubble {
@@ -176,6 +181,12 @@ pub struct App {
     brain: Brain,
     /// Icons showing beside the robot.
     badges: Vec<Badge>,
+    /// When this run began.
+    started: Instant,
+    /// The brain has been told he's awake (or he has spoken for himself).
+    said_awake: bool,
+    /// The focused app's name, from the latest scan.
+    front_app: Option<String>,
 }
 
 impl App {
@@ -218,6 +229,9 @@ impl App {
             closing: None,
             brain: Brain::new(link),
             badges: Vec::new(),
+            started: Instant::now(),
+            said_awake: false,
+            front_app: None,
         }
     }
 
@@ -249,8 +263,11 @@ impl App {
             drawn_key: None,
             at: (x, y),
             tilt: 0.0,
+            power: None,
+            look: Look::NORMAL,
         });
         self.x11 = Some(x11);
+        self.begin_waking(now);
         Ok(())
     }
 
@@ -266,8 +283,8 @@ impl App {
     // ---- robot input ---------------------------------------------------------
 
     fn on_mouse(&mut self, event_loop: &ActiveEventLoop, button: MouseButton, state: ElementState) {
-        // Busy flying.
-        if self.trip.is_some() {
+        // Busy flying, or switching off.
+        if self.trip.is_some() || self.sleeping() {
             return;
         }
         match (button, state) {
@@ -455,7 +472,7 @@ impl App {
                 self.menu = None;
                 match choice {
                     Some(MenuItem::Talk) => self.poke(),
-                    Some(MenuItem::Quit) => event_loop.exit(),
+                    Some(MenuItem::Quit) => self.go_to_sleep(event_loop),
                     None => {}
                 }
             }
@@ -698,12 +715,12 @@ impl App {
         let (Some(robot), Some(x11)) = (self.robot.as_mut(), self.x11.as_ref()) else {
             return;
         };
-        if robot.tilt == 0.0 {
+        if robot.tilt == 0.0 && robot.look == Look::NORMAL {
             robot
                 .renderer
                 .render(&mut robot.overlay.pixmap, &robot.pose);
         } else {
-            render_tilted(robot);
+            wake::render_shaped(robot);
         }
         if offline {
             let scale = robot.overlay.window.scale_factor() as f32;
@@ -744,7 +761,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
             UserEvent::Active(window) => self.tracker.focus(Instant::now(), window),
             UserEvent::Apps(scan) => self.on_scan(scan),
-            UserEvent::Sleep => event_loop.exit(),
+            UserEvent::Sleep => self.go_to_sleep(event_loop),
             UserEvent::Link(news) => self.on_link(event_loop, news),
             UserEvent::System(events) => self.on_system(events),
             UserEvent::Fullscreen(on) => {
@@ -807,6 +824,7 @@ impl ApplicationHandler<UserEvent> for App {
     /// Drive the animation: wake ~30×/s, redraw only if something changed, then sleep.
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
+        self.report_awake(event_loop, now);
         self.show_waiting(event_loop);
         if now >= self.next_quiet_check {
             self.next_quiet_check = now + QUIET_CHECK;
@@ -819,6 +837,10 @@ impl ApplicationHandler<UserEvent> for App {
         let visit_wake = self.advance_visit(event_loop, now);
         let closing_wake = self.check_closing(event_loop, now);
         if self.hidden {
+            // Hidden while switching off: nothing left to show.
+            if self.sleeping() {
+                return event_loop.exit();
+            }
             self.sync_badges(event_loop, now);
             // Nothing to animate; look in once a second.
             let wake = closing_wake.map_or(now + Duration::from_secs(1), |t| {
@@ -854,10 +876,15 @@ impl ApplicationHandler<UserEvent> for App {
             return;
         };
         if now >= robot.next_frame || self.trip.is_some() || self.visit.is_some() {
+            if !App::step_power(robot, now) {
+                log!("asleep");
+                return event_loop.exit();
+            }
             robot.motion.step(now);
             let base = robot.animator.pose(now);
             let lag = robot.motion.head_offset();
             robot.pose = Pose {
+                bob: base.bob + robot.look.bob,
                 head: (base.head.0 + lag.0, base.head.1 + lag.1),
                 tread: robot.motion.tread(),
                 ..base
@@ -888,23 +915,6 @@ impl ApplicationHandler<UserEvent> for App {
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         self.end_drag();
     }
-}
-
-/// Draw upright to one side, then lay it on the window leaning.
-fn render_tilted(robot: &mut Robot) {
-    let target = &mut robot.overlay.pixmap;
-    let Some(mut upright) = Pixmap::new(target.width(), target.height()) else {
-        return;
-    };
-    robot.renderer.render(&mut upright, &robot.pose);
-    let (cx, cy) = (target.width() as f32 / 2.0, target.height() as f32 / 2.0);
-    let paint = PixmapPaint {
-        quality: FilterQuality::Bilinear,
-        ..PixmapPaint::default()
-    };
-    let lean = Transform::from_rotate_at(robot.tilt.to_degrees(), cx, cy);
-    target.fill(tiny_skia::Color::TRANSPARENT);
-    target.draw_pixmap(0, 0, upright.as_ref(), &paint, lean, None);
 }
 
 fn draw_bubble_into(

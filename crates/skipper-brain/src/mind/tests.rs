@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use skipper_protocol::{Action, BodyEvent, BrainCommand};
+use skipper_protocol::{Action, BodyEvent, BrainCommand, Repo, Work};
 
 use super::*;
 use crate::clock::FakeClock;
@@ -117,9 +117,23 @@ fn app_idle() -> BodyEvent {
     }
 }
 
-fn login(session: &str) -> BodyEvent {
-    BodyEvent::Login {
-        session: session.into(),
+fn awake() -> BodyEvent {
+    awake_in(Work::default())
+}
+
+fn awake_in(work: Work) -> BodyEvent {
+    BodyEvent::Awake { work }
+}
+
+fn repo(minutes_ago: u64) -> Work {
+    Work {
+        repo: Some(Repo {
+            name: "skipper".into(),
+            branch: Some("main".into()),
+            last_commit: Some("fix: nudge uses a fresh pointer".into()),
+            minutes_ago,
+        }),
+        app: Some("Code".into()),
     }
 }
 
@@ -176,7 +190,7 @@ fn quiet_hours_suppress_everything_except_reminders() {
     r.typed("remind me in 90m to lock the door");
     r.pass(61); // 23:01
     assert!(lines(&r.click()).is_empty());
-    assert!(lines(&r.send(login("night"))).is_empty());
+    assert!(lines(&r.send(awake())).is_empty());
     assert!(confirm(&r.send(app_idle())).is_none());
     // Two hours at the keys, late at night: a face at most.
     let worked = r.work(28);
@@ -445,16 +459,64 @@ fn reminders_are_taken_over_from_the_old_file() {
 // ---- what the brain decides for itself --------------------------------------
 
 #[test]
-fn he_greets_once_per_login() {
+fn he_greets_every_time_he_wakes() {
     let mut r = rig(9, 0);
-    assert_eq!(lines(&r.send(login("monday"))).len(), 1);
-    assert!(lines(&r.send(login("monday"))).is_empty());
-    // The robot restarting, or the link dropping, is not a new login.
+    assert_eq!(lines(&r.send(awake())).len(), 1);
+    // A click a moment ago doesn't make him wait his turn.
+    r.click();
     r.mind.disconnected(BODY);
     r.mind.connected(BODY);
-    r.clock.advance(Duration::from_secs(600));
-    assert!(lines(&r.send(login("monday"))).is_empty());
-    assert_eq!(lines(&r.send(login("tuesday"))).len(), 1);
+    assert_eq!(lines(&r.send(awake())).len(), 1);
+}
+
+#[test]
+fn the_greeting_mentions_the_repo() {
+    let bank = Bank::builtin();
+    let said = lines(&rig(9, 0).send(awake_in(repo(20))));
+    assert!(said[0].contains("skipper"), "{said:?}");
+    // The greeting, then a work line starting after one of its full stops.
+    let tail = said[0]
+        .match_indices(". ")
+        .any(|(at, _)| from(bank.lines(Event::WorkRepo, 2), &said[0][at + 2..]));
+    assert!(tail, "{said:?}");
+}
+
+#[test]
+fn an_old_repo_gives_way_to_the_app() {
+    let said = lines(&rig(14, 0).send(awake_in(repo(3 * 24 * 60))));
+    assert!(!said[0].contains("skipper"), "{said:?}");
+    assert!(said[0].contains("Code"), "{said:?}");
+}
+
+#[test]
+fn nothing_known_is_just_the_greeting() {
+    let bank = Bank::builtin();
+    let said = lines(&rig(9, 0).send(awake()));
+    assert!(
+        bank.lines(Event::GreetingMorning, 2).contains(&said[0]),
+        "{said:?}"
+    );
+}
+
+#[test]
+fn long_commit_subjects_are_cut() {
+    let mut work = repo(5);
+    if let Some(r) = work.repo.as_mut() {
+        r.last_commit = Some("x".repeat(200));
+    }
+    let mut r = rig(9, 0);
+    for _ in 0..20 {
+        for line in lines(&r.send(awake_in(work.clone()))) {
+            assert!(!line.contains(&"x".repeat(61)), "{line}");
+        }
+    }
+}
+
+#[test]
+fn no_greeting_in_stand_down() {
+    let mut r = rig(9, 0);
+    r.send(BodyEvent::QuietChanged { quiet: true });
+    assert!(lines(&r.send(awake())).is_empty());
 }
 
 #[test]
@@ -466,7 +528,7 @@ fn the_greeting_follows_the_time_of_day() {
         (19, Event::GreetingEvening),
         (22, Event::GreetingNight),
     ] {
-        let said = lines(&rig(hour, 0).send(login("a")));
+        let said = lines(&rig(hour, 0).send(awake()));
         assert!(from(bank.lines(event, 2), &said[0]), "{hour}: {said:?}");
     }
 }

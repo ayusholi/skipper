@@ -11,7 +11,6 @@ use crate::config;
 use crate::lines;
 use crate::link::policy::{self, Kind, Moment, Verdict};
 use crate::link::{Link, LinkEvent};
-use crate::login;
 use crate::open;
 use crate::render::animation::Expression;
 use crate::render::arm::{Move, Side};
@@ -207,12 +206,6 @@ impl App {
         self.brain.send(BodyEvent::FullscreenChanged {
             fullscreen: self.fullscreen,
         });
-        // Sent on every connect; the brain knows which logins it has greeted.
-        match login::path().map(|p| login::id(&p)) {
-            Some(Ok(session)) => self.brain.send(BodyEvent::Login { session }),
-            Some(Err(e)) => log!("couldn't tell the brain about this login: {e}"),
-            None => {}
-        }
     }
 
     fn obey(&mut self, command: BrainCommand) {
@@ -400,7 +393,9 @@ impl App {
             && self.bubble.is_none()
             && self.input.is_none()
             && self.menu.is_none()
-            && !self.flying();
+            && !self.flying()
+            && !self.sleeping()
+            && !self.waking(Instant::now());
         let silenced = self.silenced();
         let replying = self.brain.replying();
         let mut index = 0;

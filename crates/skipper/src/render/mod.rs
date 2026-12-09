@@ -9,6 +9,7 @@ pub mod input;
 mod matrix;
 pub mod menu;
 mod paint;
+pub mod power;
 pub mod reactions;
 pub mod robot;
 pub mod text;

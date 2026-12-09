@@ -21,7 +21,7 @@ fn calm() -> Context {
 
 const EVERY: [Stimulus; 9] = [
     Stimulus::Poked,
-    Stimulus::Login,
+    Stimulus::Wake,
     Stimulus::WorkedTooLong,
     Stimulus::AppIdle,
     Stimulus::ReminderDue {

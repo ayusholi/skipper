@@ -119,6 +119,8 @@ mod tests {
                 Event::Muted => &["topic", "days"],
                 Event::MuteUnknown => &["topic"],
                 Event::MailNudge => &["mail"],
+                Event::WorkRepo => &["repo", "branch", "last"],
+                Event::WorkApp => &["app"],
                 _ => &[],
             };
             let all = (0..=3)
@@ -143,6 +145,8 @@ mod tests {
                         Event::SassSet => "{level}",
                         Event::Muted | Event::MuteUnknown => "{topic}",
                         Event::MailNudge => "{mail}",
+                        Event::WorkRepo => "{repo}",
+                        Event::WorkApp => "{app}",
                         _ => "",
                     };
                     assert!(l.contains(must), "{}: no {must} in {l}", e.key());
