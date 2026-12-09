@@ -32,6 +32,36 @@ impl Rect {
             && other.bottom() <= self.bottom()
     }
 
+    /// True if the two rectangles share any area (touching edges don't count).
+    pub fn intersects(&self, other: &Rect) -> bool {
+        self.intersect_area(other) > 0
+    }
+
+    /// True if the point lies inside (left/top edges inclusive, right/bottom exclusive).
+    pub fn contains_point(&self, p: (i32, i32)) -> bool {
+        (p.0 as i64) >= self.x as i64
+            && (p.0 as i64) < self.right()
+            && (p.1 as i64) >= self.y as i64
+            && (p.1 as i64) < self.bottom()
+    }
+
+    /// Centre point (rounded down).
+    pub fn centre(&self) -> (i32, i32) {
+        (self.x + self.w / 2, self.y + self.h / 2)
+    }
+
+    /// Smallest rectangle covering both.
+    pub fn union(&self, other: &Rect) -> Rect {
+        let x = self.x.min(other.x);
+        let y = self.y.min(other.y);
+        Rect::new(
+            x,
+            y,
+            (self.right().max(other.right()) - x as i64) as i32,
+            (self.bottom().max(other.bottom()) - y as i64) as i32,
+        )
+    }
+
     /// Overlapping area in px² (0 if disjoint).
     pub fn intersect_area(&self, other: &Rect) -> i64 {
         let w = self.right().min(other.right()) - (self.x.max(other.x) as i64);
