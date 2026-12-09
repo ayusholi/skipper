@@ -55,7 +55,7 @@ impl ReflexMove {
 
     /// Whether this move is a flight.
     pub(super) fn flies(&self) -> bool {
-        matches!(self.moving, Moving::Fly(_))
+        matches!(self.moving, Moving::Fly(..))
     }
 }
 
@@ -373,7 +373,7 @@ impl App {
             let at = robot.at;
             let route = self.with_stage(None, |stage, _| Some(route(at, to, stage)))?;
             let moving = moving_for(route, at, now, px_per_s)?;
-            if matches!(moving, Moving::Fly(_)) && !landing {
+            if matches!(moving, Moving::Fly(..)) && !landing {
                 self.beep(Cue::Flying);
             }
             let facing = if to.0 < at.0 {
@@ -456,7 +456,7 @@ impl App {
             return;
         };
         self.set_tilt(0.0);
-        if lands_after(matches!(m.moving, Moving::Fly(_)), m.landing) {
+        if lands_after(matches!(m.moving, Moving::Fly(..)), m.landing) {
             log!("a flight was cut short: he lands");
             self.land(Instant::now());
         }

@@ -30,8 +30,14 @@ pub struct Stage<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Route {
     Stay,
-    Drive { to: (i32, i32) },
-    Fly { to: (i32, i32) },
+    Drive {
+        to: (i32, i32),
+    },
+    /// `via`: a waypoint to fly round the work zone, when the straight way crosses it.
+    Fly {
+        to: (i32, i32),
+        via: Option<(i32, i32)>,
+    },
 }
 
 impl Stage<'_> {
@@ -192,8 +198,48 @@ pub fn route(from: (i32, i32), to: (i32, i32), stage: &Stage) -> Route {
     if drive {
         Route::Drive { to }
     } else {
-        Route::Fly { to }
+        Route::Fly {
+            to,
+            via: via_zone(from, to, stage),
+        }
     }
+}
+
+/// Gap left between a waypoint and the zone it goes round.
+const VIA_GAP: i32 = 24;
+
+/// A waypoint that takes a flight round the zone when the band between the two ends crosses
+/// it: above the zone if there is room on his monitor, else beside it, the near side first.
+/// None when the straight way is clear, or no waypoint gets round.
+fn via_zone(from: (i32, i32), to: (i32, i32), stage: &Stage) -> Option<(i32, i32)> {
+    let zone = stage.zone?;
+    if !zone.intersects(&stage.rect_at(from).union(&stage.rect_at(to))) {
+        return None;
+    }
+    let area = monitor_of(stage.areas, stage.rect_at(from).centre())?;
+    let (w, h) = stage.size;
+    let above = zone.y - h - VIA_GAP;
+    let (near, far) = if from.0 + w / 2 < zone.x + zone.w / 2 {
+        (zone.x - w, zone.x + zone.w)
+    } else {
+        (zone.x + zone.w, zone.x - w)
+    };
+    let candidates = [
+        (from.0, above),
+        (to.0, above),
+        (near, from.1),
+        (near, to.1),
+        (far, from.1),
+        (far, to.1),
+    ];
+    candidates.into_iter().find(|&via| {
+        let spot = stage.rect_at(via);
+        let band = |a: (i32, i32), b: (i32, i32)| stage.rect_at(a).union(&stage.rect_at(b));
+        area.contains_rect(&spot)
+            && !zone.intersects(&spot)
+            && !zone.intersects(&band(from, via))
+            && !zone.intersects(&band(via, to))
+    })
 }
 
 #[cfg(test)]
@@ -424,7 +470,13 @@ mod tests {
         assert_eq!(route(from, to, &st), Route::Drive { to });
         assert_eq!(route(from, from, &st), Route::Stay);
         // Leaving the bottom row flies.
-        assert_eq!(route(from, (200, 300), &st), Route::Fly { to: (200, 300) });
+        assert_eq!(
+            route(from, (200, 300), &st),
+            Route::Fly {
+                to: (200, 300),
+                via: None
+            }
+        );
     }
 
     #[test]
@@ -432,10 +484,10 @@ mod tests {
         let areas = [SCREEN];
         let zone = Rect::new(800, 700, 400, 380);
         let st = stage(&areas, Some(zone));
-        assert_eq!(
+        assert!(matches!(
             route((1760, 940), (200, 940), &st),
-            Route::Fly { to: (200, 940) }
-        );
+            Route::Fly { to: (200, 940), .. }
+        ));
         // Same trip clear of the zone drives.
         let zone = Rect::new(800, 100, 400, 300);
         let st = stage(&areas, Some(zone));
@@ -446,12 +498,70 @@ mod tests {
     }
 
     #[test]
+    fn flight_across_zone_goes_via() {
+        let areas = [SCREEN];
+        let zone = Rect::new(800, 400, 400, 400);
+        let st = stage(&areas, Some(zone));
+        let (from, to) = ((100, 940), (1700, 100));
+        let Route::Fly { to: end, via } = route(from, to, &st) else {
+            panic!("a flight");
+        };
+        assert_eq!(end, to);
+        let via = via.expect("a waypoint");
+        let band = |a: (i32, i32), b: (i32, i32)| st.rect_at(a).union(&st.rect_at(b));
+        assert!(!zone.intersects(&band(from, via)));
+        assert!(!zone.intersects(&band(via, to)));
+        assert!(SCREEN.contains_rect(&st.rect_at(via)));
+        assert!(via.1 <= zone.y - SIZE.1 - 24, "above the zone first");
+    }
+
+    #[test]
+    fn flight_clear_of_zone_has_no_via() {
+        let areas = [SCREEN];
+        let st = stage(&areas, Some(Rect::new(800, 600, 400, 300)));
+        assert_eq!(
+            route((100, 100), (1700, 100), &st),
+            Route::Fly {
+                to: (1700, 100),
+                via: None
+            }
+        );
+        let st = stage(&areas, None);
+        assert!(matches!(
+            route((100, 940), (1700, 100), &st),
+            Route::Fly { via: None, .. }
+        ));
+    }
+
+    #[test]
+    fn via_falls_back_beside_when_no_room_above() {
+        let areas = [SCREEN];
+        // Touches the top of the area: no room above.
+        let zone = Rect::new(600, 0, 600, 600);
+        let st = stage(&areas, Some(zone));
+        let (from, to) = ((100, 940), (1500, 300));
+        let Route::Fly { via: Some(via), .. } = route(from, to, &st) else {
+            panic!("a waypoint");
+        };
+        let band = |a: (i32, i32), b: (i32, i32)| st.rect_at(a).union(&st.rect_at(b));
+        assert!(!zone.intersects(&band(from, via)));
+        assert!(!zone.intersects(&band(via, to)));
+        assert!(
+            via.0 + SIZE.0 <= zone.x || via.0 >= zone.x + zone.w,
+            "beside"
+        );
+    }
+
+    #[test]
     fn route_flies_between_monitors() {
         let areas = [Rect::new(0, 0, 1920, 1080), Rect::new(1920, 0, 1920, 1080)];
         let st = stage(&areas, None);
         assert_eq!(
             route((1000, 940), (2500, 940), &st),
-            Route::Fly { to: (2500, 940) }
+            Route::Fly {
+                to: (2500, 940),
+                via: None
+            }
         );
     }
 

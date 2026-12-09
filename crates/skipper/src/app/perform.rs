@@ -8,11 +8,11 @@ use winit::event_loop::ActiveEventLoop;
 use crate::act::place::{Route, Stage, resolve, route};
 use crate::act::player::{Player, Travel};
 use crate::act::reflex::presence_edge;
-use crate::act::script::{Effect, Gait};
-use crate::render::animation::{Body, Facing};
+use crate::act::script::{Effect, Gait, Speed};
+use crate::render::animation::{Body, Expression, Facing};
 use crate::sound::Cue;
 use crate::watch::zone::{self, NUDGE_STALE};
-use crate::window::flight::Flight;
+use crate::window::flight::{Flight, LEG, Phase};
 use crate::window::geometry::{Rect, clamp_nudge, clamp_to_screen, figure_rect, outward_dx};
 use crate::window::start_position;
 
@@ -71,13 +71,15 @@ pub(super) enum Moving {
         started: Instant,
         px_per_s: f32,
     },
-    Fly(Flight),
+    /// The flight, and for a flight round the work zone the second leg, which starts when
+    /// the first one ends.
+    Fly(Flight, Option<Flight>),
 }
 
 impl Running {
     /// Whether the travel under way is a flight.
     pub(super) fn flies(&self) -> bool {
-        matches!(self.travel, Some(Moving::Fly(_)))
+        matches!(self.travel, Some(Moving::Fly(..)))
     }
 }
 
@@ -120,6 +122,23 @@ enum ZoneResponse {
     Fly((i32, i32)),
     /// Covered with no free edge.
     Stay,
+}
+
+/// What the work zone is on him for, and the way out.
+struct ZoneExit {
+    zone: Option<Rect>,
+    window: Rect,
+    trips: bool,
+    edge: Option<(i32, i32)>,
+}
+
+/// With something of his own running, the zone is that thing's business, not the idle backing out.
+fn idle_response(busy: bool, response: ZoneResponse) -> ZoneResponse {
+    if busy {
+        ZoneResponse::Nothing
+    } else {
+        response
+    }
 }
 
 fn zone_response(trips: bool, edge: Option<(i32, i32)>) -> ZoneResponse {
@@ -211,7 +230,14 @@ pub(super) fn moving_for(
             started: now,
             px_per_s,
         }),
-        Route::Fly { to } => Some(Moving::Fly(Flight::staying(now, at, to, Duration::ZERO))),
+        Route::Fly { to, via: None } => Some(Moving::Fly(
+            Flight::staying(now, at, to, Duration::ZERO),
+            None,
+        )),
+        Route::Fly { to, via: Some(via) } => Some(Moving::Fly(
+            Flight::staying(now, at, via, Duration::ZERO),
+            Some(Flight::staying(now + LEG, via, to, Duration::ZERO)),
+        )),
     }
 }
 
@@ -227,13 +253,20 @@ pub(super) fn travel_at(moving: &Moving, now: Instant) -> ((i32, i32), f32, bool
             let (at, done) = drive_at(*from, *to, *started, now, *px_per_s);
             (at, 0.0, done)
         }
-        Moving::Fly(flight) => {
+        Moving::Fly(flight, second) => {
             let frame = flight.frame(now);
-            // No stay: past the outward leg he has arrived.
-            if frame.phase == crate::window::flight::Phase::Out {
+            // No stay: past the outward leg that leg is over.
+            if frame.phase == Phase::Out {
+                return (frame.at, frame.tilt, false);
+            }
+            let Some(second) = second else {
+                return (flight.target, 0.0, true);
+            };
+            let frame = second.frame(now);
+            if frame.phase == Phase::Out {
                 (frame.at, frame.tilt, false)
             } else {
-                (flight.target, 0.0, true)
+                (second.target, 0.0, true)
             }
         }
     }
@@ -355,33 +388,89 @@ impl App {
         Some(next)
     }
 
+    /// Whether the work zone covers him and, if it does, the edge he could go to instead.
+    fn zone_exit(&self) -> Option<ZoneExit> {
+        let (Some(x11), Some(robot)) = (&self.x11, &self.robot) else {
+            return None;
+        };
+        let zone = self.work_zone();
+        let window = robot.overlay.rect();
+        let trips = zone::must_leave(figure_rect(window, self.scale()), zone);
+        let edge = if trips {
+            let areas = x11.work_areas();
+            let stage = Stage {
+                areas: &areas,
+                zone,
+                pointer: None,
+                home: robot.at,
+                at: robot.at,
+                size: (window.w, window.h),
+            };
+            let rng = &mut fastrand::Rng::with_seed(seed() ^ 0x51ed_270b_a5c3_9f17);
+            resolve(Place::Edge, &stage, rng)
+        } else {
+            None
+        };
+        Some(ZoneExit {
+            zone,
+            window,
+            trips,
+            edge,
+        })
+    }
+
+    /// When nothing of his own is running and the work window lands on him, back out to a
+    /// free edge. Once per change of zone; with no edge free he stays and says so once.
+    pub(super) fn keep_clear_when_idle(&mut self, now: Instant) {
+        let busy = self.running.is_some()
+            || self.reflex_move.is_some()
+            || self.flying()
+            || self.drag.is_some()
+            || self.hidden
+            || self.waking(now)
+            || self.sleeping();
+        if busy {
+            return;
+        }
+        let Some(exit) = self.zone_exit() else {
+            return;
+        };
+        if exit.zone == self.idle_zone {
+            return;
+        }
+        self.idle_zone = exit.zone;
+        match idle_response(false, zone_response(exit.trips, exit.edge)) {
+            ZoneResponse::Fly(to) => {
+                log!("the work window is on him: he backs out");
+                self.run_to(
+                    now,
+                    Some(to),
+                    Speed::Run,
+                    (Expression::Idle, Duration::ZERO),
+                    false,
+                );
+            }
+            ZoneResponse::Stay => log!("the work zone covers him and no edge is free: staying put"),
+            ZoneResponse::Nothing => {}
+        }
+    }
+
     /// If the work zone now covers him, fly to an edge it leaves free and carry on. With no
     /// edge free he stays put and the rest of the activity runs without travel.
     fn keep_out_of_zone(&mut self, run: &mut Running, now: Instant) {
         if run.evading || run.stuck {
             return;
         }
-        let zone = self.work_zone();
-        let (Some(x11), Some(robot)) = (&self.x11, &self.robot) else {
+        let Some(ZoneExit {
+            zone,
+            window,
+            trips,
+            edge,
+        }) = self.zone_exit()
+        else {
             return;
         };
         let scale = self.scale();
-        let window = robot.overlay.rect();
-        let trips = zone::must_leave(figure_rect(window, scale), zone);
-        if !trips {
-            return;
-        }
-        let areas = x11.work_areas();
-        let stage = Stage {
-            areas: &areas,
-            zone,
-            pointer: None,
-            home: robot.at,
-            at: robot.at,
-            size: (window.w, window.h),
-        };
-        let rng = &mut fastrand::Rng::with_seed(seed() ^ 0x51ed_270b_a5c3_9f17);
-        let edge = resolve(Place::Edge, &stage, rng);
         let ZoneResponse::Fly(to) = zone_response(trips, edge) else {
             if trips {
                 log!("the work zone covers him and no edge is free: staying put");
@@ -507,7 +596,7 @@ impl App {
             return;
         };
         log!("{} ended: {outcome:?}", run.id);
-        let flying = matches!(run.travel, Some(Moving::Fly(_)));
+        let flying = matches!(run.travel, Some(Moving::Fly(..)));
         // A fresh gap before the fallback picks anything again.
         self.fallback.reset(Instant::now());
         // An interrupted edge peek must not leave him partly off-screen.
@@ -710,7 +799,7 @@ impl App {
         if run.travel.is_none() {
             run.arrived = true;
         }
-        if matches!(run.travel, Some(Moving::Fly(_))) {
+        if matches!(run.travel, Some(Moving::Fly(..))) {
             self.beep(Cue::Flying);
         }
     }
@@ -776,6 +865,56 @@ mod tests {
         assert_eq!(zone_response(false, Some((1, 1))), ZoneResponse::Nothing);
         assert_eq!(zone_response(true, Some((1, 1))), ZoneResponse::Fly((1, 1)));
         assert_eq!(zone_response(true, None), ZoneResponse::Stay);
+    }
+
+    #[test]
+    fn idle_robot_under_zone_backs_out() {
+        let areas = [Rect::new(0, 0, 1920, 1080)];
+        let zone = Rect::new(1000, 500, 900, 580);
+        let stage = Stage {
+            areas: &areas,
+            zone: Some(zone),
+            pointer: None,
+            home: (1760, 940),
+            at: (1760, 940),
+            size: (160, 140),
+        };
+        let covered = zone::must_leave(Rect::new(1760, 940, 160, 140), Some(zone));
+        assert!(covered);
+        let edge = resolve(Place::Edge, &stage, &mut fastrand::Rng::with_seed(3));
+        let ZoneResponse::Fly(to) = idle_response(false, zone_response(covered, edge)) else {
+            panic!("he backs out");
+        };
+        assert!(!zone.intersects(&Rect::new(to.0, to.1, 160, 140)));
+        // An activity running: that is keep_out_of_zone's business.
+        assert_eq!(
+            idle_response(true, zone_response(covered, edge)),
+            ZoneResponse::Nothing
+        );
+        // No free edge: stay.
+        assert_eq!(
+            idle_response(false, zone_response(covered, None)),
+            ZoneResponse::Stay
+        );
+    }
+
+    #[test]
+    fn a_flight_round_the_zone_flies_two_legs() {
+        let t0 = Instant::now();
+        let route = Route::Fly {
+            to: (1000, 100),
+            via: Some((500, 0)),
+        };
+        let m = moving_for(route, (0, 900), t0, 100.0).unwrap();
+        assert!(matches!(m, Moving::Fly(..)));
+        assert!(!travel_at(&m, t0 + LEG / 2).2);
+        // Past the first leg: on the way on, not arrived.
+        let (at, _, done) = travel_at(&m, t0 + LEG + LEG / 2);
+        assert!(!done);
+        assert!(at.0 > 500, "past the waypoint {at:?}");
+        let (at, _, done) = travel_at(&m, t0 + LEG * 2 + Duration::from_millis(10));
+        assert!(done);
+        assert_eq!(at, (1000, 100));
     }
 
     #[test]

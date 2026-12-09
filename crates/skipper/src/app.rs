@@ -191,6 +191,8 @@ pub struct App {
     active_rect: Option<Rect>,
     /// When to look at the work zone again while an activity runs.
     next_zone_check: Instant,
+    /// The zone he last backed out of, or found nothing to back out of, while idle.
+    idle_zone: Option<Rect>,
     /// When to read the pointer next; None while it isn't followed.
     next_poll: Option<Instant>,
     /// Quick reactions to the pointer, clicks and the user's comings and goings.
@@ -266,6 +268,7 @@ impl App {
             last_idle: Duration::ZERO,
             active_rect: None,
             next_zone_check: Instant::now(),
+            idle_zone: None,
             next_poll: None,
             reflexes: crate::act::reflex::Reflexes::new(seed()),
             reflex_move: None,
@@ -856,6 +859,7 @@ impl ApplicationHandler<UserEvent> for App {
                 self.note_input();
                 let before = self.active_rect;
                 self.refresh_active();
+                self.keep_clear_when_idle(now);
                 if self.active_rect != before && self.active_rect.is_some() {
                     self.pending_look = self.active_rect;
                 }

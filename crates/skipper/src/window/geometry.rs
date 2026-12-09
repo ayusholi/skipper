@@ -24,7 +24,6 @@ impl Rect {
     }
 
     /// True if `other` lies entirely inside `self`.
-    #[cfg(test)]
     pub fn contains_rect(&self, other: &Rect) -> bool {
         other.x >= self.x
             && other.y >= self.y
