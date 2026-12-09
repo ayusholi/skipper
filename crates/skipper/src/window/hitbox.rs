@@ -4,7 +4,8 @@
 use super::geometry::Rect;
 use crate::render::animation::{Facing, Pose};
 use crate::render::arm::{self, ArmPose};
-use crate::render::robot::{FIGURE, INSET};
+use crate::render::robot::{BOX, FIGURE, INSET, arm_ts, body_ts, head_ts};
+use tiny_skia::{Point, Transform};
 
 /// Head, ears and antenna with room for the bulb's glow and sway, figure coords:
 /// (left, top, right, bottom).
@@ -51,15 +52,27 @@ pub fn hitbox(pose: &Pose, scale: f32) -> Vec<Rect> {
             figure_rect(b, dx, dy, scale)
         }
     };
-    let mut rects = if pose.body.is_upright() {
+    let mut rects: Vec<Rect> = if pose.body.is_upright() {
         vec![place(HEAD, head.0, head.1 + bob), place(TORSO, 0.0, bob)]
     } else {
-        vec![place((0.0, 0.0, FIGURE.0, FIGURE.1), 0.0, bob)]
+        // Wherever the renderer's transforms put the figure box and the head box.
+        let body = body_ts(&pose.body, Transform::identity());
+        let head = head_ts(pose, body);
+        vec![
+            figure_rect(moved(body, (0.0, 0.0, FIGURE.0, FIGURE.1)), 0.0, bob, scale),
+            figure_rect(moved(head, HEAD), 0.0, bob, scale),
+        ]
     };
     for a in arms_out(pose).into_iter().flatten() {
         let b = arm_bounds(a);
         let m = ARM_MARGIN;
-        rects.push(place((b.0 - m, b.1 - m, b.2 + m, b.3 + m), 0.0, bob));
+        let b = (b.0 - m, b.1 - m, b.2 + m, b.3 + m);
+        if pose.body.is_upright() {
+            rects.push(place(b, 0.0, bob));
+        } else {
+            let t = arm_ts(pose, body_ts(&pose.body, Transform::identity()));
+            rects.push(figure_rect(moved(t, b), 0.0, bob, scale));
+        }
     }
     rects
 }
@@ -84,13 +97,33 @@ pub fn input_key(pose: &Pose) -> InputKey {
     )
 }
 
+/// The bounding box of `b`'s four corners under `t`.
+fn moved(t: Transform, b: (f32, f32, f32, f32)) -> (f32, f32, f32, f32) {
+    let mut pts = [
+        Point::from_xy(b.0, b.1),
+        Point::from_xy(b.2, b.1),
+        Point::from_xy(b.0, b.3),
+        Point::from_xy(b.2, b.3),
+    ];
+    t.map_points(&mut pts);
+    let xs = pts.map(|p| p.x);
+    let ys = pts.map(|p| p.y);
+    let lo = |v: [f32; 4]| v.into_iter().fold(f32::MAX, f32::min);
+    let hi = |v: [f32; 4]| v.into_iter().fold(f32::MIN, f32::max);
+    (lo(xs), lo(ys), hi(xs), hi(ys))
+}
+
 /// A figure-coordinate box moved by (dx, dy), inset into the window and scaled to
 /// physical px, rounded outward and cut at the window's top-left edge.
 fn figure_rect(b: (f32, f32, f32, f32), dx: f32, dy: f32, scale: f32) -> Rect {
     let x0 = ((b.0 + dx + INSET.0) * scale).floor().max(0.0) as i32;
     let y0 = ((b.1 + dy + INSET.1) * scale).floor().max(0.0) as i32;
-    let x1 = ((b.2 + dx + INSET.0) * scale).ceil().max(0.0) as i32;
-    let y1 = ((b.3 + dy + INSET.1) * scale).ceil().max(0.0) as i32;
+    let x1 = ((b.2 + dx + INSET.0) * scale)
+        .ceil()
+        .clamp(0.0, (BOX.0 * scale).ceil()) as i32;
+    let y1 = ((b.3 + dy + INSET.1) * scale)
+        .ceil()
+        .clamp(0.0, (BOX.1 * scale).ceil()) as i32;
     Rect::new(x0, y0, (x1 - x0).max(0), (y1 - y0).max(0))
 }
 
@@ -178,32 +211,58 @@ mod tests {
     }
 
     #[test]
-    fn a_posed_body_clicks_as_the_whole_figure() {
+    fn a_posed_body_clicks_wherever_it_is_drawn() {
         use crate::render::animation::{Body, Facing};
-        let whole = figure_rect((0.0, 0.0, 120.0, 120.0), 0.0, 0.0, 1.0);
-        for body in [
-            Body {
-                lie: 1.0,
-                ..Body::NEUTRAL
-            },
-            Body {
-                lean: 20.0,
-                ..Body::NEUTRAL
-            },
-            Body {
-                crouch: 1.0,
-                ..Body::NEUTRAL
-            },
-            Body {
-                head_tilt: 25.0,
-                ..Body::NEUTRAL
-            },
-        ] {
-            let mut pose = Pose::rest();
-            pose.body = body;
-            assert_eq!(hitbox(&pose, 1.0), vec![whole], "{body:?}");
-            assert_ne!(input_key(&pose), input_key(&Pose::rest()), "{body:?}");
+        use crate::render::robot::draw_robot;
+        let n = Body::NEUTRAL;
+        let mut bodies = vec![];
+        for v in [-25.0, 25.0] {
+            bodies.push(Body { lean: v, ..n });
         }
+        for v in [-30.0, 30.0] {
+            bodies.push(Body { head_tilt: v, ..n });
+            bodies.push(Body {
+                head_tilt: v,
+                lean: -v.signum() * 25.0,
+                ..n
+            });
+        }
+        bodies.push(Body { lie: 1.0, ..n });
+        bodies.push(Body { lie: 0.5, ..n });
+        bodies.push(Body { spin: 0.25, ..n });
+        bodies.push(Body { spin: 0.75, ..n });
+        bodies.push(Body { crouch: 1.0, ..n });
+        bodies.push(Body {
+            lean: 25.0,
+            head_tilt: 30.0,
+            facing: Facing::Left,
+            ..n
+        });
+        for body in bodies {
+            for scale in [1.0, 2.0] {
+                let mut pose = Pose::rest();
+                pose.body = body;
+                pose.arms[0] = Some(wave_out());
+                let r = hitbox(&pose, scale);
+                let mut pm =
+                    tiny_skia::Pixmap::new((160.0 * scale) as u32, (140.0 * scale) as u32).unwrap();
+                draw_robot(&mut pm, &pose, scale);
+                for y in 0..pm.height() {
+                    for x in 0..pm.width() {
+                        // Solid pixels only: the shadow and glow are faint.
+                        if pm.pixel(x, y).unwrap().alpha() > 100 {
+                            assert!(
+                                inside(&r, x as f32, y as f32),
+                                "{body:?} scale {scale}: pixel ({x},{y}) not clickable"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        let mut pose = Pose::rest();
+        pose.body.lie = 1.0;
+        assert_ne!(input_key(&pose), input_key(&Pose::rest()));
         // Sub-step lean is still upright: the usual head and torso boxes.
         let mut pose = Pose::rest();
         pose.body.lean = 0.2;

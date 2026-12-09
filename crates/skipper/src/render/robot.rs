@@ -296,7 +296,7 @@ const LIE_SHIFT: (f32, f32) = (88.0, -15.0);
 
 /// The whole-body transform: figure coords to figure coords, then under `ts`.
 /// Mirror and spin are outermost, then lean, then lying down.
-fn body_ts(b: &Body, ts: Transform) -> Transform {
+pub fn body_ts(b: &Body, ts: Transform) -> Transform {
     let flip = if b.facing == Facing::Left { -1.0 } else { 1.0 };
     let turn = (b.spin.clamp(0.0, 1.0) * std::f32::consts::PI).cos();
     // Edge-on would be a singular matrix: stay a hair wide.
@@ -315,28 +315,38 @@ fn body_ts(b: &Body, ts: Transform) -> Transform {
         .pre_concat(Transform::from_rotate_at(-90.0 * lie, TREAD_LEFT, PIVOT.1))
 }
 
+/// The head's transform inside the body's `ts`: lag, crouch drop, then tilt about the neck.
+pub fn head_ts(pose: &Pose, ts: Transform) -> Transform {
+    let crouch = pose.body.crouch.clamp(0.0, 1.0);
+    ts.pre_translate(pose.head.0, pose.head.1 + crouch * CROUCH_DROP)
+        .pre_concat(Transform::from_rotate_at(
+            pose.body.head_tilt.clamp(-30.0, 30.0),
+            NECK.0,
+            NECK.1,
+        ))
+}
+
+/// The arms' transform inside the body's `ts`: the ports sink with a crouching torso.
+pub fn arm_ts(pose: &Pose, ts: Transform) -> Transform {
+    let crouch = pose.body.crouch.clamp(0.0, 1.0);
+    ts.pre_translate(
+        0.0,
+        (PIVOT.1 - arm::PORT_LEFT.1) * (1.0 - CROUCH_TORSO) * crouch,
+    )
+}
+
 fn draw_figure(pm: &mut Pixmap, pose: &Pose, ts: Transform) {
     let crouch = pose.body.crouch.clamp(0.0, 1.0);
     let ts = body_ts(&pose.body, ts);
     draw_body(pm, pose.tread, pose.crackle, crouch, ts);
     // Head, antenna and face hang on the springy neck, and tilt about it.
-    let head_ts = ts
-        .pre_translate(pose.head.0, pose.head.1 + crouch * CROUCH_DROP)
-        .pre_concat(Transform::from_rotate_at(
-            pose.body.head_tilt.clamp(-30.0, 30.0),
-            NECK.0,
-            NECK.1,
-        ));
+    let head_ts = head_ts(pose, ts);
     let antenna = Antenna::of(pose.from).mix(Antenna::of(pose.expression), pose.blend);
     draw_antenna(pm, antenna, pose.head.0 * ANTENNA_SWAY, head_ts);
     draw_head(pm, head_ts);
     draw_face(pm, pose, head_ts);
-    // In front of the head, so a salute or a reach past it shows. The ports sink
-    // with the squashed torso.
-    let arm_ts = ts.pre_translate(
-        0.0,
-        (PIVOT.1 - arm::PORT_LEFT.1) * (1.0 - CROUCH_TORSO) * crouch,
-    );
+    // In front of the head, so a salute or a reach past it shows.
+    let arm_ts = arm_ts(pose, ts);
     for a in pose.arms.iter().flatten() {
         arm::draw_arm(pm, a, arm_ts);
     }
@@ -863,12 +873,17 @@ mod tests {
         let (w, h) = (right.width(), right.height());
         let same = (0..h)
             .flat_map(|y| (0..w).map(move |x| (x, y)))
+            .filter(|&(x, y)| alpha(&right, w - 1 - x, y) > 0 || alpha(&left, x, y) > 0)
+            .collect::<Vec<_>>();
+        let total = same.len();
+        let same = same
+            .into_iter()
             .filter(|&(x, y)| right.pixel(w - 1 - x, y) == left.pixel(x, y))
             .count();
+        assert!(total > 5000, "figure should cover many pixels");
         assert!(
-            same as f32 >= 0.98 * (w * h) as f32,
-            "only {same} of {} pixels match",
-            w * h
+            same as f32 >= 0.98 * total as f32,
+            "only {same} of {total} figure pixels match"
         );
         assert_ne!(right.data(), left.data());
     }
@@ -947,11 +962,16 @@ mod tests {
         };
         let (a, b) = (at(0.25), at(0.75));
         let (w, h) = (a.width(), a.height());
-        let same = (0..h)
+        let covered: Vec<_> = (0..h)
             .flat_map(|y| (0..w).map(move |x| (x, y)))
-            .filter(|&(x, y)| a.pixel(w - 1 - x, y) == b.pixel(x, y))
+            .filter(|&(x, y)| alpha(&a, w - 1 - x, y) > 0 || alpha(&b, x, y) > 0)
+            .collect();
+        let same = covered
+            .iter()
+            .filter(|&&(x, y)| a.pixel(w - 1 - x, y) == b.pixel(x, y))
             .count();
-        assert!(same as f32 >= 0.98 * (w * h) as f32);
+        assert!(covered.len() > 3000, "figure should cover many pixels");
+        assert!(same as f32 >= 0.98 * covered.len() as f32);
     }
 
     #[test]
