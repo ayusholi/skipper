@@ -124,7 +124,7 @@ steps = [
 quiet_ok = true
 steps = [
     { do = "repeat", times = 3, steps = [
-        { do = "body", ms = 1500, crouch = 0.08 },
+        { do = "body", ms = 1500, crouch = 0.15 },
         { do = "body", ms = 1500, crouch = 0.0 },
     ] },
 ]
@@ -156,10 +156,12 @@ steps = [
     { do = "face", expression = "pleased", ms = 800 },
 ]
 
+# He drives to the edge facing it, turns round and rests his back on it.
 [lean_edge]
 quiet_ok = true
 steps = [
     { do = "go", speed = "walk" },
+    { do = "turn" },
     { do = "body", ms = 600, lean = -12.0 },
     { do = "wait", ms = 8000 },
     { do = "body", ms = 600, lean = 0.0 },
@@ -175,7 +177,7 @@ steps = [
     { do = "face", expression = "pleased", ms = 800 },
 ]
 
-# The `offscreen` nudge points at the nearer side edge; the plain nudge back
+# 112 = 70% of the 160 logical-px window width. The `offscreen` nudge points at the nearer side edge; the plain nudge back
 # pulls him wholly on screen again.
 [edge_peek]
 steps = [

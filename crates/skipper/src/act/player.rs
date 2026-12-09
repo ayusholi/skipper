@@ -26,6 +26,8 @@ pub struct Beat {
     pub sounds: Vec<Sound>,
     /// Window movement wanted now.
     pub travel: Option<Travel>,
+    /// Flip which way he faces (fires once).
+    pub turn: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -70,6 +72,7 @@ enum Item {
     Wait {
         ms: u32,
     },
+    Turn,
 }
 
 pub struct Player {
@@ -176,7 +179,7 @@ impl Player {
                 }
                 Item::Nudge { ms, .. } | Item::Face { ms, .. } | Item::Body { ms, .. } => *ms,
                 Item::Wait { ms } => *ms,
-                Item::Gestures(_) | Item::Sound(_) => {
+                Item::Gestures(_) | Item::Sound(_) | Item::Turn => {
                     self.advance();
                     continue;
                 }
@@ -232,6 +235,7 @@ impl Player {
     fn enter(&mut self, beat: &mut Beat) {
         match &self.items[self.cursor] {
             Item::Go { .. } | Item::Wait { .. } => {}
+            Item::Turn => beat.turn = true,
             Item::Nudge {
                 dx,
                 dy,
@@ -341,6 +345,7 @@ fn flatten(steps: &[Step], rng: &mut fastrand::Rng, out: &mut Vec<Item>) {
                 None => log!("activity script: unknown sound {cue}, skipped"),
             },
             Step::Wait { ms } => out.push(Item::Wait { ms: *ms }),
+            Step::Turn => out.push(Item::Turn),
             Step::Repeat { times, steps } => {
                 for _ in 0..*times {
                     if out.len() >= MAX_ITEMS {
@@ -643,5 +648,13 @@ mod tests {
         );
         assert_eq!(p.step(t0, false), Beat::default());
         assert!(p.done());
+    }
+
+    #[test]
+    fn turn_fires_once() {
+        let t0 = Instant::now();
+        let mut p = Player::new(&script(vec![Step::Turn, face("alert", 100)]), t0, 1);
+        assert!(p.step(t0, false).turn);
+        assert!(!p.step(t0 + ms(10), false).turn);
     }
 }

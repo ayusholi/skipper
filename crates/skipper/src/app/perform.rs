@@ -11,7 +11,7 @@ use crate::act::script::Gait;
 use crate::render::animation::{Body, Facing};
 use crate::sound::Cue;
 use crate::window::flight::Flight;
-use crate::window::geometry::{Rect, clamp_nudge, outward_dx};
+use crate::window::geometry::{Rect, clamp_nudge, clamp_to_screen, outward_dx};
 use crate::window::start_position;
 
 use super::{App, robot_area, seed};
@@ -158,6 +158,29 @@ fn facing_for(gait: Gait, dir: i32, now: Facing) -> Facing {
     }
 }
 
+/// The other way round.
+fn flipped(f: Facing) -> Facing {
+    match f {
+        Facing::Left => Facing::Right,
+        Facing::Right => Facing::Left,
+    }
+}
+
+/// Facing for a run that starts at an edge spot: towards the nearer side of its
+/// monitor, so a `turn` puts his back to the wall even if he never has to drive.
+fn edge_facing(target_x: i32, size_w: i32, area: Rect) -> Facing {
+    if target_x + size_w / 2 < area.x + area.w / 2 {
+        Facing::Left
+    } else {
+        Facing::Right
+    }
+}
+
+/// Where a stopped activity leaves the window: back wholly on screen.
+fn rest_position(at: (i32, i32), size: (i32, i32), monitors: &[Rect]) -> (i32, i32) {
+    clamp_to_screen(at, size, monitors)
+}
+
 impl App {
     /// The frame of the active window, widened, while the user is at work: he stays out of it.
     /// Not known yet.
@@ -242,7 +265,14 @@ impl App {
             arrived: false,
             gait: Default::default(),
             dir: 0,
-            facing: Facing::Right,
+            facing: match (place, target) {
+                (Place::Edge, Some(t)) => areas
+                    .iter()
+                    .find(|a| a.contains_point((t.0 + size.0 / 2, t.1 + size.1 / 2)))
+                    .or(areas.first())
+                    .map_or(Facing::Right, |a| edge_facing(t.0, size.0, *a)),
+                _ => Facing::Right,
+            },
             body: Body::NEUTRAL,
             line,
         });
@@ -257,6 +287,16 @@ impl App {
             return;
         };
         log!("{} ended: {outcome:?}", run.id);
+        // An interrupted edge peek must not leave him partly off-screen.
+        if let (Some(x11), Some(robot)) = (&self.x11, self.robot.as_mut()) {
+            let size = robot.overlay.window.inner_size();
+            let size = (size.width as i32, size.height as i32);
+            let at = rest_position(robot.at, size, &x11.monitors());
+            if at != robot.at {
+                robot.at = at;
+                robot.overlay.move_to(at.0, at.1);
+            }
+        }
         if let Some(robot) = self.robot.as_mut() {
             robot.animator.set_activity_face(None);
             if robot.tilt != 0.0 {
@@ -353,6 +393,9 @@ impl App {
             return None;
         }
 
+        if beat.turn {
+            run.facing = flipped(run.facing);
+        }
         self.advance_moving(&mut run, now);
         run.facing = if run.travel.is_some() {
             facing_for(run.gait, run.dir, run.facing)
@@ -598,5 +641,26 @@ mod tests {
             let name = serde_json::to_value(p).unwrap();
             assert_eq!(place_named(name.as_str().unwrap()), Some(p));
         }
+    }
+
+    #[test]
+    fn turn_flips_facing() {
+        assert_eq!(flipped(Facing::Left), Facing::Right);
+        assert_eq!(flipped(Facing::Right), Facing::Left);
+    }
+
+    #[test]
+    fn edge_spots_face_the_nearer_wall() {
+        let area = Rect::new(0, 0, 1000, 600);
+        assert_eq!(edge_facing(0, 160, area), Facing::Left);
+        assert_eq!(edge_facing(840, 160, area), Facing::Right);
+    }
+
+    #[test]
+    fn a_stopped_activity_pulls_him_back_on_screen() {
+        let m = [Rect::new(0, 0, 1000, 600)];
+        assert_eq!(rest_position((900, 100), (160, 140), &m), (840, 100));
+        assert_eq!(rest_position((-100, 100), (160, 140), &m), (0, 100));
+        assert_eq!(rest_position((400, 100), (160, 140), &m), (400, 100));
     }
 }

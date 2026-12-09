@@ -63,6 +63,8 @@ pub enum Step {
     Wait {
         ms: u32,
     },
+    /// Instantly face the other way.
+    Turn,
     Repeat {
         times: u32,
         steps: Vec<Step>,
@@ -276,7 +278,7 @@ fn validate(steps: &[Step]) -> Result<(), String> {
                     return Err("body has a non-finite value".into());
                 }
             }
-            Step::Go { .. } | Step::Wait { .. } => {}
+            Step::Go { .. } | Step::Wait { .. } | Step::Turn => {}
         }
     }
     Ok(())
@@ -506,5 +508,12 @@ steps = [{ do = "random", of = [[{ do = "wait", ms = 1 }], [{ do = "go" }]] }]
         ] {
             assert!(cat.get(id).is_some(), "{id} is missing or was skipped");
         }
+    }
+
+    #[test]
+    fn turn_parses() {
+        let t: toml::Table = "[s]\nsteps = [{ do = \"turn\" }]".parse().unwrap();
+        let cat = Catalogue::parse(&t.to_string());
+        assert_eq!(cat.get("s").unwrap().steps, vec![Step::Turn]);
     }
 }
