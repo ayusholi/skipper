@@ -180,9 +180,15 @@ pub struct App {
     /// Flying over to tap the user about mail.
     visit: Option<nudge::Visit>,
     /// Where the pointer was seen, for a visit.
-    pointer: nudge::PointerWatch,
+    pointer: crate::watch::zone::PointerFeed,
     /// The last idle reading.
     last_idle: Duration,
+    /// The frame of the window the user is working in, when known.
+    active_rect: Option<Rect>,
+    /// When to look at the work zone again while an activity runs.
+    next_zone_check: Instant,
+    /// When to read the pointer next; None while it isn't followed.
+    next_poll: Option<Instant>,
     closing: Option<Closing>,
     brain: Brain,
     /// Icons showing beside the robot.
@@ -238,8 +244,11 @@ impl App {
             presence: Presence::default(),
             trip: None,
             visit: None,
-            pointer: nudge::PointerWatch::default(),
+            pointer: Default::default(),
             last_idle: Duration::ZERO,
+            active_rect: None,
+            next_zone_check: Instant::now(),
+            next_poll: None,
             closing: None,
             brain: Brain::new(link),
             badges: Vec::new(),
@@ -787,12 +796,19 @@ impl ApplicationHandler<UserEvent> for App {
         match event {
             UserEvent::Idle(idle) => {
                 self.last_idle = idle;
-                let pointer = self.x11.as_ref().and_then(|x| x.pointer()).map(|(p, _)| p);
+                self.pointer.set_input_idle(idle);
+                let pointer = self.x11.as_ref().and_then(|x| x.pointer());
                 self.pointer.saw(Instant::now(), pointer);
                 let reading = self.presence.reading(SystemTime::now(), idle);
                 self.brain.send(reading);
             }
-            UserEvent::Active(window) => self.tracker.focus(Instant::now(), window),
+            UserEvent::Active(window) => {
+                let now = Instant::now();
+                self.tracker.focus(now, window);
+                self.refresh_active();
+                // A running activity looks at the new zone on its next frame.
+                self.next_zone_check = now;
+            }
             UserEvent::Apps(scan) => self.on_scan(scan),
             UserEvent::Sleep => self.go_to_sleep(event_loop),
             UserEvent::Link(news) => self.on_link(event_loop, news),
@@ -869,6 +885,7 @@ impl ApplicationHandler<UserEvent> for App {
         let trip_wake = self.advance_trip(now);
         let visit_wake = self.advance_visit(event_loop, now);
         let hook_wake = self.check_hook(now);
+        let poll_wake = self.poll_pointer(now);
         let act_wake = self.advance_activity(event_loop, now);
         let fallback_wake = self.check_fallback(now);
         let closing_wake = self.check_closing(event_loop, now);
@@ -950,6 +967,7 @@ impl ApplicationHandler<UserEvent> for App {
             hook_wake,
             act_wake,
             fallback_wake,
+            poll_wake,
         ]
         .into_iter()
         .flatten()

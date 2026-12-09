@@ -10,14 +10,28 @@ use crate::act::player::{Player, Travel};
 use crate::act::script::Gait;
 use crate::render::animation::{Body, Facing};
 use crate::sound::Cue;
+use crate::watch::zone;
 use crate::window::flight::Flight;
-use crate::window::geometry::{Rect, clamp_nudge, clamp_to_screen, outward_dx};
+use crate::window::geometry::{Rect, clamp_nudge, clamp_to_screen, figure_rect, outward_dx};
 use crate::window::start_position;
 
 use super::{App, robot_area, seed};
 
 /// Frame length while performing (about 30 fps).
 const STEP: Duration = Duration::from_millis(33);
+/// The user counts as at work if there was input this recently.
+const ACTIVE: Duration = Duration::from_secs(120);
+/// The pointer isn't followed once the user has been away this long.
+const POLL_IDLE: Duration = Duration::from_secs(30);
+/// Pointer reading gaps: 10 Hz, and 30 Hz with the pointer near him.
+const POLL_SLOW: Duration = Duration::from_millis(100);
+const POLL_FAST: Duration = Duration::from_millis(33);
+/// "Near him": this far from his window, logical px.
+const NEAR: f32 = 200.0;
+/// How often the zone is looked at while an activity runs.
+const ZONE_CHECK: Duration = Duration::from_secs(1);
+/// Speed of a drive out of the zone is moot (he flies), but begin_travel wants one.
+const EVADE_SPEED: f32 = 300.0;
 /// The dev hook runs its activity this long after he's up.
 const HOOK_DELAY: Duration = Duration::from_secs(3);
 
@@ -39,6 +53,8 @@ pub(super) struct Running {
     facing: Facing,
     /// The body pose for the frame.
     pub(super) body: Body,
+    /// Flying out of the work zone: the script's own moves wait.
+    evading: bool,
     /// Said when the first face or arm step fires.
     line: Option<String>,
 }
@@ -188,9 +204,104 @@ fn rest_position(at: (i32, i32), size: (i32, i32), monitors: &[Rect]) -> (i32, i
 
 impl App {
     /// The frame of the active window, widened, while the user is at work: he stays out of it.
-    /// Not known yet.
     pub(super) fn work_zone(&self) -> Option<Rect> {
-        None
+        let (Some(x11), Some(robot)) = (&self.x11, &self.robot) else {
+            return None;
+        };
+        zone::work_zone(
+            self.active_rect,
+            robot_area(x11, robot),
+            self.last_idle < ACTIVE,
+        )
+    }
+
+    /// Read the active window's frame again. His own windows don't count: the last
+    /// other one stands.
+    pub(super) fn refresh_active(&mut self) {
+        let Some(x11) = &self.x11 else {
+            return;
+        };
+        let Some(win) = x11.active_window() else {
+            self.active_rect = None;
+            return;
+        };
+        let mine = self.robot.as_ref().map(|r| r.overlay.xid());
+        let input = self.input.as_ref().map(|i| i.overlay.xid());
+        if Some(win) == mine || Some(win) == input {
+            return;
+        }
+        self.active_rect = x11.frame_rect(win);
+    }
+
+    /// Read the pointer on its own schedule: 10 Hz while he's shown and the user is about,
+    /// 30 Hz with the pointer near him. Returns when to read next.
+    pub(super) fn poll_pointer(&mut self, now: Instant) -> Option<Instant> {
+        let (Some(x11), Some(robot)) = (&self.x11, &self.robot) else {
+            return None;
+        };
+        if self.hidden || self.last_idle > POLL_IDLE {
+            self.next_poll = None;
+            return None;
+        }
+        let due = *self.next_poll.get_or_insert(now);
+        if now < due {
+            return Some(due);
+        }
+        let reading = x11.pointer();
+        self.pointer.saw(now, reading);
+        let near = reading.is_some_and(|(p, _)| {
+            let r = robot.overlay.rect();
+            let (dx, dy) = (
+                (r.x - p.0).max(p.0 - (r.x + r.w)).max(0) as f32,
+                (r.y - p.1).max(p.1 - (r.y + r.h)).max(0) as f32,
+            );
+            dx.hypot(dy) < NEAR * self.scale()
+        });
+        let next = now + if near { POLL_FAST } else { POLL_SLOW };
+        self.next_poll = Some(next);
+        Some(next)
+    }
+
+    /// If the work zone now covers him, fly to an edge it leaves free and carry on. False
+    /// when there is nowhere to go and the activity has to end.
+    fn keep_out_of_zone(&mut self, run: &mut Running, now: Instant) -> bool {
+        if run.evading {
+            return true;
+        }
+        let zone = self.work_zone();
+        let (Some(x11), Some(robot)) = (&self.x11, &self.robot) else {
+            return true;
+        };
+        let scale = self.scale();
+        let window = robot.overlay.rect();
+        if !zone::must_leave(figure_rect(window, scale), zone) {
+            return true;
+        }
+        let areas = x11.work_areas();
+        let stage = Stage {
+            areas: &areas,
+            zone,
+            pointer: None,
+            home: robot.at,
+            at: robot.at,
+            size: (window.w, window.h),
+        };
+        let rng = &mut fastrand::Rng::with_seed(seed() ^ 0x51ed_270b_a5c3_9f17);
+        let Some(to) = resolve(Place::Edge, &stage, rng) else {
+            log!("the work zone covers him and no edge is free");
+            return false;
+        };
+        log!("{} left the work zone", run.id);
+        // A later `Go` must not head back in.
+        let hits = |p: (i32, i32)| {
+            zone.is_some_and(|z| z.intersects(&Rect::new(p.0, p.1, window.w, window.h)))
+        };
+        if run.target.is_none_or(hits) {
+            run.target = Some(to);
+        }
+        self.begin_travel(run, now, to, EVADE_SPEED * scale, run.gait, true);
+        run.evading = run.travel.is_some();
+        true
     }
 
     /// Run activity `id` at `place`. `from_brain`: the brain asked, so it is told how it ended.
@@ -202,6 +313,7 @@ impl App {
         from_brain: bool,
     ) {
         let now = Instant::now();
+        self.refresh_active();
         let skip = |app: &App, why: &str| {
             log!("not performing {id}: {why}");
             if from_brain && app.brain.online() {
@@ -235,7 +347,7 @@ impl App {
         let size = (size.width as i32, size.height as i32);
         let scale = robot.overlay.window.scale_factor();
         // The idle readings are 15 s apart: look again now.
-        self.pointer.saw(now, x11.pointer().map(|(p, _)| p));
+        self.pointer.saw(now, x11.pointer());
         let areas = x11.work_areas();
         let home = self
             .config
@@ -245,7 +357,7 @@ impl App {
         let stage = Stage {
             areas: &areas,
             zone: self.work_zone(),
-            pointer: self.pointer.known(now, self.last_idle),
+            pointer: self.pointer.fresh(now),
             home,
             at: robot.at,
             size,
@@ -279,6 +391,7 @@ impl App {
                 _ => Facing::Right,
             },
             body: Body::NEUTRAL,
+            evading: false,
             line,
         });
         if let Some(robot) = self.robot.as_mut() {
@@ -327,6 +440,15 @@ impl App {
         now: Instant,
     ) -> Option<Instant> {
         let mut run = self.running.take()?;
+        if now >= self.next_zone_check {
+            self.next_zone_check = now + ZONE_CHECK;
+            self.refresh_active();
+            if !self.keep_out_of_zone(&mut run, now) {
+                self.running = Some(run);
+                self.stop_activity(Outcome::Interrupted);
+                return None;
+            }
+        }
         let beat = run.player.step(now, std::mem::take(&mut run.arrived));
 
         if let Some(robot) = self.robot.as_mut() {
@@ -365,7 +487,7 @@ impl App {
                 ms,
                 gait,
                 offscreen,
-            }) => {
+            }) if !run.evading => {
                 let scale = self.scale();
                 if let (Some(x11), Some(robot)) = (&self.x11, &self.robot) {
                     let size = robot.overlay.window.inner_size();
@@ -386,7 +508,7 @@ impl App {
                     self.begin_travel(&mut run, now, to, px_per_s, gait, false);
                 }
             }
-            None if run.to_place && run.travel.is_some() => {
+            None if run.to_place && run.travel.is_some() && !run.evading => {
                 // The player gave up on the `Go`: stop where he is.
                 run.travel = None;
                 run.to_place = false;
@@ -523,6 +645,7 @@ impl App {
         self.set_tilt(tilt);
         if done {
             run.travel = None;
+            run.evading = false;
             run.arrived = true;
         }
     }

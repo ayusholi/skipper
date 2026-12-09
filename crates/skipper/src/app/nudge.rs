@@ -79,12 +79,12 @@ impl App {
         };
         let now = Instant::now();
         // The idle readings are 15 s apart: look again now.
-        self.pointer.saw(now, x11.pointer().map(|(p, _)| p));
+        self.pointer.saw(now, x11.pointer());
         let at = robot.at;
         let size = robot.overlay.window.inner_size();
         let size = (size.width as i32, size.height as i32);
         let scale = robot.overlay.window.scale_factor() as f32;
-        let pointer = self.pointer.known(now, self.last_idle);
+        let pointer = self.pointer.fresh(now);
         if pointer.is_none() {
             log!("pointer position unknown: nudging from the bottom of the screen");
         }
@@ -161,39 +161,8 @@ impl App {
     }
 }
 
-/// Unmoved this long while input is going on: the pointer is over a window
-/// XWayland can't see, so where it says the pointer is can't be trusted.
-const STALE: Duration = Duration::from_secs(30);
-/// Input within this long counts as going on.
-const BUSY: Duration = Duration::from_secs(5);
 /// Gap between the pointer and the tapping hand, logical px.
 const GAP: f32 = 8.0;
-
-/// Where the pointer was last seen, and when it last moved.
-#[derive(Default)]
-pub(super) struct PointerWatch {
-    at: Option<(i32, i32)>,
-    moved: Option<Instant>,
-}
-
-impl PointerWatch {
-    pub(super) fn saw(&mut self, now: Instant, at: Option<(i32, i32)>) {
-        if at != self.at {
-            self.at = at;
-            self.moved = Some(now);
-        }
-    }
-
-    /// The pointer, if where it seems to be can be believed. `idle`: time since
-    /// the last key press or mouse move.
-    pub(super) fn known(&self, now: Instant, idle: Duration) -> Option<(i32, i32)> {
-        let still = now.saturating_duration_since(self.moved?);
-        if idle < BUSY && still >= STALE {
-            return None;
-        }
-        self.at
-    }
-}
 
 /// Where the robot window goes to tap the user, and which arm taps. Beside the
 /// pointer if it's known (to its right, else its left); otherwise the bottom
@@ -249,22 +218,6 @@ mod tests {
         assert!(speak_on_arrival(true, false));
         assert!(!speak_on_arrival(false, false), "mail already told");
         assert!(!speak_on_arrival(true, true), "a reminder is showing");
-    }
-
-    #[test]
-    fn stale_pointer_is_unknown() {
-        let t0 = Instant::now();
-        let s = Duration::from_secs;
-        let mut w = PointerWatch::default();
-        assert_eq!(w.known(t0, Duration::ZERO), None);
-        w.saw(t0, Some((500, 500)));
-        assert_eq!(w.known(t0 + s(10), Duration::ZERO), Some((500, 500)));
-        w.saw(t0 + s(31), Some((500, 500)));
-        assert_eq!(w.known(t0 + s(31), s(1)), None);
-        // Idle and still: the pointer is where it was left.
-        assert_eq!(w.known(t0 + s(31), s(20)), Some((500, 500)));
-        w.saw(t0 + s(32), Some((600, 500)));
-        assert_eq!(w.known(t0 + s(32), Duration::ZERO), Some((600, 500)));
     }
 
     #[test]
