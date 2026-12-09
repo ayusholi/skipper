@@ -64,6 +64,7 @@ pub struct FrameKey {
     blend: u8,
     mouth: i32,
     frame: u8,
+    crackle: u8,
     /// Side, out ×20, shoulder and elbow in whole degrees, grip ×10.
     arm: Option<(Side, i32, i32, i32, i32)>,
 }
@@ -72,7 +73,15 @@ pub struct FrameKey {
 const BLEND_STEPS: f32 = 8.0;
 
 /// Everything about a frame except its vertical bob (the blit handles that).
-type SpriteKey = (i32, (i32, i32), i32, (Expression, Expression, u8), i32, u8);
+type SpriteKey = (
+    i32,
+    (i32, i32),
+    i32,
+    (Expression, Expression, u8),
+    i32,
+    u8,
+    u8,
+);
 
 impl FrameKey {
     fn sprite(self) -> SpriteKey {
@@ -83,6 +92,7 @@ impl FrameKey {
             (self.expression, self.from, self.blend),
             self.mouth,
             self.frame,
+            self.crackle,
         )
     }
 }
@@ -123,6 +133,7 @@ impl RobotRenderer {
             blend,
             mouth: q(pose.mouth, 10.0),
             frame: pose.frame,
+            crackle: pose.crackle,
             arm: pose.arm.map(|a| {
                 (
                     a.side,
@@ -149,6 +160,7 @@ impl RobotRenderer {
             blend: key.blend as f32 / BLEND_STEPS,
             mouth: key.mouth as f32 / 10.0,
             frame: key.frame,
+            crackle: key.crackle,
             arm: key.arm.map(|(side, out, shoulder, elbow, grip)| ArmPose {
                 side,
                 out: out as f32 / 20.0,
@@ -233,7 +245,7 @@ fn shift_rows(src: &Pixmap, dst: &mut Pixmap, dy: i32) {
 }
 
 fn draw_figure(pm: &mut Pixmap, pose: &Pose, ts: Transform) {
-    draw_body(pm, pose.tread, ts);
+    draw_body(pm, pose.tread, pose.crackle, ts);
     // Head, antenna and face hang on the springy neck.
     let head_ts = ts.pre_translate(pose.head.0, pose.head.1);
     let antenna = Antenna::of(pose.from).mix(Antenna::of(pose.expression), pose.blend);
@@ -246,7 +258,7 @@ fn draw_figure(pm: &mut Pixmap, pose: &Pose, ts: Transform) {
     }
 }
 
-fn draw_body(pm: &mut Pixmap, tread: f32, ts: Transform) {
+fn draw_body(pm: &mut Pixmap, tread: f32, crackle: u8, ts: Transform) {
     // Torso: a sturdy little box, nearly as wide as the face screen, in old yellow paint.
     let torso = rrect(29.0, 88.0, 62.0, 24.0, 10.0);
     fill(pm, &torso, vgrad(88.0, 112.0, PAINT, PAINT_SHADE), ts);
@@ -310,7 +322,7 @@ fn draw_body(pm: &mut Pixmap, tread: f32, ts: Transform) {
         dot(pm, x - 0.3, y - 0.3, 0.6, BARE, ts);
     }
     // Rust blooming along the bottom of the paint.
-    for (x, y, r) in [(33.0, 101.0, 3.0), (57.0, 102.8, 2.2), (90.0, 100.0, 2.8)] {
+    for (x, y, r) in [(33.0, 101.0, 3.0), (51.0, 104.5, 2.2), (90.0, 100.0, 2.8)] {
         dot(pm, x, y, r, with_alpha(RUST, 0.6), ts);
         dot(
             pm,
@@ -327,6 +339,7 @@ fn draw_body(pm: &mut Pixmap, tread: f32, ts: Transform) {
         fill(pm, &port, solid(STEEL_SHADOW), ts);
         stroke(pm, &port, OUTLINE, 1.4, ts);
     }
+    draw_grille(pm, crackle, ts);
     // Status LED.
     dot(pm, 78.0, 98.5, 2.4, AMBER, ts);
     if let Some(p) = PathBuilder::from_circle(78.0, 98.5, 2.4) {
@@ -337,6 +350,67 @@ fn draw_body(pm: &mut Pixmap, tread: f32, ts: Transform) {
     let neck = rrect(50.0, 84.0, 20.0, 7.0, 2.0);
     fill(pm, &neck, solid(STEEL_SHADOW), ts);
     stroke(pm, &neck, OUTLINE, 1.6, ts);
+}
+
+/// Where the speaker grille sits on the chest (old-box coords), and its radius.
+const GRILLE: (f32, f32, f32) = (60.0, 99.0, 6.0);
+
+/// The round speaker grille: four slots, a dent across it, and, while it's
+/// crackling, a few sparks around the rim (a different arrangement per frame).
+fn draw_grille(pm: &mut Pixmap, crackle: u8, ts: Transform) {
+    let (cx, cy, r) = GRILLE;
+    dot(pm, cx, cy, r, STEEL_SHADOW, ts);
+    for i in 0..4 {
+        let dy = -3.6 + i as f32 * 2.4;
+        let half = (r * r - (dy * dy + 1.0)).max(0.0).sqrt() - 0.8;
+        stroke(
+            pm,
+            &line(cx - half, cy + dy, cx + half, cy + dy),
+            with_alpha(OUTLINE, 0.85),
+            1.0,
+            ts,
+        );
+    }
+    if let Some(p) = PathBuilder::from_circle(cx, cy, r) {
+        stroke(pm, &p, OUTLINE, 1.4, ts);
+    }
+    // The dent: a bright edge and a dark one, slanting across the slots.
+    stroke(
+        pm,
+        &line(cx - 5.2, cy + 2.6, cx + 5.0, cy - 2.4),
+        with_alpha(BARE, 0.9),
+        0.9,
+        ts,
+    );
+    stroke(
+        pm,
+        &line(cx - 5.0, cy + 3.5, cx + 5.2, cy - 1.5),
+        with_alpha(OUTLINE, 0.9),
+        0.9,
+        ts,
+    );
+    // Sparks: short ticks pointing away from the grille.
+    let ticks: &[(f32, f32)] = match crackle {
+        1 => &[(-60.0, 9.0), (-160.0, 9.0), (15.0, 8.5)],
+        2 => &[(-20.0, 9.0), (-110.0, 9.5), (175.0, 8.5)],
+        3 => &[(-85.0, 9.5), (-140.0, 9.0), (-5.0, 9.0)],
+        _ => &[],
+    };
+    for (deg, from) in ticks {
+        let (sin, cos) = deg.to_radians().sin_cos();
+        stroke(
+            pm,
+            &line(
+                cx + cos * from,
+                cy + sin * from,
+                cx + cos * (from + 3.0),
+                cy + sin * (from + 3.0),
+            ),
+            BOLT,
+            1.3,
+            ts,
+        );
+    }
 }
 
 /// Rubber tread band along the bottom; cleats scroll with horizontal travel.
@@ -886,10 +960,65 @@ mod tests {
     }
 
     #[test]
+    fn crackle_frames_draw_sparks_and_differ() {
+        let quiet = render(Pose::rest());
+        let sparked: Vec<Pixmap> = (1..=3)
+            .map(|c| {
+                render(Pose {
+                    crackle: c,
+                    ..Pose::rest()
+                })
+            })
+            .collect();
+        for (i, a) in sparked.iter().enumerate() {
+            assert_ne!(a.data(), quiet.data(), "frame {}", i + 1);
+            for b in &sparked[i + 1..] {
+                assert_ne!(a.data(), b.data());
+            }
+        }
+        let r = RobotRenderer::new(1.0);
+        assert_ne!(
+            r.key(&Pose::rest()),
+            r.key(&Pose {
+                crackle: 2,
+                ..Pose::rest()
+            })
+        );
+    }
+
+    /// Dev aid: `SKIPPER_PREVIEW=/tmp/x.png cargo test crackle_sheet -- --ignored`
+    #[test]
+    #[ignore]
+    fn crackle_sheet() {
+        let path = std::env::var("SKIPPER_PREVIEW").expect("set SKIPPER_PREVIEW");
+        let mut sheet = Pixmap::new(4 * 320, 280).unwrap();
+        for c in 0..4u8 {
+            let mut pm = Pixmap::new(320, 280).unwrap();
+            draw_robot(
+                &mut pm,
+                &Pose {
+                    crackle: c,
+                    ..Pose::rest()
+                },
+                2.0,
+            );
+            sheet.draw_pixmap(
+                c as i32 * 320,
+                0,
+                pm.as_ref(),
+                &tiny_skia::PixmapPaint::default(),
+                Transform::identity(),
+                None,
+            );
+        }
+        sheet.save_png(path).unwrap();
+    }
+
+    #[test]
     fn body_is_painted_yellow() {
         let pm = render_at_1(Pose::rest());
-        // Torso centre: old-box (60, 100) plus the inset.
-        let p = pm.pixel(80, 120).unwrap();
+        // Torso, clear of the grille, vents and tread: old-box (45, 101) plus the inset.
+        let p = pm.pixel(65, 121).unwrap();
         assert!(
             p.red() as i32 > p.blue() as i32 + 60,
             "torso should be yellow, got {p:?}"

@@ -29,6 +29,8 @@ pub struct Pose {
     pub frame: u8,
     /// The arm, while one is out.
     pub arm: Option<ArmPose>,
+    /// The broken voice box: 0 is a quiet grille, 1..=3 are spark frames.
+    pub crackle: u8,
 }
 
 /// What the dot-matrix face screen shows: a mood, talking, or a system event.
@@ -117,6 +119,7 @@ impl Pose {
             mouth: 0.0,
             frame: 0,
             arm: None,
+            crackle: 0,
         }
     }
 }
@@ -149,6 +152,12 @@ const HOP_S: f32 = 0.4;
 const SHAKE_PX: f32 = 1.5;
 const SHAKE_HZ: f32 = 9.0;
 const SHAKE_FOR_S: f32 = 0.8;
+/// The voice box sparks for this long when a talk starts, a new frame every `SPARK_STEP_MS`.
+const SPARK_FOR_MS: u128 = 600;
+const SPARK_STEP_MS: u128 = 90;
+/// After that it flickers once in a while, for `FLICKER_MS` at a time.
+const FLICKER_GAP_MS: std::ops::RangeInclusive<u64> = 1100..=1700;
+const FLICKER_MS: u64 = 60;
 
 /// Idle animation clock: breathing bob plus randomised blinking.
 pub struct Animator {
@@ -160,6 +169,8 @@ pub struct Animator {
     double_pending: bool,
     /// Talking from .0 until .1.
     talking: Option<(Instant, Instant)>,
+    /// The next one-frame spark while talking, and the spark frame to show then.
+    flicker: (Instant, u8),
     /// A timed reaction: expression, start, end.
     reaction: Option<(Expression, Instant, Instant)>,
     /// The lasting mood underneath talking and reactions, and when it was set.
@@ -183,6 +194,7 @@ impl Animator {
             next_blink,
             double_pending: false,
             talking: None,
+            flicker: (start, 1),
             reaction: None,
             mood: (Expression::Idle, start),
             shown: Expression::Idle,
@@ -221,6 +233,7 @@ impl Animator {
             (_, Some((e, _, _))) => (e, 0.0),
             _ => (self.mood.0, 0.0),
         };
+        let crackle = self.crackle(now);
         if expression != self.shown {
             self.from = self.shown;
             self.shown = expression;
@@ -263,8 +276,33 @@ impl Animator {
             mouth,
             frame,
             arm: self.arm(now),
+            crackle,
             ..Pose::rest()
         }
+    }
+
+    /// The voice box: sparks for the first moments of a talk, then a one-frame
+    /// flicker every second or so. Quiet when not talking.
+    fn crackle(&mut self, now: Instant) -> u8 {
+        let Some((from, until)) = self.talking.filter(|(_, until)| now < *until) else {
+            return 0;
+        };
+        let _ = until;
+        let ms = now.saturating_duration_since(from).as_millis();
+        if ms < SPARK_FOR_MS {
+            return 1 + (ms / SPARK_STEP_MS % 3) as u8;
+        }
+        let (at, frame) = self.flicker;
+        if now < at {
+            return 0;
+        }
+        if now < at + Duration::from_millis(FLICKER_MS) {
+            return frame;
+        }
+        // Missed or finished: line up the next one.
+        let gap = self.rng.u64(FLICKER_GAP_MS);
+        self.flicker = (now + Duration::from_millis(gap), 1 + self.rng.u8(0..3));
+        0
     }
 
     /// The running move's arm; forgets the move once it's over.
@@ -305,6 +343,11 @@ impl Animator {
     /// Flap the mouth for `duration` from `now`.
     pub fn talk(&mut self, now: Instant, duration: Duration) {
         self.talking = Some((now, now + duration));
+        let gap = self.rng.u64(FLICKER_GAP_MS);
+        self.flicker = (
+            now + Duration::from_millis(SPARK_FOR_MS as u64 + gap),
+            1 + self.rng.u8(0..3),
+        );
     }
 
     /// Stop talking immediately.
@@ -603,6 +646,30 @@ mod motion_tests {
 #[cfg(test)]
 mod talk_tests {
     use super::*;
+
+    #[test]
+    fn grille_crackles_when_talk_starts() {
+        let t0 = Instant::now();
+        let mut a = Animator::new(t0, 5);
+        for i in 0..150 {
+            assert_eq!(a.pose(t0 + Duration::from_millis(i * 33)).crackle, 0);
+        }
+        let now = t0 + Duration::from_secs(5);
+        a.talk(now, Duration::from_secs(2));
+        let c = a.pose(now + Duration::from_millis(100)).crackle;
+        assert!((1..=3).contains(&c), "{c}");
+        let frames: std::collections::HashSet<u8> = (0..6)
+            .map(|i| a.pose(now + Duration::from_millis(i * 90)).crackle)
+            .collect();
+        assert_eq!(frames.len(), 3, "all three spark frames show");
+        // Later: mostly quiet, with at most a brief flicker now and then.
+        let later: Vec<u8> = (0..60)
+            .map(|i| a.pose(now + Duration::from_millis(700 + i * 20)).crackle)
+            .collect();
+        assert!(later.iter().all(|c| *c <= 3));
+        assert!(later.iter().filter(|c| **c == 0).count() >= 50, "{later:?}");
+        assert_eq!(a.pose(now + Duration::from_secs(3)).crackle, 0, "talk over");
+    }
 
     #[test]
     fn talking_flaps_mouth_then_returns_to_smug() {

@@ -210,6 +210,8 @@ pub enum SoundName {
     Trill,
     Sleepy,
     Whoosh,
+    Static,
+    Boing,
 }
 
 /// A small badge by the robot. One of each kind at most.

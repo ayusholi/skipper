@@ -480,6 +480,8 @@ impl App {
                 SoundName::Trill => Sound::Trill,
                 SoundName::Sleepy => Sound::Sleepy,
                 SoundName::Whoosh => Sound::Whoosh,
+                SoundName::Static => Sound::Static,
+                SoundName::Boing => Sound::Boing,
             });
         }
     }

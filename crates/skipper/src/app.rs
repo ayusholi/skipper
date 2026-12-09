@@ -653,6 +653,10 @@ impl App {
             item: None,
             cursor: (0.0, 0.0),
         });
+        if talk {
+            // The broken voice box. `beep` keeps it quiet in quiet hours and when muted.
+            self.beep(Cue::Own(crate::sound::Sound::Static));
+        }
         Ok(())
     }
 

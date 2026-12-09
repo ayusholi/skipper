@@ -23,10 +23,14 @@ pub enum Sound {
     Sleepy,
     /// Air rushing past: filtered noise that swells and fades.
     Whoosh,
+    /// The broken voice box: bursts of band-passed noise with two dropouts.
+    Static,
+    /// A pitch-bent blip, for jumps.
+    Boing,
 }
 
 impl Sound {
-    pub const ALL: [Sound; 8] = [
+    pub const ALL: [Sound; 10] = [
         Sound::Chirp,
         Sound::Rise,
         Sound::Fall,
@@ -35,6 +39,8 @@ impl Sound {
         Sound::Trill,
         Sound::Sleepy,
         Sound::Whoosh,
+        Sound::Static,
+        Sound::Boing,
     ];
 }
 
@@ -151,7 +157,18 @@ fn notes(sound: Sound) -> Vec<Note> {
             ..note(0.0, 0.58, 700.0, 260.0, Sine, 0.8)
         }],
         // Not made of notes: see `whoosh`.
-        Sound::Whoosh => Vec::new(),
+        Sound::Whoosh | Sound::Static => Vec::new(),
+        // Springs out low, bends up, then sags.
+        Sound::Boing => vec![
+            Note {
+                vibrato: (22.0, 0.05),
+                ..note(0.0, 0.1, 260.0, 780.0, Sine, 0.85)
+            },
+            Note {
+                vibrato: (22.0, 0.05),
+                ..note(0.09, 0.16, 780.0, 330.0, Sine, 0.8)
+            },
+        ],
     }
 }
 
@@ -159,6 +176,9 @@ fn notes(sound: Sound) -> Vec<Note> {
 pub fn render(sound: Sound, volume: f32) -> Vec<f32> {
     if sound == Sound::Whoosh {
         return whoosh().into_iter().map(|s| s * volume).collect();
+    }
+    if sound == Sound::Static {
+        return crackle().into_iter().map(|s| s * volume).collect();
     }
     let notes = notes(sound);
     let index = |seconds: f32| (seconds * SAMPLE_RATE as f32).round() as usize;
@@ -194,6 +214,46 @@ fn whoosh() -> Vec<f32> {
             let high = noise - low - 0.6 * band;
             band += f * high;
             low * swell * swell
+        })
+        .collect();
+    let loudest = out.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+    if loudest > 0.0 {
+        out.iter_mut().for_each(|s| *s *= PEAK / loudest);
+    }
+    out
+}
+
+/// Band-passed noise in short bursts, with two dropouts where the speaker cuts out.
+fn crackle() -> Vec<f32> {
+    const SECONDS: f32 = 0.35;
+    const PEAK: f32 = 0.6;
+    /// Silent stretches, in seconds, each a little over a burst long.
+    const DROPOUTS: [(f32, f32); 2] = [(0.115, 0.15), (0.245, 0.275)];
+    let rate = SAMPLE_RATE as f32;
+    let len = (SECONDS * rate) as usize;
+    let mut rng = fastrand::Rng::with_seed(11);
+    let (mut low, mut band) = (0.0f32, 0.0f32);
+    let f = 2.0 * (PI * 1400.0 / rate).sin();
+    let mut gain = 0.0f32;
+    let mut out: Vec<f32> = (0..len)
+        .map(|i| {
+            let t = i as f32 / rate;
+            // A new random burst level every ~12 ms.
+            if i % 576 == 0 {
+                gain = 0.4 + 0.6 * rng.f32();
+            }
+            let noise = rng.f32() * 2.0 - 1.0;
+            low += f * band;
+            let high = noise - low - 0.25 * band;
+            band += f * high;
+            // Cut out and back in over a few ms, so the edges don't click.
+            let open = DROPOUTS.iter().fold(1.0f32, |g, (a, b)| {
+                g.min(((t - a).abs().min((t - b).abs()) / 0.004).min(1.0))
+                    .min(if t >= *a && t < *b { 0.0 } else { 1.0 })
+            });
+            // Fade in and out so the ends don't click.
+            let edge = (t / 0.01).min(((SECONDS - t) / 0.02).min(1.0)).min(1.0);
+            band * gain * edge * open
         })
         .collect();
     let loudest = out.iter().fold(0.0f32, |m, s| m.max(s.abs()));
@@ -242,6 +302,18 @@ mod tests {
         for s in Sound::ALL {
             let secs = render(s, 1.0).len() as f32 / SAMPLE_RATE as f32;
             assert!(secs > 0.1 && secs < 0.6, "{s:?}: {secs}");
+        }
+    }
+
+    #[test]
+    fn static_and_boing_render_short_and_in_range() {
+        for s in [Sound::Static, Sound::Boing] {
+            let samples = render(s, 0.5);
+            assert!(!samples.is_empty(), "{s:?}");
+            let secs = samples.len() as f32 / SAMPLE_RATE as f32;
+            assert!(secs < 0.5, "{s:?}: {secs}");
+            let peak = samples.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+            assert!(peak > 0.0 && peak <= 0.5, "{s:?}: {peak}");
         }
     }
 
