@@ -131,6 +131,7 @@ fn main() {
         proxy
             .send_event(match change {
                 Change::Active(window) => app::UserEvent::Active(window),
+                Change::Moved => app::UserEvent::ActiveMoved,
                 Change::Fullscreen(on) => app::UserEvent::Fullscreen(on),
             })
             .is_ok()

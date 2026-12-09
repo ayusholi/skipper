@@ -74,6 +74,8 @@ pub enum UserEvent {
     Tray(tray::Action),
     /// The keyboard moved to another window.
     Active(Option<u32>),
+    /// The active window moved or was resized.
+    ActiveMoved,
     /// A fresh look at the open apps.
     Apps(Scan),
     /// `skipper --sleep` was run.
@@ -191,8 +193,8 @@ pub struct App {
     active_rect: Option<Rect>,
     /// When to look at the work zone again while an activity runs.
     next_zone_check: Instant,
-    /// The zone he last backed out of, or found nothing to back out of, while idle.
-    idle_zone: Option<Rect>,
+    /// The zone inputs last dealt with by the idle back-out.
+    idle_seen: Option<(Option<Rect>, bool)>,
     /// When to read the pointer next; None while it isn't followed.
     next_poll: Option<Instant>,
     /// Quick reactions to the pointer, clicks and the user's comings and goings.
@@ -268,7 +270,7 @@ impl App {
             last_idle: Duration::ZERO,
             active_rect: None,
             next_zone_check: Instant::now(),
-            idle_zone: None,
+            idle_seen: None,
             next_poll: None,
             reflexes: crate::act::reflex::Reflexes::new(seed()),
             reflex_move: None,
@@ -867,6 +869,12 @@ impl ApplicationHandler<UserEvent> for App {
                 // A running activity looks at the new zone on its next frame.
                 self.next_zone_check = now;
             }
+            UserEvent::ActiveMoved => {
+                let now = Instant::now();
+                self.refresh_active();
+                self.keep_clear_when_idle(now);
+                self.next_zone_check = now;
+            }
             UserEvent::Apps(scan) => self.on_scan(scan),
             UserEvent::Sleep => self.go_to_sleep(event_loop),
             UserEvent::Link(news) => self.on_link(event_loop, news),
@@ -953,6 +961,7 @@ impl ApplicationHandler<UserEvent> for App {
             self.release_after_move(event_loop);
         }
         let act_wake = self.advance_activity(event_loop, now);
+        self.keep_clear_when_idle(now);
         let fallback_wake = self.check_fallback(now);
         let closing_wake = self.check_closing(event_loop, now);
         // The thruster burns whenever any flight is on: an activity's, a reflex's, a

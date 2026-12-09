@@ -71,9 +71,9 @@ pub(super) enum Moving {
         started: Instant,
         px_per_s: f32,
     },
-    /// The flight, and for a flight round the work zone the second leg, which starts when
-    /// the first one ends.
-    Fly(Flight, Option<Flight>),
+    /// The legs of a flight, in order, never none: one straight, more when it goes round the
+    /// work zone. Leg `i` starts when leg `i - 1` ends.
+    Fly(Vec<Flight>),
 }
 
 impl Running {
@@ -132,12 +132,38 @@ struct ZoneExit {
     edge: Option<(i32, i32)>,
 }
 
-/// With something of his own running, the zone is that thing's business, not the idle backing out.
-fn idle_response(busy: bool, response: ZoneResponse) -> ZoneResponse {
-    if busy {
-        ZoneResponse::Nothing
-    } else {
-        response
+/// What the work zone is made from: the active window's frame, and whether the user is at work.
+type ZoneInputs = (Option<Rect>, bool);
+
+/// What the idle back-out does this frame.
+#[derive(Debug, PartialEq, Eq)]
+enum IdleStep {
+    /// Busy, or this zone was already dealt with: look again later.
+    Wait,
+    /// The zone is new but doesn't cover him.
+    Settled,
+    /// Back out to here.
+    Out((i32, i32)),
+    /// Covered with no free edge.
+    NoEdge,
+}
+
+/// The idle back-out: decided once per zone, and only while nothing of his own runs (an
+/// activity has `keep_out_of_zone`). `seen`: the zone last dealt with.
+fn idle_step(
+    busy: bool,
+    inputs: ZoneInputs,
+    seen: Option<ZoneInputs>,
+    covered: bool,
+    edge: Option<(i32, i32)>,
+) -> IdleStep {
+    if busy || seen == Some(inputs) {
+        return IdleStep::Wait;
+    }
+    match zone_response(covered, edge) {
+        ZoneResponse::Nothing => IdleStep::Settled,
+        ZoneResponse::Fly(to) => IdleStep::Out(to),
+        ZoneResponse::Stay => IdleStep::NoEdge,
     }
 }
 
@@ -230,14 +256,20 @@ pub(super) fn moving_for(
             started: now,
             px_per_s,
         }),
-        Route::Fly { to, via: None } => Some(Moving::Fly(
-            Flight::staying(now, at, to, Duration::ZERO),
-            None,
-        )),
-        Route::Fly { to, via: Some(via) } => Some(Moving::Fly(
-            Flight::staying(now, at, via, Duration::ZERO),
-            Some(Flight::staying(now + LEG, via, to, Duration::ZERO)),
-        )),
+        Route::Fly { to, via } => {
+            let mut from = at;
+            let legs = via
+                .into_iter()
+                .chain([to])
+                .zip(0u32..)
+                .map(|(next, i)| {
+                    let leg = Flight::staying(now + LEG * i, from, next, Duration::ZERO);
+                    from = next;
+                    leg
+                })
+                .collect();
+            Some(Moving::Fly(legs))
+        }
     }
 }
 
@@ -253,21 +285,15 @@ pub(super) fn travel_at(moving: &Moving, now: Instant) -> ((i32, i32), f32, bool
             let (at, done) = drive_at(*from, *to, *started, now, *px_per_s);
             (at, 0.0, done)
         }
-        Moving::Fly(flight, second) => {
-            let frame = flight.frame(now);
-            // No stay: past the outward leg that leg is over.
-            if frame.phase == Phase::Out {
-                return (frame.at, frame.tilt, false);
+        Moving::Fly(legs) => {
+            // No stay: past a leg's outward run that leg is over.
+            for leg in legs {
+                let frame = leg.frame(now);
+                if frame.phase == Phase::Out {
+                    return (frame.at, frame.tilt, false);
+                }
             }
-            let Some(second) = second else {
-                return (flight.target, 0.0, true);
-            };
-            let frame = second.frame(now);
-            if frame.phase == Phase::Out {
-                (frame.at, frame.tilt, false)
-            } else {
-                (second.target, 0.0, true)
-            }
+            (legs.last().map_or((0, 0), |l| l.target), 0.0, true)
         }
     }
 }
@@ -419,8 +445,16 @@ impl App {
         })
     }
 
+    /// What the work zone is made from, cheap to read: the active window's frame, and
+    /// whether the user is at work.
+    fn zone_inputs(&self) -> ZoneInputs {
+        (self.active_rect, self.last_idle < ACTIVE)
+    }
+
     /// When nothing of his own is running and the work window lands on him, back out to a
-    /// free edge. Once per change of zone; with no edge free he stays and says so once.
+    /// free edge. Once per change of zone, and looked at again each frame so a zone that
+    /// came while he was busy is dealt with when he is free. With no edge free he stays and
+    /// says so once.
     pub(super) fn keep_clear_when_idle(&mut self, now: Instant) {
         let busy = self.running.is_some()
             || self.reflex_move.is_some()
@@ -429,18 +463,17 @@ impl App {
             || self.hidden
             || self.waking(now)
             || self.sleeping();
-        if busy {
+        let inputs = self.zone_inputs();
+        // The cheap gate: no X round trip unless there is something to decide.
+        if idle_step(busy, inputs, self.idle_seen, false, None) == IdleStep::Wait {
             return;
         }
         let Some(exit) = self.zone_exit() else {
             return;
         };
-        if exit.zone == self.idle_zone {
-            return;
-        }
-        self.idle_zone = exit.zone;
-        match idle_response(false, zone_response(exit.trips, exit.edge)) {
-            ZoneResponse::Fly(to) => {
+        self.idle_seen = Some(inputs);
+        match idle_step(busy, inputs, None, exit.trips, exit.edge) {
+            IdleStep::Out(to) => {
                 log!("the work window is on him: he backs out");
                 self.run_to(
                     now,
@@ -450,8 +483,8 @@ impl App {
                     false,
                 );
             }
-            ZoneResponse::Stay => log!("the work zone covers him and no edge is free: staying put"),
-            ZoneResponse::Nothing => {}
+            IdleStep::NoEdge => log!("the work zone covers him and no edge is free: staying put"),
+            IdleStep::Wait | IdleStep::Settled => {}
         }
     }
 
@@ -882,37 +915,78 @@ mod tests {
         let covered = zone::must_leave(Rect::new(1760, 940, 160, 140), Some(zone));
         assert!(covered);
         let edge = resolve(Place::Edge, &stage, &mut fastrand::Rng::with_seed(3));
-        let ZoneResponse::Fly(to) = idle_response(false, zone_response(covered, edge)) else {
+        let IdleStep::Out(to) = idle_step(false, INPUTS, None, covered, edge) else {
             panic!("he backs out");
         };
         assert!(!zone.intersects(&Rect::new(to.0, to.1, 160, 140)));
-        // An activity running: that is keep_out_of_zone's business.
-        assert_eq!(
-            idle_response(true, zone_response(covered, edge)),
-            ZoneResponse::Nothing
-        );
         // No free edge: stay.
         assert_eq!(
-            idle_response(false, zone_response(covered, None)),
-            ZoneResponse::Stay
+            idle_step(false, INPUTS, None, covered, None),
+            IdleStep::NoEdge
+        );
+        // A zone that misses him settles.
+        assert_eq!(
+            idle_step(false, INPUTS, None, false, edge),
+            IdleStep::Settled
+        );
+    }
+
+    const INPUTS: ZoneInputs = (
+        Some(Rect {
+            x: 0,
+            y: 0,
+            w: 1,
+            h: 1,
+        }),
+        true,
+    );
+
+    #[test]
+    fn busy_waits() {
+        assert_eq!(
+            idle_step(true, INPUTS, None, true, Some((0, 0))),
+            IdleStep::Wait
         );
     }
 
     #[test]
-    fn a_flight_round_the_zone_flies_two_legs() {
+    fn backs_out_after_busy_ends() {
+        let edge = Some((5, 6));
+        // The zone came while he was busy: nothing recorded, so once free he goes.
+        assert_eq!(idle_step(true, INPUTS, None, true, edge), IdleStep::Wait);
+        assert_eq!(
+            idle_step(false, INPUTS, None, true, edge),
+            IdleStep::Out((5, 6))
+        );
+    }
+
+    #[test]
+    fn no_repeat_for_same_zone() {
+        assert_eq!(
+            idle_step(false, INPUTS, Some(INPUTS), true, Some((5, 6))),
+            IdleStep::Wait
+        );
+        let moved = (Some(Rect::new(1, 1, 1, 1)), true);
+        assert_eq!(
+            idle_step(false, moved, Some(INPUTS), true, Some((5, 6))),
+            IdleStep::Out((5, 6))
+        );
+    }
+
+    #[test]
+    fn a_flight_round_the_zone_flies_every_leg() {
         let t0 = Instant::now();
         let route = Route::Fly {
             to: (1000, 100),
-            via: Some((500, 0)),
+            via: vec![(0, 0), (500, 0)],
         };
         let m = moving_for(route, (0, 900), t0, 100.0).unwrap();
-        assert!(matches!(m, Moving::Fly(..)));
-        assert!(!travel_at(&m, t0 + LEG / 2).2);
-        // Past the first leg: on the way on, not arrived.
-        let (at, _, done) = travel_at(&m, t0 + LEG + LEG / 2);
-        assert!(!done);
-        assert!(at.0 > 500, "past the waypoint {at:?}");
-        let (at, _, done) = travel_at(&m, t0 + LEG * 2 + Duration::from_millis(10));
+        assert!(matches!(&m, Moving::Fly(legs) if legs.len() == 3));
+        for leg in 0..3 {
+            let (_, _, done) = travel_at(&m, t0 + LEG * leg + LEG / 2);
+            assert!(!done, "leg {leg}");
+        }
+        let (at, _, done) = travel_at(&m, t0 + LEG * 3 + Duration::from_millis(10));
         assert!(done);
         assert_eq!(at, (1000, 100));
     }

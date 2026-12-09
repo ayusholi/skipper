@@ -4,6 +4,7 @@
 //! Under Wayland only X11 (XWayland) windows are visible here.
 
 use std::error::Error;
+use std::time::{Duration, Instant};
 
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
@@ -24,6 +25,8 @@ x11rb::atom_manager! {
 pub enum Change {
     /// The keyboard moved. None: to nothing X11 can see.
     Active(Option<u32>),
+    /// The active window moved or was resized, and has been still for a moment.
+    Moved,
     Fullscreen(bool),
 }
 
@@ -60,7 +63,11 @@ fn watch(mut send: impl FnMut(Change) -> bool) -> Result<(), Box<dyn Error>> {
             }
             // Listen before reading the state, so no change slips between the two.
             if active != x11rb::NONE {
-                listen(&conn, active, EventMask::PROPERTY_CHANGE)?;
+                listen(
+                    &conn,
+                    active,
+                    EventMask::PROPERTY_CHANGE | EventMask::STRUCTURE_NOTIFY,
+                )?;
             }
             watched = active;
             if !send(Change::Active((active != x11rb::NONE).then_some(active))) {
@@ -77,14 +84,64 @@ fn watch(mut send: impl FnMut(Change) -> bool) -> Result<(), Box<dyn Error>> {
             }
         }
         conn.flush()?;
+        let mut settle = Settle::default();
         loop {
-            if let Event::PropertyNotify(e) = conn.wait_for_event()?
-                && ((e.window == root && e.atom == atoms._NET_ACTIVE_WINDOW)
-                    || (e.window == watched && e.atom == atoms._NET_WM_STATE))
-            {
-                break;
+            let event = if settle.waiting() {
+                match conn.poll_for_event()? {
+                    Some(event) => event,
+                    None => {
+                        if settle.due(Instant::now()) {
+                            settle = Settle::default();
+                            if !send(Change::Moved) {
+                                return Ok(());
+                            }
+                        } else {
+                            std::thread::sleep(SETTLE_POLL);
+                        }
+                        continue;
+                    }
+                }
+            } else {
+                conn.wait_for_event()?
+            };
+            match event {
+                Event::PropertyNotify(e)
+                    if (e.window == root && e.atom == atoms._NET_ACTIVE_WINDOW)
+                        || (e.window == watched && e.atom == atoms._NET_WM_STATE) =>
+                {
+                    break;
+                }
+                Event::ConfigureNotify(e) if e.window == watched => settle.note(Instant::now()),
+                _ => {}
             }
         }
+    }
+}
+
+/// A drag sends a burst of configure events: one report once they have stopped this long.
+const SETTLE: Duration = Duration::from_millis(200);
+/// How often a burst is looked at; only while one is under way.
+const SETTLE_POLL: Duration = Duration::from_millis(50);
+
+/// Waits for a burst of events to die down.
+#[derive(Default)]
+struct Settle {
+    last: Option<Instant>,
+}
+
+impl Settle {
+    fn note(&mut self, now: Instant) {
+        self.last = Some(now);
+    }
+
+    fn waiting(&self) -> bool {
+        self.last.is_some()
+    }
+
+    /// The burst has been quiet long enough.
+    fn due(&self, now: Instant) -> bool {
+        self.last
+            .is_some_and(|t| now.saturating_duration_since(t) >= SETTLE)
     }
 }
 
@@ -102,4 +159,21 @@ fn property(conn: &RustConnection, window: Window, atom: u32, kind: AtomEnum) ->
         .and_then(|c| c.reply().ok())
         .and_then(|r| r.value32().map(|v| v.collect()))
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_burst_settles_once_it_has_been_quiet() {
+        let t0 = Instant::now();
+        let mut s = Settle::default();
+        assert!(!s.waiting() && !s.due(t0));
+        s.note(t0);
+        s.note(t0 + Duration::from_millis(150));
+        assert!(s.waiting());
+        assert!(!s.due(t0 + Duration::from_millis(300)), "still moving");
+        assert!(s.due(t0 + Duration::from_millis(350)));
+    }
 }
