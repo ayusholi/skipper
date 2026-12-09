@@ -113,6 +113,7 @@ impl App {
         let Some((target, side)) = target else {
             return log!("not nudging: nowhere to stand");
         };
+        self.owe_landing_if_flying();
         self.stop_activity(Outcome::Interrupted);
         self.halt_reflex_move();
         self.menu = None;
@@ -171,6 +172,7 @@ impl App {
         }
         if frame.phase == Phase::Done {
             self.visit = None;
+            self.land_if_owed(now);
             return None;
         }
         if let Some(visit) = self.visit.as_mut() {

@@ -86,6 +86,22 @@ fn lands_after(flying: bool, landing: bool) -> bool {
     flying && !landing
 }
 
+/// A visit, trip or hide begins: a landing is owed if he was in the air, and stays
+/// owed until it is paid.
+fn owe_landing(pending: &mut bool, in_air: bool) {
+    *pending |= in_air;
+}
+
+/// Whether to land him now and clear what is owed: only once nothing of his own is
+/// out any more and he is on show.
+fn pay_landing(pending: &mut bool, still_out: bool, hidden: bool) -> bool {
+    let due = *pending && !still_out && !hidden;
+    if due {
+        *pending = false;
+    }
+    due
+}
+
 /// Where he comes down when a flight is cut short: the nearest free spot on the bottom
 /// of his monitor, else an edge, else where he is, pulled back on screen.
 fn landing_spot(stage: &Stage, monitors: &[Rect], rng: &mut fastrand::Rng) -> (i32, i32) {
@@ -446,6 +462,27 @@ impl App {
         }
     }
 
+    /// A visit, trip or hide is about to cut whatever he is doing: if that is a flight
+    /// (even a landing), he is owed a landing once it is over. Call before stopping.
+    pub(super) fn owe_landing_if_flying(&mut self) {
+        let in_air = self
+            .running
+            .as_ref()
+            .is_some_and(super::perform::Running::flies)
+            || self.reflex_move.as_ref().is_some_and(ReflexMove::flies);
+        owe_landing(&mut self.land_pending, in_air);
+    }
+
+    /// Land him if a landing is owed and the visit, trip or hide that cut his flight
+    /// is over.
+    pub(super) fn land_if_owed(&mut self, now: Instant) {
+        let out = self.flying();
+        if pay_landing(&mut self.land_pending, out, self.hidden) {
+            log!("a flight was cut short: he lands");
+            self.land(now);
+        }
+    }
+
     /// Stop any move where he stands, in the air or not: he's picked up, hidden or
     /// off on a trip of his own.
     pub(super) fn halt_reflex_move(&mut self) {
@@ -559,6 +596,41 @@ mod tests {
         let at = land(&hovering(&areas, Some(zone)));
         assert_eq!(at.1, 940, "{at:?}");
         assert!(!zone.intersects(&Rect::new(at.0, at.1, 160, 140)), "{at:?}");
+    }
+
+    #[test]
+    fn visit_cut_flight_lands_after() {
+        let mut pending = false;
+        owe_landing(&mut pending, true);
+        assert!(pending);
+        // The visit is still out: not yet.
+        assert!(!pay_landing(&mut pending, true, false));
+        assert!(pending);
+        // The visit is done.
+        assert!(pay_landing(&mut pending, false, false));
+        assert!(!pending);
+        assert!(!pay_landing(&mut pending, false, false));
+    }
+
+    #[test]
+    fn hide_cut_flight_lands_on_unhide() {
+        let mut pending = false;
+        owe_landing(&mut pending, true);
+        assert!(!pay_landing(&mut pending, false, true));
+        assert!(pending);
+        assert!(pay_landing(&mut pending, false, false));
+    }
+
+    #[test]
+    fn grounded_start_needs_no_landing() {
+        let mut pending = false;
+        owe_landing(&mut pending, false);
+        assert!(!pending);
+        assert!(!pay_landing(&mut pending, false, false));
+        // A later grounded start doesn't cancel what is owed.
+        owe_landing(&mut pending, true);
+        owe_landing(&mut pending, false);
+        assert!(pending);
     }
 
     #[test]

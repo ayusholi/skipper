@@ -111,6 +111,7 @@ impl App {
         let target = x11.frame_rect(offer.window).map_or(at, |f| {
             perch_on_screen((f.x + f.w, f.y), size, scale, &x11.monitors())
         });
+        self.owe_landing_if_flying();
         self.stop_activity(Outcome::Interrupted);
         self.halt_reflex_move();
         self.menu = None;
@@ -163,6 +164,7 @@ impl App {
         }
         if frame.phase == Phase::Done {
             self.trip = None;
+            self.land_if_owed(now);
             return None;
         }
         if let Some(trip) = self.trip.as_mut() {

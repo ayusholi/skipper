@@ -181,6 +181,8 @@ pub struct App {
     trip: Option<Trip>,
     /// Flying over to tap the user about mail.
     visit: Option<nudge::Visit>,
+    /// A visit, trip or hide cut a flight: he lands when it is over.
+    land_pending: bool,
     /// Where the pointer was seen, for a visit.
     pointer: crate::watch::zone::PointerFeed,
     /// The last idle reading.
@@ -267,6 +269,7 @@ impl App {
             next_poll: None,
             reflexes: crate::act::reflex::Reflexes::new(seed()),
             reflex_move: None,
+            land_pending: false,
             ring_after_move: None,
             sense_due: false,
             pending_presence: None,
@@ -375,6 +378,8 @@ impl App {
             self.press = None;
             self.clicks.cancel();
             self.stop_activity(Outcome::Interrupted);
+            // He is put where the user wants him: nothing left to land from.
+            self.land_pending = false;
             self.drag = Some((start.0.round() as i32, start.1.round() as i32));
             self.reflex_picked_up(Instant::now());
             self.beep(Cue::Dragged);
@@ -441,6 +446,7 @@ impl App {
         self.hidden = hidden;
         if hidden {
             log!("hiding");
+            self.owe_landing_if_flying();
             self.stop_activity(Outcome::Interrupted);
             self.halt_reflex_move();
             // A line held for his step aside waits for him to come back.
@@ -460,6 +466,9 @@ impl App {
             robot.overlay.reshow(x11, robot.at.0, robot.at.1);
             robot.drawn_key = None;
             robot.next_frame = Instant::now();
+        }
+        if !hidden {
+            self.land_if_owed(Instant::now());
         }
     }
 
