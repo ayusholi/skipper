@@ -85,6 +85,10 @@ impl Overlay {
         })
     }
 
+    pub fn xid(&self) -> u32 {
+        self.xid
+    }
+
     /// Only meaningful for a typing window that's on screen.
     pub fn take_focus(&self, x11: &X11) {
         x11.activate(self.xid);

@@ -11,9 +11,10 @@ use x11rb::CURRENT_TIME;
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::properties::WmHints;
 use x11rb::protocol::randr::ConnectionExt as _;
+use x11rb::protocol::shape::{ConnectionExt as _, SK, SO};
 use x11rb::protocol::xproto::{
-    AtomEnum, ClientMessageEvent, ConnectionExt as _, CreateGCAux, EventMask, Gcontext,
-    ImageFormat, KeyButMask, PropMode, Window,
+    AtomEnum, ClientMessageEvent, ClipOrdering, ConnectionExt as _, CreateGCAux, EventMask,
+    Gcontext, ImageFormat, KeyButMask, PropMode, Rectangle, Window,
 };
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
@@ -184,6 +185,40 @@ impl X11 {
     }
 
     /// The X11 window with the keyboard. None for a native Wayland one.
+    /// Let clicks outside `rects` (window px) fall through to whatever is below.
+    /// An empty list would make the window unclickable, so it's ignored.
+    pub fn set_input_shape(&self, win: Window, rects: &[Rect]) {
+        if rects.is_empty() {
+            return;
+        }
+        let rects: Vec<_> = rects
+            .iter()
+            .map(|r| Rectangle {
+                x: r.x.clamp(0, i16::MAX as i32) as i16,
+                y: r.y.clamp(0, i16::MAX as i32) as i16,
+                width: r.w.clamp(0, u16::MAX as i32) as u16,
+                height: r.h.clamp(0, u16::MAX as i32) as u16,
+            })
+            .collect();
+        let sent = || -> Result<()> {
+            self.conn
+                .shape_rectangles(
+                    SO::SET,
+                    SK::INPUT,
+                    ClipOrdering::UNSORTED,
+                    win,
+                    0,
+                    0,
+                    &rects,
+                )?
+                .check()?;
+            Ok(())
+        };
+        if let Err(e) = sent() {
+            log!("couldn't set the input shape: {e}");
+        }
+    }
+
     pub fn active_window(&self) -> Option<Window> {
         self.conn
             .get_property(

@@ -2,6 +2,7 @@
 
 pub mod flight;
 pub mod geometry;
+pub mod hitbox;
 mod overlay;
 pub mod x11;
 

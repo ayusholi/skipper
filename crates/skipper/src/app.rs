@@ -32,6 +32,7 @@ use crate::watch::system::SystemEvent;
 use crate::window::geometry::{
     BubblePlacement, Rect, area_for, clamp_to_screen, is_drag, place_bubble, place_menu,
 };
+use crate::window::hitbox;
 use crate::window::x11::X11;
 use crate::window::{Overlay, start_position};
 
@@ -98,6 +99,8 @@ struct Robot {
     renderer: RobotRenderer,
     /// Key of the last frame drawn; idle ticks that wouldn't change a pixel are skipped.
     drawn_key: Option<FrameKey>,
+    /// What the click-through shape was last built from; resent only when it changes.
+    shape_key: Option<(i32, i32, i32, u8)>,
     /// Where we last put the window (the WM moves it asynchronously).
     at: (i32, i32),
     /// Lean while flying, radians clockwise.
@@ -262,6 +265,7 @@ impl App {
             pose: Pose::rest(),
             renderer: RobotRenderer::new(scale as f32),
             drawn_key: None,
+            shape_key: None,
             at: (x, y),
             tilt: 0.0,
             power: None,
@@ -728,6 +732,13 @@ impl App {
             badge::offline_dot(&mut robot.overlay.pixmap, scale);
         }
         robot.drawn_key = Some(robot.renderer.key(&robot.pose));
+        // While flying or waking the figure is tilted or scaled, so the shape is left as is.
+        let key = hitbox::input_key(&robot.pose);
+        if robot.tilt == 0.0 && robot.look == Look::NORMAL && robot.shape_key != Some(key) {
+            let scale = robot.overlay.window.scale_factor() as f32;
+            x11.set_input_shape(robot.overlay.xid(), &hitbox::hitbox(&robot.pose, scale));
+            robot.shape_key = Some(key);
+        }
         robot.overlay.present(x11);
     }
 }
