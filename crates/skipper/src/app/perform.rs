@@ -143,6 +143,7 @@ fn perform_skipped(
     dragging: bool,
     menu_or_input: bool,
     showing_question_or_sticky: bool,
+    sticky_waiting: bool,
     waking_or_sleeping: bool,
     already_running: bool,
 ) -> Option<&'static str> {
@@ -154,6 +155,7 @@ fn perform_skipped(
         (dragging, "he's being dragged"),
         (menu_or_input, "the menu or input box is open"),
         (showing_question_or_sticky, "something is on show"),
+        (sticky_waiting, "a reminder is waiting"),
         (waking_or_sleeping, "he's switching on or off"),
         (already_running, "he's already at it"),
     ]
@@ -426,6 +428,7 @@ impl App {
             self.drag.is_some(),
             self.menu.is_some() || self.input.is_some(),
             self.showing_question() || self.showing_sticky(),
+            self.brain.waiting_to_ring(),
             self.waking(now) || self.sleeping(),
             self.running.is_some(),
         ) {
@@ -768,7 +771,7 @@ mod tests {
     fn none_when_clear() {
         assert_eq!(
             perform_skipped(
-                false, false, false, false, false, false, false, false, false
+                false, false, false, false, false, false, false, false, false, false
             ),
             None
         );
@@ -784,12 +787,13 @@ mod tests {
             "he's being dragged",
             "the menu or input box is open",
             "something is on show",
+            "a reminder is waiting",
             "he's switching on or off",
             "he's already at it",
         ];
         for (i, want) in why.into_iter().enumerate() {
             let f = |n| i == n;
-            let skip = perform_skipped(f(0), f(1), f(2), f(3), f(4), f(5), f(6), f(7), f(8));
+            let skip = perform_skipped(f(0), f(1), f(2), f(3), f(4), f(5), f(6), f(7), f(8), f(9));
             assert_eq!(skip, Some(want), "{i}");
         }
     }
