@@ -1,0 +1,10 @@
+# What Skipper can do with his time. Task 14 fills in the rest.
+
+[[activity]]
+id = "look_around"
+category = "idle"
+energy = 0
+quiet_ok = true
+place = "here"
+cooldown_min = 5
+weight = 1.0

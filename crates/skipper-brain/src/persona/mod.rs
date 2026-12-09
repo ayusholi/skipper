@@ -13,6 +13,7 @@ pub mod event;
 pub mod mood;
 mod picker;
 pub mod relationship;
+pub mod routine;
 pub mod writer;
 
 use std::collections::HashMap;
