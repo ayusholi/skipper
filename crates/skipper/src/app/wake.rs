@@ -173,9 +173,8 @@ pub(super) fn render_shaped(robot: &mut Robot) {
         && let Some(mut upright) = Pixmap::new(target.width(), target.height())
     {
         robot.renderer.render(&mut upright, &robot.pose);
-        let (cx, cy) = (target.width() as f32 / 2.0, target.height() as f32 / 2.0);
         let (gx, gy) = ((CENTRE.0 + INSET.0) * scale, (CENTRE.1 + INSET.1) * scale);
-        let shape = Transform::from_rotate_at(robot.tilt.to_degrees(), cx, cy)
+        let shape = Transform::from_rotate_at(robot.tilt.to_degrees(), gx, gy)
             .pre_translate(gx, gy)
             .pre_scale(sx, sy)
             .pre_translate(-gx, -gy);

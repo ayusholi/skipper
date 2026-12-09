@@ -2,9 +2,9 @@
 //! Pure: the pose goes in, rectangles in physical window px come out.
 
 use super::geometry::Rect;
-use crate::render::animation::Pose;
+use crate::render::animation::{Facing, Pose};
 use crate::render::arm::{self, ArmPose};
-use crate::render::robot::INSET;
+use crate::render::robot::{FIGURE, INSET};
 
 /// Head, ears and antenna with room for the bulb's glow and sway, figure coords:
 /// (left, top, right, bottom).
@@ -17,7 +17,7 @@ const ARM_MARGIN: f32 = 6.0;
 const ARM_STEP: f32 = 4.0;
 
 /// What the shape is built from; see [`input_key`].
-pub type InputKey = (i32, i32, i32, [Option<[i32; 4]>; 2]);
+pub type InputKey = (i32, i32, i32, [Option<[i32; 4]>; 2], (Facing, bool));
 
 /// The arms that are actually out. Shared by the boxes and the key.
 fn arms_out(pose: &Pose) -> [Option<&ArmPose>; 2] {
@@ -37,28 +37,36 @@ fn arm_bounds(a: &ArmPose) -> (f32, f32, f32, f32) {
 }
 
 /// Rectangles that take clicks, relative to the window. Each arm out gets a box
-/// that wraps its joints and follows it.
+/// that wraps its joints and follows it. A figure that is crouched, leaning, tilted,
+/// turning or lying has moved off the standing boxes, so it takes clicks as a whole.
 pub fn hitbox(pose: &Pose, scale: f32) -> Vec<Rect> {
-    let (bob, head) = (pose.bob.round(), (pose.head.0.round(), pose.head.1.round()));
-    let mut rects = vec![
-        figure_rect(HEAD, head.0, head.1 + bob, scale),
-        figure_rect(TORSO, 0.0, bob, scale),
-    ];
+    let bob = (pose.bob - pose.body.hop).round();
+    let head = (pose.head.0.round(), pose.head.1.round());
+    // Facing mirrors the figure about its middle, boxes and lag with it.
+    let flip = pose.body.facing == Facing::Left;
+    let place = |b: (f32, f32, f32, f32), dx: f32, dy: f32| {
+        if flip {
+            figure_rect((FIGURE.0 - b.2, b.1, FIGURE.0 - b.0, b.3), -dx, dy, scale)
+        } else {
+            figure_rect(b, dx, dy, scale)
+        }
+    };
+    let mut rects = if pose.body.is_upright() {
+        vec![place(HEAD, head.0, head.1 + bob), place(TORSO, 0.0, bob)]
+    } else {
+        vec![place((0.0, 0.0, FIGURE.0, FIGURE.1), 0.0, bob)]
+    };
     for a in arms_out(pose).into_iter().flatten() {
         let b = arm_bounds(a);
         let m = ARM_MARGIN;
-        rects.push(figure_rect(
-            (b.0 - m, b.1 - m, b.2 + m, b.3 + m),
-            0.0,
-            bob,
-            scale,
-        ));
+        rects.push(place((b.0 - m, b.1 - m, b.2 + m, b.3 + m), 0.0, bob));
     }
     rects
 }
 
-/// The shape only needs resending when this changes: rounded bob, rounded head
-/// offset, and each arm's joints' box (if it's out) in [`ARM_STEP`] steps.
+/// The shape only needs resending when this changes: rounded bob (hop included),
+/// rounded head offset, each arm's joints' box (if it's out) in [`ARM_STEP`] steps,
+/// and whether the body is posed and which way it faces.
 pub fn input_key(pose: &Pose) -> InputKey {
     let q = |v: f32| (v / ARM_STEP).floor() as i32;
     let arms = arms_out(pose).map(|a| {
@@ -68,10 +76,11 @@ pub fn input_key(pose: &Pose) -> InputKey {
         })
     });
     (
-        pose.bob.round() as i32,
+        (pose.bob - pose.body.hop).round() as i32,
         pose.head.0.round() as i32,
         pose.head.1.round() as i32,
         arms,
+        (pose.body.facing, !pose.body.is_upright()),
     )
 }
 
@@ -166,6 +175,49 @@ mod tests {
         assert_eq!(bobbed[1].y, rest[1].y + 4);
         assert_eq!(bobbed[0].y, rest[0].y + 4);
         assert_ne!(input_key(&pose), input_key(&Pose::rest()));
+    }
+
+    #[test]
+    fn a_posed_body_clicks_as_the_whole_figure() {
+        use crate::render::animation::{Body, Facing};
+        let whole = figure_rect((0.0, 0.0, 120.0, 120.0), 0.0, 0.0, 1.0);
+        for body in [
+            Body {
+                lie: 1.0,
+                ..Body::NEUTRAL
+            },
+            Body {
+                lean: 20.0,
+                ..Body::NEUTRAL
+            },
+            Body {
+                crouch: 1.0,
+                ..Body::NEUTRAL
+            },
+            Body {
+                head_tilt: 25.0,
+                ..Body::NEUTRAL
+            },
+        ] {
+            let mut pose = Pose::rest();
+            pose.body = body;
+            assert_eq!(hitbox(&pose, 1.0), vec![whole], "{body:?}");
+            assert_ne!(input_key(&pose), input_key(&Pose::rest()), "{body:?}");
+        }
+        // Sub-step lean is still upright: the usual head and torso boxes.
+        let mut pose = Pose::rest();
+        pose.body.lean = 0.2;
+        assert_eq!(hitbox(&pose, 1.0).len(), 2);
+        assert_eq!(input_key(&pose), input_key(&Pose::rest()));
+        // Facing only mirrors the boxes; the head lag swings the other way.
+        let mut right = Pose::rest();
+        right.head.0 = 6.0;
+        let mut left = right;
+        left.body.facing = Facing::Left;
+        let (r, l) = (hitbox(&right, 1.0), hitbox(&left, 1.0));
+        assert_eq!(l[0].x, 160 - (r[0].x + r[0].w));
+        assert_eq!(l[0].w, r[0].w);
+        assert_ne!(input_key(&left), input_key(&right));
     }
 
     #[test]

@@ -15,7 +15,7 @@ use tiny_skia::{
 use super::arm::{self, ArmPose, Side};
 use super::face::draw_face;
 use super::paint::*;
-use crate::render::animation::{Expression, Pose};
+use crate::render::animation::{Body, Expression, Facing, Pose};
 
 /// The window, logical px.
 pub const BOX: (f32, f32) = (160.0, 140.0);
@@ -67,7 +67,11 @@ pub struct FrameKey {
     crackle: u8,
     /// Left then right arm.
     arms: [Option<ArmKey>; 2],
+    body: BodyKey,
 }
+
+/// Facing, then head tilt, lean (whole degrees), crouch, lie and spin (5% steps).
+type BodyKey = (Facing, i32, i32, i32, i32, i32);
 
 /// Side, out ×20, shoulder and elbow in whole degrees, grip ×10.
 type ArmKey = (Side, i32, i32, i32, i32);
@@ -84,6 +88,7 @@ type SpriteKey = (
     i32,
     u8,
     u8,
+    Facing,
 );
 
 impl FrameKey {
@@ -96,6 +101,7 @@ impl FrameKey {
             self.mouth,
             self.frame,
             self.crackle,
+            self.body.0,
         )
     }
 }
@@ -120,10 +126,12 @@ impl RobotRenderer {
         let q = |v: f32, steps: f32| (v * steps).round() as i32;
         let lap_px = q(TREAD_SPACING * TREAD_CLEATS as f32, self.scale);
         let blend = q(pose.blend.clamp(0.0, 1.0), BLEND_STEPS) as u8;
+        let body = pose.body.snapped();
         FrameKey {
-            bob_px: q(pose.bob, self.scale),
+            // A hop is a lift on top of the bob.
+            bob_px: q(pose.bob - pose.body.hop, self.scale),
             head_px: (q(pose.head.0, self.scale), q(pose.head.1, self.scale)),
-            tread_px: q(pose.tread, self.scale).rem_euclid(lap_px),
+            tread_px: q(pose.tread * pose.body.tread_speed, self.scale).rem_euclid(lap_px),
             eye: q(pose.eye_open, 20.0),
             look: (q(pose.look.0, 10.0), q(pose.look.1, 10.0)),
             expression: pose.expression,
@@ -148,6 +156,14 @@ impl RobotRenderer {
                     )
                 })
             }),
+            body: (
+                body.facing,
+                body.head_tilt as i32,
+                body.lean as i32,
+                q(body.crouch, 20.0),
+                q(body.lie, 20.0),
+                q(body.spin, 20.0),
+            ),
         }
     }
 
@@ -175,6 +191,16 @@ impl RobotRenderer {
                     grip: grip as f32 / 10.0,
                 })
             }),
+            body: Body {
+                facing: key.body.0,
+                head_tilt: key.body.1 as f32,
+                lean: key.body.2 as f32,
+                crouch: key.body.3 as f32 / 20.0,
+                lie: key.body.4 as f32 / 20.0,
+                spin: key.body.5 as f32 / 20.0,
+                // Already folded into bob and tread.
+                ..Body::NEUTRAL
+            },
         }
     }
 
@@ -183,8 +209,13 @@ impl RobotRenderer {
         let key = self.key(pose);
         let scale = self.scale;
         let snapped = self.snapped(key);
-        if key.head_px != (0, 0) || key.arms.iter().any(Option::is_some) {
-            // Head mid-swing or arm moving: changes every frame, not worth caching.
+        let upright = key.body.1 == 0
+            && key.body.2 == 0
+            && key.body.3 == 0
+            && key.body.4 == 0
+            && key.body.5 == 0;
+        if key.head_px != (0, 0) || key.arms.iter().any(Option::is_some) || !upright {
+            // Head mid-swing, arm moving or body posed: changes every frame, not worth caching.
             pm.fill(Color::TRANSPARENT);
             draw_shadow(pm, snapped.bob, scale, BlendMode::SourceOver);
             let ts = figure_ts(scale).pre_translate(0.0, snapped.bob);
@@ -251,21 +282,72 @@ fn shift_rows(src: &Pixmap, dst: &mut Pixmap, dy: i32) {
     }
 }
 
+/// Where the figure turns, leans and crouches from: the tread centre (figure coords).
+const PIVOT: (f32, f32) = (60.0, 114.0);
+/// Where the head tilts from: the middle of the neck.
+const NECK: (f32, f32) = (60.0, 88.0);
+/// How far the head sinks at full crouch, logical px.
+const CROUCH_DROP: f32 = 10.0;
+/// How tall the torso is left at full crouch.
+const CROUCH_TORSO: f32 = 0.85;
+/// Lying: where the figure lands after tipping about the tread's left end, so it
+/// stays inside the window (shift right, and up so the side rests on the ground).
+const LIE_SHIFT: (f32, f32) = (88.0, -15.0);
+
+/// The whole-body transform: figure coords to figure coords, then under `ts`.
+/// Mirror and spin are outermost, then lean, then lying down.
+fn body_ts(b: &Body, ts: Transform) -> Transform {
+    let flip = if b.facing == Facing::Left { -1.0 } else { 1.0 };
+    let turn = (b.spin.clamp(0.0, 1.0) * std::f32::consts::PI).cos();
+    // Edge-on would be a singular matrix: stay a hair wide.
+    let sx = flip * if turn.abs() < 0.02 { 0.02 } else { turn };
+    let lie = b.lie.clamp(0.0, 1.0);
+    // Leaning about the tread centre would sink the low end below the window, so
+    // lift by what it sinks: he tips over the end of the tread that stays down.
+    let lean = b.lean.clamp(-25.0, 25.0);
+    let lift = (TREAD_RIGHT - TREAD_LEFT) / 2.0 * lean.abs().to_radians().sin();
+    ts.pre_translate(PIVOT.0, 0.0)
+        .pre_scale(sx, 1.0)
+        .pre_translate(-PIVOT.0, 0.0)
+        .pre_translate(0.0, -lift)
+        .pre_concat(Transform::from_rotate_at(lean, PIVOT.0, PIVOT.1))
+        .pre_translate(LIE_SHIFT.0 * lie, LIE_SHIFT.1 * lie)
+        .pre_concat(Transform::from_rotate_at(-90.0 * lie, TREAD_LEFT, PIVOT.1))
+}
+
 fn draw_figure(pm: &mut Pixmap, pose: &Pose, ts: Transform) {
-    draw_body(pm, pose.tread, pose.crackle, ts);
-    // Head, antenna and face hang on the springy neck.
-    let head_ts = ts.pre_translate(pose.head.0, pose.head.1);
+    let crouch = pose.body.crouch.clamp(0.0, 1.0);
+    let ts = body_ts(&pose.body, ts);
+    draw_body(pm, pose.tread, pose.crackle, crouch, ts);
+    // Head, antenna and face hang on the springy neck, and tilt about it.
+    let head_ts = ts
+        .pre_translate(pose.head.0, pose.head.1 + crouch * CROUCH_DROP)
+        .pre_concat(Transform::from_rotate_at(
+            pose.body.head_tilt.clamp(-30.0, 30.0),
+            NECK.0,
+            NECK.1,
+        ));
     let antenna = Antenna::of(pose.from).mix(Antenna::of(pose.expression), pose.blend);
     draw_antenna(pm, antenna, pose.head.0 * ANTENNA_SWAY, head_ts);
     draw_head(pm, head_ts);
     draw_face(pm, pose, head_ts);
-    // In front of the head, so a salute or a reach past it shows.
+    // In front of the head, so a salute or a reach past it shows. The ports sink
+    // with the squashed torso.
+    let arm_ts = ts.pre_translate(
+        0.0,
+        (PIVOT.1 - arm::PORT_LEFT.1) * (1.0 - CROUCH_TORSO) * crouch,
+    );
     for a in pose.arms.iter().flatten() {
-        arm::draw_arm(pm, a, ts);
+        arm::draw_arm(pm, a, arm_ts);
     }
 }
 
-fn draw_body(pm: &mut Pixmap, tread: f32, crackle: u8, ts: Transform) {
+fn draw_body(pm: &mut Pixmap, tread: f32, crackle: u8, crouch: f32, base: Transform) {
+    // Crouching squashes the torso (and what's on it) down toward the tread.
+    let ts = base
+        .pre_translate(0.0, PIVOT.1)
+        .pre_scale(1.0, 1.0 - (1.0 - CROUCH_TORSO) * crouch)
+        .pre_translate(0.0, -PIVOT.1);
     // Torso: a sturdy little box, nearly as wide as the face screen, in old yellow paint.
     let torso = rrect(29.0, 88.0, 62.0, 24.0, 10.0);
     fill(pm, &torso, vgrad(88.0, 112.0, PAINT, PAINT_SHADE), ts);
@@ -352,7 +434,7 @@ fn draw_body(pm: &mut Pixmap, tread: f32, crackle: u8, ts: Transform) {
     if let Some(p) = PathBuilder::from_circle(78.0, 98.5, 2.4) {
         stroke(pm, &p, with_alpha(OUTLINE, 0.6), 1.0, ts);
     }
-    draw_tread(pm, tread, ts);
+    draw_tread(pm, tread, base);
     // Neck.
     let neck = rrect(50.0, 84.0, 20.0, 7.0, 2.0);
     fill(pm, &neck, solid(STEEL_SHADOW), ts);
@@ -749,6 +831,304 @@ mod tests {
         let mut plain = Pixmap::new(320, 280).unwrap();
         r.render(&mut plain, &Pose::rest());
         assert_ne!(plain.data(), pm.data());
+    }
+
+    fn with_body(body: Body) -> Pose {
+        Pose {
+            body,
+            ..Pose::rest()
+        }
+    }
+
+    /// Opaque bounding box: (left, top, right, bottom), inclusive.
+    fn opaque_box(pm: &Pixmap) -> (u32, u32, u32, u32) {
+        let mut b = (u32::MAX, u32::MAX, 0, 0);
+        for y in 0..pm.height() {
+            for x in 0..pm.width() {
+                if alpha(pm, x, y) > 0 {
+                    b = (b.0.min(x), b.1.min(y), b.2.max(x), b.3.max(y));
+                }
+            }
+        }
+        b
+    }
+
+    #[test]
+    fn facing_left_is_a_mirror() {
+        let right = render(with_body(Body::NEUTRAL));
+        let left = render(with_body(Body {
+            facing: Facing::Left,
+            ..Body::NEUTRAL
+        }));
+        let (w, h) = (right.width(), right.height());
+        let same = (0..h)
+            .flat_map(|y| (0..w).map(move |x| (x, y)))
+            .filter(|&(x, y)| right.pixel(w - 1 - x, y) == left.pixel(x, y))
+            .count();
+        assert!(
+            same as f32 >= 0.98 * (w * h) as f32,
+            "only {same} of {} pixels match",
+            w * h
+        );
+        assert_ne!(right.data(), left.data());
+    }
+
+    #[test]
+    fn crouch_lowers_the_head() {
+        let top = |crouch| {
+            opaque_box(&render(with_body(Body {
+                crouch,
+                ..Body::NEUTRAL
+            })))
+            .1
+        };
+        let (up, down) = (top(0.0), top(1.0));
+        assert!(down >= up + 6, "top row {up} -> {down}");
+    }
+
+    #[test]
+    fn lying_is_wider_than_tall() {
+        let b = opaque_box(&render(with_body(Body {
+            lie: 1.0,
+            ..Body::NEUTRAL
+        })));
+        let (w, h) = (b.2 - b.0, b.3 - b.1);
+        assert!(w > h, "{w} x {h}");
+        // And he stays inside the window.
+        assert!(b.0 > 0 && b.2 < 319 && b.3 < 279, "{b:?}");
+    }
+
+    #[test]
+    fn lean_and_tilt_move_things_and_clamp() {
+        let at = |body| render(with_body(body));
+        let rest = at(Body::NEUTRAL);
+        for body in [
+            Body {
+                lean: 20.0,
+                ..Body::NEUTRAL
+            },
+            Body {
+                head_tilt: 20.0,
+                ..Body::NEUTRAL
+            },
+            Body {
+                spin: 0.3,
+                ..Body::NEUTRAL
+            },
+        ] {
+            assert_ne!(rest.data(), at(body).data(), "{body:?}");
+        }
+        let (a, b) = (
+            at(Body {
+                lean: 25.0,
+                ..Body::NEUTRAL
+            }),
+            at(Body {
+                lean: 90.0,
+                ..Body::NEUTRAL
+            }),
+        );
+        assert_eq!(a.data(), b.data(), "lean clamps at 25");
+        // Edge-on still draws something.
+        let edge = at(Body {
+            spin: 0.5,
+            ..Body::NEUTRAL
+        });
+        assert!(opaque_box(&edge).2 > 0);
+    }
+
+    #[test]
+    fn spin_past_half_is_mirrored() {
+        let at = |spin| {
+            render(with_body(Body {
+                spin,
+                ..Body::NEUTRAL
+            }))
+        };
+        let (a, b) = (at(0.25), at(0.75));
+        let (w, h) = (a.width(), a.height());
+        let same = (0..h)
+            .flat_map(|y| (0..w).map(move |x| (x, y)))
+            .filter(|&(x, y)| a.pixel(w - 1 - x, y) == b.pixel(x, y))
+            .count();
+        assert!(same as f32 >= 0.98 * (w * h) as f32);
+    }
+
+    #[test]
+    fn the_sprite_path_serves_neutral_bodies_and_matches_a_direct_draw() {
+        let mut r = RobotRenderer::new(2.0);
+        let posed = [
+            Body {
+                facing: Facing::Left,
+                ..Body::NEUTRAL
+            },
+            Body {
+                crouch: 0.6,
+                hop: 3.0,
+                ..Body::NEUTRAL
+            },
+            Body {
+                lean: -12.0,
+                head_tilt: 9.0,
+                ..Body::NEUTRAL
+            },
+            Body {
+                lie: 0.5,
+                spin: 0.2,
+                ..Body::NEUTRAL
+            },
+        ];
+        for body in posed {
+            let pose = with_body(body);
+            let mut cached = Pixmap::new(320, 280).unwrap();
+            r.render(&mut cached, &pose);
+            let snapped = Pose {
+                bob: -body.hop,
+                body: Body {
+                    hop: 0.0,
+                    ..body.snapped()
+                },
+                ..Pose::rest()
+            };
+            let direct = render(snapped);
+            let worst = direct
+                .data()
+                .iter()
+                .zip(cached.data())
+                .map(|(a, b)| a.abs_diff(*b))
+                .max()
+                .unwrap();
+            assert!(worst <= 3, "{body:?} differs by {worst}");
+        }
+        // Only facing joins the sprite cache; a posed body is drawn fresh.
+        assert_eq!(r.sprites.len(), 1);
+    }
+
+    #[test]
+    fn body_changes_the_key_only_when_it_is_drawn_differently() {
+        let r = RobotRenderer::new(2.0);
+        let key = |b| r.key(&with_body(b));
+        assert_eq!(key(Body::NEUTRAL), r.key(&Pose::rest()));
+        assert_eq!(
+            key(Body {
+                lean: 0.3,
+                ..Body::NEUTRAL
+            }),
+            key(Body::NEUTRAL)
+        );
+        assert_ne!(
+            key(Body {
+                lean: 1.0,
+                ..Body::NEUTRAL
+            }),
+            key(Body::NEUTRAL)
+        );
+        assert_ne!(
+            key(Body {
+                facing: Facing::Left,
+                ..Body::NEUTRAL
+            }),
+            key(Body::NEUTRAL)
+        );
+        // A hop lifts the bob.
+        assert_ne!(
+            key(Body {
+                hop: 4.0,
+                ..Body::NEUTRAL
+            }),
+            key(Body::NEUTRAL)
+        );
+    }
+
+    /// Dev aid: `SKIPPER_PREVIEW=/tmp/body.png cargo test -p skipper body_sheet -- --ignored`
+    #[test]
+    #[ignore]
+    fn body_sheet() {
+        let path = std::env::var("SKIPPER_PREVIEW").expect("set SKIPPER_PREVIEW");
+        let n = Body::NEUTRAL;
+        let rows: [(&str, [Body; 3]); 6] = [
+            (
+                "facing",
+                [
+                    n,
+                    Body {
+                        facing: Facing::Left,
+                        ..n
+                    },
+                    n,
+                ],
+            ),
+            (
+                "crouch",
+                [Body { crouch: 0.5, ..n }, Body { crouch: 1.0, ..n }, n],
+            ),
+            (
+                "lean",
+                [
+                    Body { lean: 12.0, ..n },
+                    Body { lean: 25.0, ..n },
+                    Body { lean: -25.0, ..n },
+                ],
+            ),
+            (
+                "tilt",
+                [
+                    Body {
+                        head_tilt: 15.0,
+                        ..n
+                    },
+                    Body {
+                        head_tilt: 30.0,
+                        ..n
+                    },
+                    Body {
+                        head_tilt: -30.0,
+                        ..n
+                    },
+                ],
+            ),
+            (
+                "spin",
+                [
+                    Body { spin: 0.25, ..n },
+                    Body { spin: 0.5, ..n },
+                    Body { spin: 0.75, ..n },
+                ],
+            ),
+            (
+                "lie",
+                [
+                    Body { lie: 0.5, ..n },
+                    Body { lie: 1.0, ..n },
+                    Body {
+                        lie: 1.0,
+                        facing: Facing::Left,
+                        ..n
+                    },
+                ],
+            ),
+        ];
+        let mut sheet = Pixmap::new(320 * 3, 280 * rows.len() as u32).unwrap();
+        sheet.fill(Color::from_rgba8(0xd8, 0xdd, 0xe3, 255));
+        for (row, (_, bodies)) in rows.iter().enumerate() {
+            for (col, body) in bodies.iter().enumerate() {
+                let arm = pose_at(Move::Wave, Side::Left, Duration::from_millis(400));
+                let pose = Pose {
+                    arms: [arm, None],
+                    body: *body,
+                    ..Pose::rest()
+                };
+                sheet.draw_pixmap(
+                    col as i32 * 320,
+                    row as i32 * 280,
+                    render(pose).as_ref(),
+                    &Default::default(),
+                    Default::default(),
+                    None,
+                );
+            }
+        }
+        sheet.save_png(path).unwrap();
     }
 
     /// Dev aid: `SKIPPER_PREVIEW=/tmp/arms.png cargo test -p skipper arm_sheet -- --ignored`

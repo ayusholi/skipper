@@ -31,6 +31,70 @@ pub struct Pose {
     pub arms: [Option<ArmPose>; 2],
     /// The broken voice box: 0 is a quiet grille, 1..=3 are spark frames.
     pub crackle: u8,
+    /// Whole-body posture: turn, crouch, lean, lie.
+    pub body: Body,
+}
+
+/// Which way he faces. `Right` is as drawn; `Left` mirrors the whole figure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Facing {
+    Left,
+    Right,
+}
+
+/// Whole-body posture, all applied about the tread centre (figure box (60, 114)).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Body {
+    pub facing: Facing,
+    /// Head tilt in degrees, + = clockwise, clamped to +-30.
+    pub head_tilt: f32,
+    /// 0..=1: the neck shortens by up to 10 px and the torso squashes to 85% height.
+    pub crouch: f32,
+    /// Degrees, the whole figure about the tread centre, clamped to +-25.
+    pub lean: f32,
+    /// Logical px up, added to bob.
+    pub hop: f32,
+    /// 0..=1 phase of a fake turn: x scale = cos(pi s), so it is mirrored past 0.5.
+    pub spin: f32,
+    /// 0..=1: rotate up to 90 degrees onto his side about the tread's left end.
+    pub lie: f32,
+    /// Multiplier on tread scroll, may be negative.
+    pub tread_speed: f32,
+}
+
+impl Body {
+    pub const NEUTRAL: Body = Body {
+        facing: Facing::Right,
+        head_tilt: 0.0,
+        crouch: 0.0,
+        lean: 0.0,
+        hop: 0.0,
+        spin: 0.0,
+        lie: 0.0,
+        tread_speed: 1.0,
+    };
+
+    /// Clamped to range and snapped to what the renderer draws: whole degrees for
+    /// tilt and lean, 5% steps for crouch, lie and spin. `hop` and `tread_speed`
+    /// pass through (they are folded into bob and tread elsewhere).
+    pub fn snapped(self) -> Body {
+        let pct = |v: f32| (v.clamp(0.0, 1.0) * 20.0).round() / 20.0;
+        Body {
+            head_tilt: self.head_tilt.clamp(-30.0, 30.0).round(),
+            crouch: pct(self.crouch),
+            lean: self.lean.clamp(-25.0, 25.0).round(),
+            spin: pct(self.spin),
+            lie: pct(self.lie),
+            ..self
+        }
+    }
+
+    /// Standing as drawn: no tilt, crouch, lean, spin or lie once snapped. Facing,
+    /// hop and tread speed don't count (a mirror, a lift and a scroll rate).
+    pub fn is_upright(&self) -> bool {
+        let s = self.snapped();
+        s.head_tilt == 0.0 && s.crouch == 0.0 && s.lean == 0.0 && s.spin == 0.0 && s.lie == 0.0
+    }
 }
 
 /// What the dot-matrix face screen shows: a mood, talking, or a system event.
@@ -120,6 +184,7 @@ impl Pose {
             frame: 0,
             arms: [None, None],
             crackle: 0,
+            body: Body::NEUTRAL,
         }
     }
 }
