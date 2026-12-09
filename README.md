@@ -237,14 +237,15 @@ journalctl --user -u skipper-brain -f
 crates/skipper/            the body: the robot window, what it draws, hears and does
   src/app*                 windows, input, animation loop
   src/render/              robot, face, speech bubble, input box, menu
-  src/window/              X11 hints, positioning, flight
-  src/watch/               system, idle, fullscreen and app watchers
+  src/act/ assets/         activity scripts (choreography.toml), player, places, offline fallback, reflexes
+  src/window/              X11 hints, positioning, flight, click-through shape
+  src/watch/               system, idle, fullscreen and app watchers, the work zone
   src/link/                the connection to the brain
   src/sound/ src/tray/     beeps; tray icon and start on login
 crates/skipper-brain/      the brain service: /health, /ws, token, database, logs
-  src/persona/             traits, mood, drives, behaviour picker, line writer
+  src/persona/             traits, mood, drives, behaviour picker, routine, line writer
   src/mind/                events in, commands out
-  assets/                  persona, appraisals and quips
+  assets/                  persona, appraisals, quips and the activity table
   migrations/              database schema
 crates/skipper-protocol/   body/brain messages and the text-command parser
 ```

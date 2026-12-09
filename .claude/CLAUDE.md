@@ -30,25 +30,28 @@ Brain: tokio + axum, rusqlite (bundled), jiff for time, keyring, tracing.
 crates/skipper/src/          the body
   main.rs                    event loop wiring only
   app.rs, app/               windows, input, bubbles, badges, doing what the brain says
-  window/                    X11 window setup, always-on-top, positioning, drag, flight
+  app/perform.rs, reflexes.rs  running activities (travel, zone, fallback, SKIPPER_PERFORM hook); reflexes
+  act/                       activity engine: script.rs, player.rs, place.rs, fallback.rs (offline), reflex.rs
+  window/                    X11 window setup, always-on-top, positioning, drag, flight, hitbox.rs (shape)
   render/                    face, moods, animations, speech bubble, input box, menu, badges
   sound/                     synthesized robot beeps
-  watch/                     idle, fullscreen, app and system watchers
+  watch/                     idle, fullscreen, app and system watchers; zone.rs (work zone he keeps out of)
   tray/                      tray icon, menu, start on login
   link/                      WebSocket client, offline queue
   lines.rs                   the few canned lines for when the brain can't speak
   quiet.rs, login.rs         quiet hours; once-per-login marker
   open.rs                    safe opening of links and apps
   config.rs                  config load/save
+  assets/choreography.toml   the activity scripts (built into the binary)
 
 crates/skipper-brain/        the brain
-  src/persona/               traits, mood, drives, behaviour picker, quip bank, LineWriter
+  src/persona/               traits, mood, drives, behaviour picker, quip bank, LineWriter, routine.rs (activity picker)
   src/mind/                  events in, commands out
   src/reminders.rs, breaks.rs
   src/server.rs, registry.rs, token.rs     /health, /ws, connected bodies, auth
   src/db.rs, config.rs, clock.rs, paths.rs, logs.rs
-  assets/                    persona.toml, appraisals.toml, quips.toml (built into the binary)
-  migrations/                numbered SQL files
+  assets/                    persona.toml, appraisals.toml, quips.toml, activities.toml (built into the binary)
+  migrations/                numbered SQL files (0004_activity.sql: activity log)
 
 crates/skipper-protocol/src/ message.rs (BodyEvent, BrainCommand), command.rs (parser), time.rs
 ```
