@@ -245,7 +245,7 @@ impl App {
 
     /// Head for `to` at `speed`, then show `then`. No spot, or nowhere to go: the face
     /// comes at once. `follows`: a follow, which the work zone can call off.
-    fn run_to(
+    pub(super) fn run_to(
         &mut self,
         now: Instant,
         to: Option<(i32, i32)>,

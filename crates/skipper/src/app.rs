@@ -195,6 +195,8 @@ pub struct App {
     reflexes: crate::act::reflex::Reflexes,
     /// Running away from or towards the pointer.
     reflex_move: Option<reflexes::ReflexMove>,
+    /// A line that stays, waiting for him to step off the user's work first.
+    ring_after_move: Option<brain::Item>,
     /// Something to sense: a pointer reading, an idle reading or a new active window.
     sense_due: bool,
     /// The user came back (true) or went away (false), not yet reacted to.
@@ -265,6 +267,7 @@ impl App {
             next_poll: None,
             reflexes: crate::act::reflex::Reflexes::new(seed()),
             reflex_move: None,
+            ring_after_move: None,
             sense_due: false,
             pending_presence: None,
             presence_idle: None,
@@ -669,6 +672,7 @@ impl App {
             return Ok(());
         }
         let anchor = self.bubble_anchor();
+        let zone = self.work_zone();
         let (Some(x11), Some(robot), Some(text), Some(anchor)) =
             (&self.x11, &mut self.robot, &self.text, anchor)
         else {
@@ -677,7 +681,7 @@ impl App {
         let scale = robot.overlay.window.scale_factor() as f32;
         let layout = bubble::layout_with(text, line, buttons, scale);
         let size = (layout.width as i32, layout.height as i32);
-        let placement = place_bubble(anchor, size, robot_area(x11, robot));
+        let placement = place_bubble(anchor, size, robot_area(x11, robot), zone);
 
         let px = PhysicalSize::new(layout.width, layout.height).into();
         let mut overlay =
@@ -739,13 +743,14 @@ impl App {
     /// Keep the bubble next to the robot while it's dragged.
     fn follow_robot(&mut self) {
         let anchor = self.bubble_anchor();
+        let zone = self.work_zone();
         let (Some(x11), Some(robot), Some(bubble), Some(text), Some(anchor)) =
             (&self.x11, &self.robot, &mut self.bubble, &self.text, anchor)
         else {
             return;
         };
         let size = (bubble.layout.width as i32, bubble.layout.height as i32);
-        let placement = place_bubble(anchor, size, robot_area(x11, robot));
+        let placement = place_bubble(anchor, size, robot_area(x11, robot), zone);
         if placement == bubble.placement {
             return;
         }
@@ -925,6 +930,12 @@ impl ApplicationHandler<UserEvent> for App {
             self.sense_reflexes(now);
         }
         let move_wake = self.advance_reflex_move(now);
+        // The step aside is over, or was cut short: the line opens wherever he is.
+        if self.reflex_move.is_none()
+            && let Some(item) = self.ring_after_move.take()
+        {
+            self.present_item(event_loop, item);
+        }
         let act_wake = self.advance_activity(event_loop, now);
         let fallback_wake = self.check_fallback(now);
         let closing_wake = self.check_closing(event_loop, now);

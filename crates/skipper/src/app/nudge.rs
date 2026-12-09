@@ -60,6 +60,20 @@ fn speak_on_arrival(mail_waiting: bool, showing_sticky: bool) -> bool {
 }
 
 impl App {
+    /// Where to step to before a reminder opens, if he is over the user's work.
+    pub(super) fn reminder_step_aside(&self) -> Option<(i32, i32)> {
+        let robot = self.robot.as_ref()?;
+        let size = robot.overlay.window.inner_size();
+        let window = Rect::new(
+            robot.at.0,
+            robot.at.1,
+            size.width as i32,
+            size.height as i32,
+        );
+        let me = figure_rect(window, robot.overlay.window.scale_factor() as f32);
+        self.with_stage(None, |stage, _| reminder_spot(me, stage))
+    }
+
     /// Out on a trip of either kind.
     pub(super) fn flying(&self) -> bool {
         self.trip.is_some() || self.visit.is_some()
@@ -195,6 +209,17 @@ pub(super) fn visit_target(
         Side::Right
     };
     Some((spot, side))
+}
+
+/// Where a line that stays should move him first: beside the work, if his figure `me`
+/// is over the work zone and there is a spot. None: open the bubble where he is.
+pub(super) fn reminder_spot(me: Rect, stage: &Stage) -> Option<(i32, i32)> {
+    let zone = stage.zone?;
+    if !zone.intersects(&me) {
+        return None;
+    }
+    let mut rng = fastrand::Rng::with_seed((stage.at.0 as u64) << 32 ^ stage.at.1 as u64);
+    resolve(Place::NearWork, stage, &mut rng)
 }
 
 /// Gap between the pointer and the tapping hand, logical px.
@@ -345,7 +370,8 @@ mod tests {
         let zone = Rect::new(600, 100, 600, 500);
         let st = stage(&areas, Some(zone), Some((800, 300)));
         let (at, side) = target(&st, 5).expect("a spot");
-        assert!(at.0 + 160 <= zone.x || at.0 >= zone.x + zone.w, "{at:?}");
+        let fig = figure_rect(Rect::new(at.0, at.1, 160, 140), 1.0);
+        assert!(!zone.intersects(&fig), "{at:?}");
         let toward_right = zone.centre().0 > at.0 + 80;
         assert_eq!(
             side,
@@ -361,14 +387,17 @@ mod tests {
     fn visit_never_lands_in_zone() {
         let areas = [SCREEN];
         let zone = Rect::new(500, 200, 900, 700);
+        let mut found = 0;
         for seed in 0..200u64 {
             let pointer = Some((600 + (seed as i32 * 3) % 700, 300 + (seed as i32 * 7) % 500));
             let st = stage(&areas, Some(zone), pointer);
             if let Some((at, _)) = target(&st, seed) {
+                found += 1;
                 let fig = figure_rect(Rect::new(at.0, at.1, 160, 140), 1.0);
                 assert!(!zone.intersects(&fig), "{seed}: {at:?}");
             }
         }
+        assert!(found > 0, "never found a spot");
     }
 
     #[test]
@@ -377,5 +406,31 @@ mod tests {
         let areas = [SCREEN];
         let st = stage(&areas, Some(Rect::new(0, 0, 1920, 1080)), Some((800, 500)));
         assert_eq!(target(&st, 9), None);
+    }
+
+    #[test]
+    fn reminder_moves_him_off_the_work() {
+        let areas = [SCREEN];
+        let zone = Rect::new(1500, 600, 400, 400);
+        let mut st = stage(&areas, Some(zone), None);
+        st.at = (1600, 900);
+        let me = figure_rect(Rect::new(1600, 900, 160, 140), 1.0);
+        let at = reminder_spot(me, &st).expect("a spot");
+        let fig = figure_rect(Rect::new(at.0, at.1, 160, 140), 1.0);
+        assert!(!zone.intersects(&fig), "{at:?}");
+    }
+
+    #[test]
+    fn reminder_stays_put_when_clear_or_idle_or_boxed_in() {
+        let areas = [SCREEN];
+        let zone = Rect::new(100, 100, 400, 400);
+        let mut st = stage(&areas, Some(zone), None);
+        let clear = figure_rect(Rect::new(1700, 900, 160, 140), 1.0);
+        assert_eq!(reminder_spot(clear, &st), None, "not over the work");
+        st.zone = None;
+        let over = figure_rect(Rect::new(200, 200, 160, 140), 1.0);
+        assert_eq!(reminder_spot(over, &st), None, "user idle");
+        st.zone = Some(SCREEN);
+        assert_eq!(reminder_spot(over, &st), None, "nowhere to stand");
     }
 }

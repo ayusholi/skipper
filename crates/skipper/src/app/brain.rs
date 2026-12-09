@@ -7,6 +7,7 @@ use skipper_protocol::{Action, BodyEvent, BrainCommand, Mood, Outcome, SoundName
 use winit::event::MouseButton;
 use winit::event_loop::ActiveEventLoop;
 
+use crate::act::script::Speed;
 use crate::config;
 use crate::lines;
 use crate::link::policy::{self, Kind, Moment, Verdict};
@@ -400,6 +401,7 @@ impl App {
             && self.input.is_none()
             && self.menu.is_none()
             && !self.flying()
+            && self.ring_after_move.is_none()
             && !self.sleeping()
             && !self.waking(Instant::now());
         let silenced = self.silenced();
@@ -431,6 +433,27 @@ impl App {
         if item.kind() != Kind::Remark {
             self.stop_activity(Outcome::Interrupted);
         }
+        // A line that stays must not sit over his work: step beside it first.
+        if matches!(item, Item::Say { sticky: true, .. })
+            && let Some(spot) = self.reminder_step_aside()
+        {
+            self.cancel_reflex_move();
+            self.run_to(
+                Instant::now(),
+                Some(spot),
+                Speed::Run,
+                (Expression::Idle, Duration::ZERO),
+                false,
+            );
+            if self.reflex_move.is_some() {
+                self.ring_after_move = Some(item);
+                return;
+            }
+        }
+        self.present_item(event_loop, item);
+    }
+
+    pub(super) fn present_item(&mut self, event_loop: &ActiveEventLoop, item: Item) {
         match &item {
             Item::Say { text, .. } => self.say(event_loop, text, true),
             Item::Confirm { text, yes, no, .. } => {

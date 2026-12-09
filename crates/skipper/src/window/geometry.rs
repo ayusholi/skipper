@@ -204,7 +204,14 @@ pub fn figure_rect(window: Rect, scale: f32) -> Rect {
 
 /// Put a `bubble`-sized window beside the robot's face: on the left if it fits,
 /// else on the right, else on whichever side has more space. Clamped inside `area`.
-pub fn place_bubble(robot: Rect, bubble: (i32, i32), area: Rect) -> BubblePlacement {
+/// `avoid`: the work zone. If the chosen side's bubble lands on it and the other side
+/// fits and misses it, use the other side.
+pub fn place_bubble(
+    robot: Rect,
+    bubble: (i32, i32),
+    area: Rect,
+    avoid: Option<Rect>,
+) -> BubblePlacement {
     let (w, h) = bubble;
     // The robot window has a clear margin round the head; let the tail reach into it.
     let overlap = robot.w / 12;
@@ -214,10 +221,22 @@ pub fn place_bubble(robot: Rect, bubble: (i32, i32), area: Rect) -> BubblePlacem
     let fits_right = right_x + w <= area.x + area.w;
     let more_room_left = robot.x - area.x >= area.x + area.w - (robot.x + robot.w);
     let tail_right = fits_left || (!fits_right && more_room_left);
-    let x = if tail_right { left_x } else { right_x };
-    let x = x.clamp(area.x, (area.x + area.w - w).max(area.x));
     let face_y = robot.y + robot.h / 2;
     let y = (face_y - h / 2).clamp(area.y, (area.y + area.h - h).max(area.y));
+    let at = |tail_right: bool| {
+        let x = if tail_right { left_x } else { right_x };
+        x.clamp(area.x, (area.x + area.w - w).max(area.x))
+    };
+    let hits = |x: i32| avoid.is_some_and(|z| z.intersects(&Rect::new(x, y, w, h)));
+    let mut tail_right = tail_right;
+    if hits(at(tail_right)) {
+        let other = !tail_right;
+        let other_fits = if other { fits_left } else { fits_right };
+        if other_fits && !hits(at(other)) {
+            tail_right = other;
+        }
+    }
+    let x = at(tail_right);
     let margin = h / 8;
     let tail_y = (face_y - y).clamp(margin, h - margin);
     BubblePlacement {
@@ -306,8 +325,8 @@ mod tests {
             assert_eq!(figure_rect(window, scale), old);
             let bubble = (s(200.0), s(60.0));
             assert_eq!(
-                place_bubble(figure_rect(window, scale), bubble, area),
-                place_bubble(old, bubble, area)
+                place_bubble(figure_rect(window, scale), bubble, area, None),
+                place_bubble(old, bubble, area, None)
             );
         }
     }
@@ -486,7 +505,7 @@ mod bubble_tests {
     #[test]
     fn sits_left_of_the_robot_when_there_is_room() {
         let robot = Rect::new(8304, 4134, 240, 240); // bottom-right corner
-        let p = place_bubble(robot, SIZE, AREA);
+        let p = place_bubble(robot, SIZE, AREA, None);
         assert!(p.tail_right, "tail on the edge facing the robot");
         assert!(p.x < robot.x && p.x + SIZE.0 <= robot.x + robot.w / 8);
         assert_eq!(p.y + p.tail_y, robot.y + robot.h / 2, "aims at the face");
@@ -496,16 +515,37 @@ mod bubble_tests {
     #[test]
     fn flips_to_the_right_when_the_left_is_full() {
         let robot = Rect::new(AREA.x, 3000, 240, 240);
-        let p = place_bubble(robot, SIZE, AREA);
+        let p = place_bubble(robot, SIZE, AREA, None);
         assert!(!p.tail_right);
         assert!(p.x >= robot.x + robot.w * 7 / 8, "{p:?}");
         assert!(inside(&p));
     }
 
     #[test]
+    fn avoids_the_work_zone_by_taking_the_other_side() {
+        let robot = Rect::new(6500, 3000, 240, 240);
+        let normal = place_bubble(robot, SIZE, AREA, None);
+        assert!(normal.tail_right, "prefers the left");
+        let zone = Rect::new(normal.x - 50, normal.y - 50, 300, 300);
+        let p = place_bubble(robot, SIZE, AREA, Some(zone));
+        assert!(!p.tail_right);
+        assert!(!zone.intersects(&Rect::new(p.x, p.y, SIZE.0, SIZE.1)));
+    }
+
+    #[test]
+    fn keeps_its_side_when_both_are_blocked() {
+        let robot = Rect::new(6500, 3000, 240, 240);
+        let zone = Rect::new(AREA.x, AREA.y, AREA.w, AREA.h);
+        assert_eq!(
+            place_bubble(robot, SIZE, AREA, Some(zone)),
+            place_bubble(robot, SIZE, AREA, None)
+        );
+    }
+
+    #[test]
     fn stays_inside_at_the_top_edge() {
         let robot = Rect::new(AREA.x, AREA.y, 240, 240);
-        let p = place_bubble(robot, (400, 400), AREA);
+        let p = place_bubble(robot, (400, 400), AREA, None);
         assert_eq!(p.y, AREA.y);
         assert!(p.tail_y > 0 && p.tail_y < 400);
     }

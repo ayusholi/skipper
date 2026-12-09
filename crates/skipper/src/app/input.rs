@@ -48,6 +48,7 @@ impl App {
             figure_rect(robot.overlay.rect(), scale),
             (w as i32, h as i32),
             robot_area(x11, robot),
+            None,
         );
         let mut overlay = Overlay::create_typing(
             event_loop,
