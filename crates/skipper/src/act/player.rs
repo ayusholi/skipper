@@ -39,6 +39,7 @@ pub enum Travel {
         dy: f32,
         ms: u32,
         gait: Gait,
+        offscreen: bool,
     },
 }
 
@@ -54,6 +55,7 @@ enum Item {
         dy: f32,
         ms: u32,
         gait: Gait,
+        offscreen: bool,
     },
     Face {
         expression: Option<Expression>,
@@ -230,12 +232,19 @@ impl Player {
     fn enter(&mut self, beat: &mut Beat) {
         match &self.items[self.cursor] {
             Item::Go { .. } | Item::Wait { .. } => {}
-            Item::Nudge { dx, dy, ms, gait } => {
+            Item::Nudge {
+                dx,
+                dy,
+                ms,
+                gait,
+                offscreen,
+            } => {
                 beat.travel = Some(Travel::By {
                     dx: *dx,
                     dy: *dy,
                     ms: *ms,
                     gait: *gait,
+                    offscreen: *offscreen,
                 });
             }
             Item::Face { expression, .. } => self.face = *expression,
@@ -285,11 +294,18 @@ fn flatten(steps: &[Step], rng: &mut fastrand::Rng, out: &mut Vec<Item>) {
                 speed: *speed,
                 gait: *facing,
             }),
-            Step::Nudge { dx, dy, ms, facing } => out.push(Item::Nudge {
+            Step::Nudge {
+                dx,
+                dy,
+                ms,
+                facing,
+                offscreen,
+            } => out.push(Item::Nudge {
                 dx: *dx,
                 dy: *dy,
                 ms: *ms,
                 gait: *facing,
+                offscreen: *offscreen,
             }),
             Step::Face { expression, ms } => {
                 let expression = if expression == "keep" {
@@ -457,6 +473,7 @@ mod tests {
                     dy: -2.0,
                     ms: 200,
                     facing: Gait::Side,
+                    offscreen: true,
                 },
                 face("alert", 50),
             ]),
@@ -469,7 +486,8 @@ mod tests {
                 dx: 10.0,
                 dy: -2.0,
                 ms: 200,
-                gait: Gait::Side
+                gait: Gait::Side,
+                offscreen: true
             })
         );
         assert_eq!(p.step(t0 + ms(100), false).travel, None);

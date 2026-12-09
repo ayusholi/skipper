@@ -11,7 +11,7 @@ use crate::act::script::Gait;
 use crate::render::animation::{Body, Facing};
 use crate::sound::Cue;
 use crate::window::flight::Flight;
-use crate::window::geometry::{Rect, clamp_to_screen};
+use crate::window::geometry::{Rect, clamp_nudge, outward_dx};
 use crate::window::start_position;
 
 use super::{App, robot_area, seed};
@@ -312,16 +312,28 @@ impl App {
                     None => skipped = true,
                 }
             }
-            Some(Travel::By { dx, dy, ms, gait }) => {
+            Some(Travel::By {
+                dx,
+                dy,
+                ms,
+                gait,
+                offscreen,
+            }) => {
                 let scale = self.scale();
                 if let (Some(x11), Some(robot)) = (&self.x11, &self.robot) {
                     let size = robot.overlay.window.inner_size();
                     let size = (size.width as i32, size.height as i32);
+                    let area = [robot_area(x11, robot)];
+                    let dx = if offscreen {
+                        outward_dx(dx, robot.at, size, &area)
+                    } else {
+                        dx
+                    };
                     let want = (
                         robot.at.0 + (dx * scale).round() as i32,
                         robot.at.1 + (dy * scale).round() as i32,
                     );
-                    let to = clamp_to_screen(want, size, &[robot_area(x11, robot)]);
+                    let to = clamp_nudge(want, size, &area, offscreen);
                     let dist = ((to.0 - robot.at.0) as f32).hypot((to.1 - robot.at.1) as f32);
                     let px_per_s = dist / (ms.max(1) as f32 / 1000.0);
                     self.begin_travel(&mut run, now, to, px_per_s, gait, false);

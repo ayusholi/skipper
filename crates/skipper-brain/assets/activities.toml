@@ -1,4 +1,101 @@
-# What Skipper can do with his time. Task 14 fills in the rest.
+# What Skipper can do with his time. Every id has a script in the body's choreography.toml.
+
+[[activity]]
+id = "random_walk"
+category = "locomotion"
+energy = 2
+mood = { energy = 0.5 }
+place = "anywhere"
+cooldown_min = 8
+weight = 1.0
+then = [{ id = "look_around", odds = 0.3 }]
+
+[[activity]]
+id = "fast_run"
+category = "locomotion"
+energy = 3
+mood = { energy = 1.0 }
+place = "edge"
+cooldown_min = 15
+weight = 0.6
+then = [{ id = "tiny_jump", odds = 0.3 }]
+
+[[activity]]
+id = "tiny_jump"
+category = "locomotion"
+energy = 2
+mood = { energy = 0.7 }
+place = "here"
+cooldown_min = 10
+weight = 0.8
+
+[[activity]]
+id = "walk_backwards"
+category = "locomotion"
+energy = 1
+mood = { energy = 0.5 }
+place = "bottom"
+cooldown_min = 15
+weight = 0.6
+
+[[activity]]
+id = "walk_sideways"
+category = "locomotion"
+energy = 2
+mood = { energy = 0.6 }
+place = "bottom"
+cooldown_min = 15
+weight = 0.6
+
+[[activity]]
+id = "tiptoe"
+category = "locomotion"
+energy = 1
+mood = { energy = 0.3 }
+quiet_ok = true
+place = "anywhere"
+cooldown_min = 15
+weight = 0.8
+
+[[activity]]
+id = "confused"
+category = "emotion"
+energy = 0
+place = "here"
+cooldown_min = 12
+weight = 0.7
+
+[[activity]]
+id = "sit"
+category = "idle"
+energy = 0
+mood = { energy = -0.5 }
+quiet_ok = true
+place = "here"
+cooldown_min = 10
+weight = 1.0
+
+[[activity]]
+id = "nap"
+category = "idle"
+energy = 0
+mood = { energy = -1.0 }
+when = "user_away"
+quiet_ok = true
+place = "home"
+cooldown_min = 45
+weight = 1.0
+then = [{ id = "wake_up", odds = 1.0 }]
+
+[[activity]]
+id = "yawn"
+category = "idle"
+energy = 0
+mood = { energy = -0.6 }
+quiet_ok = true
+place = "here"
+cooldown_min = 12
+weight = 1.0
 
 [[activity]]
 id = "look_around"
@@ -7,4 +104,78 @@ energy = 0
 quiet_ok = true
 place = "here"
 cooldown_min = 5
-weight = 1.0
+weight = 1.5
+
+[[activity]]
+id = "blink"
+category = "idle"
+energy = 0
+quiet_ok = true
+place = "here"
+cooldown_min = 5
+weight = 1.5
+
+[[activity]]
+id = "breathe"
+category = "idle"
+energy = 0
+quiet_ok = true
+place = "here"
+cooldown_min = 5
+weight = 1.5
+
+[[activity]]
+id = "scratch_head"
+category = "idle"
+energy = 0
+mood = { energy = 0.2 }
+place = "here"
+cooldown_min = 12
+weight = 0.8
+
+[[activity]]
+id = "clean_self"
+category = "idle"
+energy = 0
+mood = { pride = 0.3 }
+place = "here"
+cooldown_min = 15
+weight = 0.8
+
+[[activity]]
+id = "lean_edge"
+category = "idle"
+energy = 1
+mood = { energy = -0.3 }
+quiet_ok = true
+place = "edge"
+cooldown_min = 20
+weight = 0.7
+
+[[activity]]
+id = "wake_up"
+category = "idle"
+energy = 0
+place = "here"
+cooldown_min = 5
+weight = 0.0
+# Never picked on its own: it only follows a nap.
+
+[[activity]]
+id = "edge_peek"
+category = "idle"
+energy = 1
+mood = { energy = 0.3 }
+place = "edge"
+cooldown_min = 20
+weight = 0.6
+
+[[activity]]
+id = "fix_voice_box"
+category = "defect"
+energy = 0
+mood = { irritation = 0.5 }
+place = "here"
+cooldown_min = 30
+weight = 0.5
+then = [{ id = "confused", odds = 0.4 }]

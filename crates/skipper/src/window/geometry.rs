@@ -121,6 +121,52 @@ pub fn clamp_to_screen(pos: (i32, i32), size: (i32, i32), monitors: &[Rect]) -> 
     monitors.iter().map(into).min_by_key(moved).unwrap_or(pos)
 }
 
+/// How far past a left or right screen edge an `offscreen` nudge may carry the window,
+/// as a fraction of the window's width.
+pub const OFFSCREEN_FRACTION: f32 = 0.7;
+
+/// An `offscreen` nudge's `dx` is a distance, not a direction: it points at whichever
+/// side edge of the nearest monitor the window is closer to.
+pub fn outward_dx(dx: f32, at: (i32, i32), size: (i32, i32), monitors: &[Rect]) -> f32 {
+    let cx = at.0 + size.0 / 2;
+    let Some(m) = monitors.iter().min_by_key(|m| (cx - (m.x + m.w / 2)).abs()) else {
+        return dx;
+    };
+    if cx < m.x + m.w / 2 {
+        -dx.abs()
+    } else {
+        dx.abs()
+    }
+}
+
+/// Where a nudge to `want` ends up. Normally wholly on screen; when `offscreen`, the
+/// window may stick out past the left or right edge of the nearest monitor by up to
+/// `OFFSCREEN_FRACTION` of its width. Vertically it always stays on screen.
+pub fn clamp_nudge(
+    want: (i32, i32),
+    size: (i32, i32),
+    monitors: &[Rect],
+    offscreen: bool,
+) -> (i32, i32) {
+    if !offscreen {
+        return clamp_to_screen(want, size, monitors);
+    }
+    let (cx, cy) = (want.0 + size.0 / 2, want.1 + size.1 / 2);
+    let dist = |m: &Rect| {
+        let (dx, dy) = (cx - (m.x + m.w / 2), cy - (m.y + m.h / 2));
+        dx as i64 * dx as i64 + dy as i64 * dy as i64
+    };
+    let Some(m) = monitors.iter().min_by_key(|m| dist(m)) else {
+        return want;
+    };
+    let out = (size.0 as f32 * OFFSCREEN_FRACTION) as i32;
+    (
+        want.0
+            .clamp(m.x - out, (m.x + m.w - size.0 + out).max(m.x - out)),
+        want.1.clamp(m.y, (m.y + m.h - size.1).max(m.y)),
+    )
+}
+
 /// Pointer travel (logical px) before a press becomes a drag instead of a click.
 pub const DRAG_THRESHOLD_PX: f64 = 4.0;
 
@@ -477,5 +523,31 @@ mod bubble_tests {
         let at = place_badges(Rect::new(870, 0, 120, 120), (30, 34), 7, area);
         assert!(at.iter().all(|&(_, y)| y >= 0 && y + 34 <= 800), "{at:?}");
         assert!(place_badges(robot, (30, 34), 0, area).is_empty());
+    }
+
+    #[test]
+    fn nudge_clamp_allows_seventy_percent_off_the_sides_only_when_asked() {
+        let m = [Rect::new(0, 0, 1000, 600)];
+        let size = (160, 140);
+        // Not offscreen: pulled fully back in.
+        assert_eq!(clamp_nudge((900, 100), size, &m, false), (840, 100));
+        // Offscreen: right edge may go 112 px past the monitor.
+        assert_eq!(clamp_nudge((900, 100), size, &m, true), (900, 100));
+        assert_eq!(clamp_nudge((990, 100), size, &m, true), (952, 100));
+        // Left side, the same.
+        assert_eq!(clamp_nudge((-50, 100), size, &m, true), (-50, 100));
+        assert_eq!(clamp_nudge((-300, 100), size, &m, true), (-112, 100));
+        // Vertical stays on screen either way.
+        assert_eq!(clamp_nudge((900, 900), size, &m, true), (900, 460));
+        assert_eq!(clamp_nudge((900, -40), size, &m, true), (900, 0));
+    }
+
+    #[test]
+    fn offscreen_dx_points_at_the_nearer_side() {
+        let m = [Rect::new(0, 0, 1000, 600)];
+        let size = (160, 140);
+        assert_eq!(outward_dx(112.0, (840, 100), size, &m), 112.0);
+        assert_eq!(outward_dx(112.0, (0, 100), size, &m), -112.0);
+        assert_eq!(outward_dx(-112.0, (840, 100), size, &m), 112.0);
     }
 }

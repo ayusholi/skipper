@@ -27,6 +27,9 @@ pub enum Step {
         ms: u32,
         #[serde(default)]
         facing: Gait,
+        /// May carry the window up to 70% of its width past a left or right screen edge.
+        #[serde(default)]
+        offscreen: bool,
     },
     /// Change the face. `"keep"` leaves it alone.
     Face {
@@ -470,9 +473,38 @@ steps = [{ do = "random", of = [[{ do = "wait", ms = 1 }], [{ do = "go" }]] }]
                 dx: 5.0,
                 dy: 0.0,
                 ms: 100,
-                facing: Gait::Forward
+                facing: Gait::Forward,
+                offscreen: false
             }
         );
         assert_eq!(Speed::Run.px_per_sec(), 220.0);
+    }
+
+    #[test]
+    fn builtin_has_every_e1_activity() {
+        let cat = Catalogue::builtin();
+        for id in [
+            "random_walk",
+            "fast_run",
+            "tiny_jump",
+            "walk_backwards",
+            "walk_sideways",
+            "tiptoe",
+            "confused",
+            "sit",
+            "nap",
+            "yawn",
+            "look_around",
+            "blink",
+            "breathe",
+            "scratch_head",
+            "clean_self",
+            "lean_edge",
+            "wake_up",
+            "fix_voice_box",
+            "edge_peek",
+        ] {
+            assert!(cat.get(id).is_some(), "{id} is missing or was skipped");
+        }
     }
 }

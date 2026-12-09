@@ -1,13 +1,202 @@
 # Activity scripts, one table per activity id. Each has `steps`, run in order.
 # A bad entry is logged and skipped; the rest still load.
+# Degrees for head_tilt and lean, 0..1 for crouch and lie, logical px for hop.
+# Arm moves do not wait: follow them with a `wait` for their length
+# (tap 400, wipe 900, scratch 1100, thump 500, stretch 900, rub 1000).
+
+[random_walk]
+steps = [
+    { do = "go", speed = "walk" },
+    { do = "wait", ms = 600 },
+    { do = "random", of = [
+        [{ do = "body", ms = 400, head_tilt = -10.0 }],
+        [{ do = "body", ms = 400, head_tilt = 10.0 }],
+    ] },
+    { do = "wait", ms = 500 },
+    { do = "body", ms = 400, head_tilt = 0.0 },
+]
+
+[fast_run]
+steps = [
+    { do = "body", ms = 200, crouch = 0.2 },
+    { do = "sound", cue = "whoosh" },
+    { do = "body", ms = 150, crouch = 0.0, lean = 12.0 },
+    { do = "go", speed = "run" },
+    { do = "body", ms = 150, lean = 0.0 },
+    { do = "body", ms = 120, hop = 3.0 },
+    { do = "body", ms = 120, hop = 0.0 },
+]
+
+[tiny_jump]
+steps = [
+    { do = "sound", cue = "boing" },
+    { do = "body", ms = 180, hop = 6.0 },
+    { do = "body", ms = 180, hop = 0.0 },
+    { do = "repeat", times = 2, steps = [
+        { do = "body", ms = 180, hop = 6.0 },
+        { do = "body", ms = 180, hop = 0.0 },
+    ] },
+]
+
+[walk_backwards]
+steps = [
+    { do = "face", expression = "idle", ms = 200 },
+    { do = "go", speed = "walk", facing = "backward" },
+]
+
+[walk_sideways]
+steps = [
+    { do = "body", ms = 250, head_tilt = 8.0 },
+    { do = "arms", left = "wipe", right = "wipe" },
+    { do = "go", speed = "walk", facing = "side" },
+    { do = "body", ms = 250, head_tilt = 0.0 },
+]
+
+[tiptoe]
+quiet_ok = true
+steps = [
+    { do = "body", ms = 350, crouch = 0.35 },
+    { do = "face", expression = "alert", ms = 200 },
+    { do = "go", speed = "creep" },
+    { do = "wait", ms = 500 },
+    { do = "body", ms = 350, crouch = 0.0 },
+]
+
+[confused]
+steps = [
+    { do = "body", ms = 400, head_tilt = 18.0 },
+    { do = "face", expression = "thinking", ms = 1200 },
+    { do = "body", ms = 500, head_tilt = -14.0 },
+    { do = "arm", side = "right", move = "scratch" },
+    { do = "wait", ms = 1100 },
+    { do = "body", ms = 400, head_tilt = 0.0 },
+]
+
+[sit]
+quiet_ok = true
+steps = [
+    { do = "body", ms = 500, crouch = 1.0 },
+    { do = "face", expression = "idle", ms = 6000 },
+    { do = "body", ms = 500, crouch = 0.0 },
+]
+
+[nap]
+quiet_ok = true
+steps = [
+    { do = "go", speed = "walk" },
+    { do = "body", ms = 800, lie = 1.0 },
+    { do = "random", of = [
+        [{ do = "face", expression = "sleeping", ms = 20000 }],
+        [{ do = "face", expression = "sleeping", ms = 30000 }],
+        [{ do = "face", expression = "sleeping", ms = 40000 }],
+    ] },
+    { do = "body", ms = 800, lie = 0.0 },
+]
+
+[yawn]
+quiet_ok = true
+steps = [
+    { do = "sound", cue = "sleepy" },
+    { do = "arms", left = "stretch", right = "stretch" },
+    { do = "body", ms = 400, head_tilt = -10.0 },
+    { do = "face", expression = "sleeping", ms = 900 },
+    { do = "body", ms = 300, head_tilt = 0.0 },
+]
 
 [look_around]
+quiet_ok = true
 steps = [
-    { do = "face", expression = "alert", ms = 600 },
-    { do = "body", ms = 350, head_tilt = -0.5 },
-    { do = "wait", ms = 500 },
-    { do = "body", ms = 500, head_tilt = 0.5 },
-    { do = "wait", ms = 500 },
-    { do = "body", ms = 350, head_tilt = 0.0 },
-    { do = "face", expression = "idle", ms = 400 },
+    { do = "body", ms = 600, head_tilt = -15.0 },
+    { do = "body", ms = 900, head_tilt = 15.0 },
+    { do = "body", ms = 600, head_tilt = 0.0 },
+    { do = "face", expression = "alert", ms = 2000 },
+]
+
+[blink]
+quiet_ok = true
+steps = [
+    { do = "face", expression = "sleeping", ms = 150 },
+    { do = "wait", ms = 200 },
+    { do = "face", expression = "sleeping", ms = 150 },
+]
+
+[breathe]
+quiet_ok = true
+steps = [
+    { do = "repeat", times = 3, steps = [
+        { do = "body", ms = 1500, crouch = 0.08 },
+        { do = "body", ms = 1500, crouch = 0.0 },
+    ] },
+]
+
+[scratch_head]
+steps = [
+    { do = "arm", side = "any", move = "scratch" },
+    { do = "body", ms = 500, head_tilt = 10.0 },
+    { do = "wait", ms = 700 },
+    { do = "body", ms = 300, head_tilt = 0.0 },
+]
+
+[clean_self]
+steps = [
+    { do = "random", of = [
+        [
+            { do = "arm", side = "left", move = "rub" },
+            { do = "wait", ms = 1000 },
+            { do = "arm", side = "right", move = "rub" },
+            { do = "wait", ms = 1000 },
+        ],
+        [
+            { do = "arm", side = "right", move = "rub" },
+            { do = "wait", ms = 1000 },
+            { do = "arm", side = "left", move = "rub" },
+            { do = "wait", ms = 1000 },
+        ],
+    ] },
+    { do = "face", expression = "pleased", ms = 800 },
+]
+
+[lean_edge]
+quiet_ok = true
+steps = [
+    { do = "go", speed = "walk" },
+    { do = "body", ms = 600, lean = -12.0 },
+    { do = "wait", ms = 8000 },
+    { do = "body", ms = 600, lean = 0.0 },
+]
+
+[wake_up]
+steps = [
+    { do = "face", expression = "sleeping", ms = 600 },
+    { do = "arms", left = "stretch", right = "stretch" },
+    { do = "wait", ms = 900 },
+    { do = "body", ms = 150, hop = 4.0 },
+    { do = "body", ms = 150, hop = 0.0 },
+    { do = "face", expression = "pleased", ms = 800 },
+]
+
+# The `offscreen` nudge points at the nearer side edge; the plain nudge back
+# pulls him wholly on screen again.
+[edge_peek]
+steps = [
+    { do = "go", speed = "walk" },
+    { do = "nudge", dx = 112.0, ms = 900, offscreen = true },
+    { do = "face", expression = "alert", ms = 2500 },
+    { do = "random", of = [
+        [{ do = "body", ms = 400, head_tilt = -12.0 }],
+        [{ do = "body", ms = 400, head_tilt = 12.0 }],
+    ] },
+    { do = "wait", ms = 600 },
+    { do = "body", ms = 300, head_tilt = 0.0 },
+    { do = "nudge", dx = 0.0, ms = 900 },
+]
+
+[fix_voice_box]
+steps = [
+    { do = "arm", side = "right", move = "thump" },
+    { do = "sound", cue = "static" },
+    { do = "face", expression = "annoyed", ms = 800 },
+    { do = "arm", side = "right", move = "thump" },
+    { do = "sound", cue = "static" },
+    { do = "face", expression = "idle", ms = 600 },
 ]
