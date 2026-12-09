@@ -443,6 +443,10 @@ impl App {
             log!("hiding");
             self.stop_activity(Outcome::Interrupted);
             self.cancel_reflex_move();
+            // A line held for his step aside waits for him to come back.
+            if let Some(item) = self.ring_after_move.take() {
+                self.brain.put_back(item);
+            }
             self.end_drag();
             self.press = None;
             self.menu = None;
@@ -931,10 +935,8 @@ impl ApplicationHandler<UserEvent> for App {
         }
         let move_wake = self.advance_reflex_move(now);
         // The step aside is over, or was cut short: the line opens wherever he is.
-        if self.reflex_move.is_none()
-            && let Some(item) = self.ring_after_move.take()
-        {
-            self.present_item(event_loop, item);
+        if self.reflex_move.is_none() {
+            self.release_after_move(event_loop);
         }
         let act_wake = self.advance_activity(event_loop, now);
         let fallback_wake = self.check_fallback(now);

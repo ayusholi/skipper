@@ -390,20 +390,35 @@ impl App {
 
     // ---- the bubble ----------------------------------------------------------
 
-    /// Put up the first waiting thing that may be shown now.
-    pub(super) fn show_waiting(&mut self, event_loop: &ActiveEventLoop) {
-        if self.brain.waiting.is_empty() {
-            return;
-        }
-        let free = self.robot.is_some()
+    /// Nothing is in the way of a new bubble.
+    fn can_show(&self) -> bool {
+        self.robot.is_some()
             && !self.hidden
             && self.bubble.is_none()
             && self.input.is_none()
             && self.menu.is_none()
             && !self.flying()
-            && self.ring_after_move.is_none()
             && !self.sleeping()
-            && !self.waking(Instant::now());
+            && !self.waking(Instant::now())
+    }
+
+    /// His step aside is over: open the line he was holding, or give it back to the queue.
+    pub(super) fn release_after_move(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(item) = self.ring_after_move.take() else {
+            return;
+        };
+        match release_after_move(self.can_show()) {
+            Release::Present => self.present_item(event_loop, item),
+            Release::PutBack => self.brain.put_back(item),
+        }
+    }
+
+    /// Put up the first waiting thing that may be shown now.
+    pub(super) fn show_waiting(&mut self, event_loop: &ActiveEventLoop) {
+        if self.brain.waiting.is_empty() {
+            return;
+        }
+        let free = self.can_show() && self.ring_after_move.is_none();
         let silenced = self.silenced();
         let replying = self.brain.replying();
         let mut index = 0;
@@ -465,6 +480,8 @@ impl App {
             }
         }
         let Some(bubble) = self.bubble.as_mut() else {
+            // A line that stays is not lost: it goes back to be shown later.
+            self.brain.put_back(item);
             return log!("couldn't show what the brain sent");
         };
         match item.kind() {
@@ -739,4 +756,31 @@ fn clip(text: &str, max: usize) -> String {
         .map(|c| if c.is_control() && c != '\n' { ' ' } else { c })
         .take(max)
         .collect()
+}
+
+/// What to do with a line held while he stepped aside.
+#[derive(Debug, PartialEq, Eq)]
+enum Release {
+    Present,
+    PutBack,
+}
+
+/// Present it only if a bubble could open now; otherwise it rejoins the queue.
+fn release_after_move(can_show: bool) -> Release {
+    if can_show {
+        Release::Present
+    } else {
+        Release::PutBack
+    }
+}
+
+#[cfg(test)]
+mod release_tests {
+    use super::*;
+
+    #[test]
+    fn a_held_line_is_presented_only_when_a_bubble_can_open() {
+        assert_eq!(release_after_move(true), Release::Present);
+        assert_eq!(release_after_move(false), Release::PutBack);
+    }
 }
