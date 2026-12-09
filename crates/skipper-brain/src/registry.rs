@@ -56,7 +56,9 @@ impl Registry {
             | AppIdle { .. }
             | AppClosed { .. }
             | FullscreenChanged { .. }
-            | ActionResult { .. } => None,
+            | ActionResult { .. }
+            | ActivityEnded { .. }
+            | Reflex { .. } => None,
         };
         let body = self
             .bodies

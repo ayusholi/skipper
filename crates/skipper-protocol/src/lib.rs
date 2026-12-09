@@ -4,7 +4,7 @@
 //! message's own fields, which are tagged with `type`:
 //!
 //! ```json
-//! {"protocol_version": 3, "type": "user_text", "text": "timer 10m"}
+//! {"protocol_version": 6, "type": "user_text", "text": "timer 10m"}
 //! ```
 
 pub mod command;
@@ -13,7 +13,8 @@ mod time;
 
 pub use command::Command;
 pub use message::{
-    Action, BodyEvent, BrainCommand, DeviceKind, Envelope, IconKind, Mood, PROTOCOL_VERSION, Repo,
-    SoundName, TOKEN_ENV, TOKEN_SERVICE, TOKEN_USER, Work,
+    Action, BodyEvent, BrainCommand, DeviceKind, Envelope, IconKind, Mood, Outcome,
+    PROTOCOL_VERSION, Place, ReflexKind, Repo, SoundName, TOKEN_ENV, TOKEN_SERVICE, TOKEN_USER,
+    Work,
 };
 pub use time::TimeOfDay;

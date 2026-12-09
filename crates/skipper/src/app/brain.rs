@@ -267,6 +267,11 @@ impl App {
                 }
             }
             BrainCommand::RunAction { request_id, action } => self.run_action(request_id, action),
+            BrainCommand::Perform {
+                activity, place, ..
+            } => {
+                log!("perform {activity} ({place:?})");
+            }
         }
     }
 

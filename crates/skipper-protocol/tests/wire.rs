@@ -3,8 +3,8 @@
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use skipper_protocol::{
-    Action, BodyEvent, BrainCommand, DeviceKind, Envelope, IconKind, Mood, PROTOCOL_VERSION, Repo,
-    SoundName, Work,
+    Action, BodyEvent, BrainCommand, DeviceKind, Envelope, IconKind, Mood, Outcome,
+    PROTOCOL_VERSION, Place, ReflexKind, Repo, SoundName, Work,
 };
 
 fn body_events() -> Vec<(&'static str, BodyEvent)> {
@@ -46,6 +46,19 @@ fn body_events() -> Vec<(&'static str, BodyEvent)> {
             },
         ),
         ("quiet_changed", QuietChanged { quiet: true }),
+        (
+            "activity_ended",
+            ActivityEnded {
+                activity: "sweep_dust".into(),
+                outcome: Outcome::Interrupted,
+            },
+        ),
+        (
+            "reflex",
+            Reflex {
+                kind: ReflexKind::WavedHello,
+            },
+        ),
         ("robot_clicked", RobotClicked),
         ("user_active", UserActive { seconds: 3000 }),
         ("user_idle", UserIdle { seconds: 301 }),
@@ -200,6 +213,22 @@ fn brain_commands() -> Vec<(&'static str, BrainCommand)> {
             },
         ),
         (
+            "perform",
+            Perform {
+                activity: "sweep_dust".into(),
+                place: Place::NearWork,
+                line: Some("Dust. Hostile.".into()),
+            },
+        ),
+        (
+            "perform",
+            Perform {
+                activity: "stretch".into(),
+                place: Place::Here,
+                line: None,
+            },
+        ),
+        (
             "nudge",
             Nudge {
                 text: "Mail from A: b.".into(),
@@ -260,9 +289,11 @@ fn no_message_type_is_left_untested() {
             BodyEvent::FullscreenChanged { .. } => 10,
             BodyEvent::ActionResult { .. } => 11,
             BodyEvent::QuietChanged { .. } => 12,
+            BodyEvent::ActivityEnded { .. } => 13,
+            BodyEvent::Reflex { .. } => 14,
         })
         .collect();
-    assert_eq!(body.len(), 13);
+    assert_eq!(body.len(), 15);
     let brain: std::collections::HashSet<usize> = brain_commands()
         .iter()
         .map(|(_, c)| match c {
@@ -275,9 +306,10 @@ fn no_message_type_is_left_untested() {
             BrainCommand::SetQuiet { .. } => 6,
             BrainCommand::Mail { .. } => 7,
             BrainCommand::Nudge { .. } => 8,
+            BrainCommand::Perform { .. } => 9,
         })
         .collect();
-    assert_eq!(brain.len(), 9);
+    assert_eq!(brain.len(), 10);
 }
 
 /// The wire format itself, so a rename can't slip through unnoticed.
@@ -289,7 +321,7 @@ fn the_json_looks_like_this() {
     });
     assert_eq!(
         serde_json::to_value(&hello).unwrap(),
-        json!({"protocol_version": 5, "type": "hello", "body_id": "laptop-1", "device": "laptop"})
+        json!({"protocol_version": 6, "type": "hello", "body_id": "laptop-1", "device": "laptop"})
     );
     let close = Envelope::new(BrainCommand::RunAction {
         request_id: "r9".into(),
@@ -297,7 +329,7 @@ fn the_json_looks_like_this() {
     });
     assert_eq!(
         serde_json::to_value(&close).unwrap(),
-        json!({"protocol_version": 5, "type": "run_action", "request_id": "r9",
+        json!({"protocol_version": 6, "type": "run_action", "request_id": "r9",
                "action": {"type": "close_window", "window_id": 7}})
     );
 }
@@ -349,7 +381,7 @@ fn icon_kinds_are_spelled_like_this() {
 #[test]
 fn awake_with_nothing_known() {
     let awake: Envelope<BodyEvent> =
-        serde_json::from_str(r#"{"protocol_version":5,"type":"awake"}"#).unwrap();
+        serde_json::from_str(r#"{"protocol_version":6,"type":"awake"}"#).unwrap();
     assert_eq!(
         awake.message,
         BodyEvent::Awake {
@@ -364,7 +396,7 @@ fn awake_with_nothing_known() {
     });
     assert_eq!(
         serde_json::to_value(&awake).unwrap(),
-        json!({"protocol_version": 5, "type": "awake",
+        json!({"protocol_version": 6, "type": "awake",
                "work": {"repo": null, "app": "Code"}})
     );
 }
@@ -379,5 +411,61 @@ fn the_new_fields_may_be_left_out() {
             text: "x".into(),
             age_seconds: 0
         }
+    );
+}
+
+#[test]
+fn perform_wire_shape() {
+    let perform = Envelope::new(BrainCommand::Perform {
+        activity: "sweep_dust".into(),
+        place: Place::NearWork,
+        line: None,
+    });
+    let text = serde_json::to_string(&perform).unwrap();
+    assert_eq!(
+        text,
+        r#"{"protocol_version":6,"type":"perform","activity":"sweep_dust","place":"near_work","line":null}"#
+    );
+    let back: Envelope<BrainCommand> = serde_json::from_str(&text).unwrap();
+    assert_eq!(back, perform);
+}
+
+#[test]
+fn perform_without_line_parses() {
+    let got: Envelope<BrainCommand> = serde_json::from_str(
+        r#"{"protocol_version":6,"type":"perform","activity":"stretch","place":"here"}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        got.message,
+        BrainCommand::Perform {
+            activity: "stretch".into(),
+            place: Place::Here,
+            line: None
+        }
+    );
+}
+
+#[test]
+fn activity_ended_wire_shape() {
+    let ended = Envelope::new(BodyEvent::ActivityEnded {
+        activity: "sweep_dust".into(),
+        outcome: Outcome::Skipped,
+    });
+    assert_eq!(
+        serde_json::to_value(&ended).unwrap(),
+        json!({"protocol_version": 6, "type": "activity_ended",
+               "activity": "sweep_dust", "outcome": "skipped"})
+    );
+}
+
+#[test]
+fn reflex_wire_shape() {
+    let reflex = Envelope::new(BodyEvent::Reflex {
+        kind: ReflexKind::WavedGoodbye,
+    });
+    assert_eq!(
+        serde_json::to_value(&reflex).unwrap(),
+        json!({"protocol_version": 6, "type": "reflex", "kind": "waved_goodbye"})
     );
 }

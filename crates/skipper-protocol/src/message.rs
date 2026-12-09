@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 5;
+pub const PROTOCOL_VERSION: u32 = 6;
 
 /// Where both ends find the shared token: this keyring entry, or the variable.
 pub const TOKEN_SERVICE: &str = "skipper";
@@ -98,6 +98,17 @@ pub enum BodyEvent {
         ok: bool,
         detail: Option<String>,
     },
+    /// A `perform` has finished, one way or another.
+    ActivityEnded {
+        /// The id the brain asked for.
+        activity: String,
+        outcome: Outcome,
+    },
+    /// Something the robot did by himself, on the spot, that the brain may
+    /// want to remark on.
+    Reflex {
+        kind: ReflexKind,
+    },
 }
 
 /// What the user seems to be busy with, as far as the body can tell.
@@ -184,6 +195,66 @@ pub enum BrainCommand {
     Nudge {
         text: String,
     },
+    /// Go and do a named activity; answered with `activity_ended`.
+    Perform {
+        /// An activity id such as `sweep_dust`. The body skips ids it doesn't know.
+        activity: String,
+        /// Where to do it.
+        place: Place,
+        /// Said while doing it, if given.
+        #[serde(default)]
+        line: Option<String>,
+    },
+}
+
+/// Where an activity happens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Place {
+    /// Right where he is.
+    Here,
+    /// Anywhere on the screen outside the work zone.
+    Anywhere,
+    /// Along a screen edge.
+    Edge,
+    /// In a screen corner.
+    Corner,
+    /// His usual corner.
+    Home,
+    /// Close to the mouse pointer.
+    NearPointer,
+    /// Close to the window being worked in, but never in front of it.
+    NearWork,
+    /// Along the bottom of the screen.
+    Bottom,
+}
+
+/// How an activity ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    /// Ran to the end.
+    Done,
+    /// Cut short by something that mattered more.
+    Interrupted,
+    /// Never started: quiet hours, an unknown id, no room.
+    Skipped,
+    /// Started and went wrong.
+    Failed,
+}
+
+/// What the robot did on his own, as told in `reflex`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReflexKind {
+    Dragged,
+    Dropped,
+    Poked,
+    Fled,
+    Followed,
+    WavedHello,
+    WavedGoodbye,
+    Flinched,
 }
 
 /// The robot's lasting moods.

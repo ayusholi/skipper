@@ -354,7 +354,10 @@ impl Mind {
             BodyEvent::FullscreenChanged { fullscreen } => {
                 self.device(body).fullscreen = fullscreen
             }
-            BodyEvent::Hello { .. } | BodyEvent::AppClosed { .. } => {}
+            BodyEvent::Hello { .. }
+            | BodyEvent::AppClosed { .. }
+            | BodyEvent::ActivityEnded { .. }
+            | BodyEvent::Reflex { .. } => {}
         }
         self.faces(&mut out);
         out
