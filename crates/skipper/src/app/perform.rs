@@ -7,6 +7,7 @@ use winit::event_loop::ActiveEventLoop;
 
 use crate::act::place::{Route, Stage, resolve, route};
 use crate::act::player::{Player, Travel};
+use crate::act::script::Gait;
 use crate::render::animation::{Body, Facing};
 use crate::sound::Cue;
 use crate::window::flight::Flight;
@@ -32,7 +33,7 @@ pub(super) struct Running {
     to_place: bool,
     /// The travel just finished: the player hears of it on the next frame.
     arrived: bool,
-    gait: crate::act::script::Gait,
+    gait: Gait,
     /// Sign of the travel along x.
     dir: i32,
     facing: Facing,
@@ -83,17 +84,12 @@ impl Hook {
 }
 
 fn place_named(name: &str) -> Option<Place> {
-    Some(match name {
-        "here" => Place::Here,
-        "anywhere" => Place::Anywhere,
-        "edge" => Place::Edge,
-        "corner" => Place::Corner,
-        "home" => Place::Home,
-        "near_pointer" => Place::NearPointer,
-        "near_work" => Place::NearWork,
-        "bottom" => Place::Bottom,
-        _ => return None,
-    })
+    serde_json::from_value(serde_json::Value::String(name.into())).ok()
+}
+
+/// Why a script can't start: it travels to its place and there's no spot.
+fn nowhere_to_go(travels: bool, target: Option<(i32, i32)>) -> Option<&'static str> {
+    (travels && target.is_none()).then_some("no spot for its place")
 }
 
 /// Why an activity can't start right now, if it can't.
@@ -148,8 +144,7 @@ fn drive_at(
 }
 
 /// Which way he faces while travelling by `gait` towards `dir` (sign of the x travel).
-fn facing_for(gait: crate::act::script::Gait, dir: i32, now: Facing) -> Facing {
-    use crate::act::script::Gait;
+fn facing_for(gait: Gait, dir: i32, now: Facing) -> Facing {
     let towards = match dir.signum() {
         1 => Facing::Right,
         -1 => Facing::Left,
@@ -192,6 +187,7 @@ impl App {
             return skip(self, "unknown activity");
         };
         let quiet_ok = script.quiet_ok;
+        let travels = script.goes_to_place();
         if let Some(why) = perform_skipped(
             self.hidden,
             self.silenced() && !quiet_ok,
@@ -207,7 +203,6 @@ impl App {
         let (Some(x11), Some(robot)) = (&self.x11, &self.robot) else {
             return skip(self, "the robot isn't up");
         };
-        let player = Player::new(script, now, seed());
         let size = robot.overlay.window.inner_size();
         let size = (size.width as i32, size.height as i32);
         let scale = robot.overlay.window.scale_factor();
@@ -227,10 +222,15 @@ impl App {
             at: robot.at,
             size,
         };
-        let target = resolve(place, &stage, &mut fastrand::Rng::with_seed(seed()));
-        if target.is_none() {
-            log!("{id}: no spot for {place:?}");
+        let target = resolve(
+            place,
+            &stage,
+            &mut fastrand::Rng::with_seed(seed() ^ 0x9e37_79b9_7f4a_7c15),
+        );
+        if let Some(why) = nowhere_to_go(travels, target) {
+            return skip(self, &format!("{why} ({place:?})"));
         }
+        let player = Player::new(script, now, seed());
         log!("performing {id} ({place:?})");
         self.running = Some(Running {
             id,
@@ -383,7 +383,7 @@ impl App {
         now: Instant,
         to: (i32, i32),
         px_per_s: f32,
-        gait: crate::act::script::Gait,
+        gait: Gait,
         to_place: bool,
     ) {
         let (Some(x11), Some(robot)) = (&self.x11, &self.robot) else {
@@ -485,7 +485,6 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::act::script::Gait;
 
     #[test]
     fn none_when_clear() {
@@ -496,12 +495,29 @@ mod tests {
     }
 
     #[test]
-    fn each_reason_skips_the_activity() {
-        for i in 0..8 {
+    fn each_reason_skips_the_activity_with_its_own_words() {
+        let why = [
+            "he's hidden",
+            "he's quiet",
+            "he's out on a trip",
+            "he's being dragged",
+            "the menu or input box is open",
+            "something is on show",
+            "he's switching on or off",
+            "he's already at it",
+        ];
+        for (i, want) in why.into_iter().enumerate() {
             let f = |n| i == n;
             let skip = perform_skipped(f(0), f(1), f(2), f(3), f(4), f(5), f(6), f(7));
-            assert!(skip.is_some(), "{i}");
+            assert_eq!(skip, Some(want), "{i}");
         }
+    }
+
+    #[test]
+    fn no_spot_only_matters_to_a_script_that_travels() {
+        assert!(nowhere_to_go(true, None).is_some());
+        assert_eq!(nowhere_to_go(true, Some((1, 2))), None);
+        assert_eq!(nowhere_to_go(false, None), None);
     }
 
     #[test]
@@ -557,5 +573,18 @@ mod tests {
         assert_eq!(place_named("near_pointer"), Some(Place::NearPointer));
         assert_eq!(place_named("bottom"), Some(Place::Bottom));
         assert_eq!(place_named("nowhere"), None);
+        for p in [
+            Place::Here,
+            Place::Anywhere,
+            Place::Edge,
+            Place::Corner,
+            Place::Home,
+            Place::NearPointer,
+            Place::NearWork,
+            Place::Bottom,
+        ] {
+            let name = serde_json::to_value(p).unwrap();
+            assert_eq!(place_named(name.as_str().unwrap()), Some(p));
+        }
     }
 }

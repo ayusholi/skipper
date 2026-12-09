@@ -153,6 +153,21 @@ pub struct Script {
     pub steps: Vec<Step>,
 }
 
+impl Script {
+    /// Whether any step (inside `Repeat` or `Random` too) is a `Go` to the place.
+    pub fn goes_to_place(&self) -> bool {
+        fn any(steps: &[Step]) -> bool {
+            steps.iter().any(|s| match s {
+                Step::Go { .. } => true,
+                Step::Repeat { steps, .. } => any(steps),
+                Step::Random { of } => of.iter().any(|b| any(b)),
+                _ => false,
+            })
+        }
+        any(&self.steps)
+    }
+}
+
 pub struct Catalogue {
     scripts: HashMap<String, Script>,
 }
@@ -282,6 +297,26 @@ mod tests {
         );
         assert!(!c.get("a").unwrap().quiet_ok);
         assert!(c.get("b").unwrap().quiet_ok);
+    }
+
+    #[test]
+    fn goes_to_place_looks_inside_repeat_and_random() {
+        let c = Catalogue::parse(
+            r#"
+[plain]
+steps = [{ do = "wait", ms = 1 }, { do = "nudge", dx = 5.0, ms = 10 }]
+[direct]
+steps = [{ do = "go" }]
+[looped]
+steps = [{ do = "repeat", times = 2, steps = [{ do = "go" }] }]
+[picked]
+steps = [{ do = "random", of = [[{ do = "wait", ms = 1 }], [{ do = "go" }]] }]
+"#,
+        );
+        assert!(!c.get("plain").unwrap().goes_to_place());
+        assert!(c.get("direct").unwrap().goes_to_place());
+        assert!(c.get("looped").unwrap().goes_to_place());
+        assert!(c.get("picked").unwrap().goes_to_place());
     }
 
     #[test]
