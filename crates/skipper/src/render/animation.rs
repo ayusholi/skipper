@@ -138,6 +138,16 @@ pub enum Expression {
     BluetoothOn,
     /// Bluetooth switched off: slashed rune, flat mouth.
     BluetoothOff,
+    /// Mood-less feeling: eyes drooping at the outer corners, shallow frown.
+    Sad,
+    /// Sad, eyes shut-ish, a tear falling under each eye in a loop.
+    Crying,
+    /// Arc eyes, wide open grin.
+    Laughing,
+    /// Eyes down, small wavy mouth, blush dots under the eyes.
+    Embarrassed,
+    /// Wide round eyes under raised brows, round "o" mouth.
+    Surprised,
 }
 
 impl Expression {
@@ -171,13 +181,18 @@ impl Expression {
             "wifi_off" => Expression::WifiOff,
             "bluetooth_on" => Expression::BluetoothOn,
             "bluetooth_off" => Expression::BluetoothOff,
+            "sad" => Expression::Sad,
+            "crying" => Expression::Crying,
+            "laughing" => Expression::Laughing,
+            "embarrassed" => Expression::Embarrassed,
+            "surprised" => Expression::Surprised,
             _ => return None,
         })
     }
 
     /// Every expression (used by tests and the contact sheet).
     #[cfg(test)]
-    pub const ALL: [Expression; 16] = [
+    pub const ALL: [Expression; 21] = [
         Expression::Idle,
         Expression::Alert,
         Expression::Pleased,
@@ -194,6 +209,11 @@ impl Expression {
         Expression::WifiOff,
         Expression::BluetoothOn,
         Expression::BluetoothOff,
+        Expression::Sad,
+        Expression::Crying,
+        Expression::Laughing,
+        Expression::Embarrassed,
+        Expression::Surprised,
     ];
 }
 
@@ -408,6 +428,11 @@ impl Animator {
                 head.0 = SHAKE_PX * (std::f32::consts::TAU * SHAKE_HZ * t).sin();
             }
         }
+        if expression == Expression::Crying {
+            // Tears loop for as long as the face is shown, however it got here.
+            let since = now.saturating_duration_since(self.changed);
+            frame = (since.as_millis() / FRAME_STEP.as_millis() % (MAX_FRAME as u128 + 1)) as u8;
+        }
         let look = self
             .gaze
             .filter(|&(_, until)| now < until)
@@ -596,6 +621,7 @@ impl Animator {
             || self.shake.is_some()
             || within(self.changed, BLEND)
             || self.shown == Expression::Thinking
+            || self.shown == Expression::Crying
     }
 
     fn eye_open(&self, now: Instant) -> f32 {
@@ -1237,5 +1263,39 @@ mod mood_tests {
         seen.sort();
         seen.dedup();
         assert_eq!(seen, vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn tears_keep_falling_while_crying_is_the_activity_face() {
+        let t0 = Instant::now();
+        let mut a = Animator::new(t0, 3);
+        a.set_activity_face(Some(Expression::Crying));
+        let first = a.pose(t0);
+        assert_eq!(first.expression, Expression::Crying);
+        let mut seen: Vec<u8> = (0..100).map(|i| a.pose(t0 + ms(i * 120)).frame).collect();
+        seen.sort();
+        seen.dedup();
+        assert!(
+            seen.len() > 8,
+            "frames keep changing past the settled frame"
+        );
+        assert_eq!(a.next_frame(t0 + ms(12_000)), t0 + ms(12_000) + FRAME);
+    }
+
+    #[test]
+    fn crying_idles_when_not_shown() {
+        let t0 = Instant::now();
+        let mut a = Animator::new(t0, 3);
+        a.pose(t0);
+        a.set_activity_face(Some(Expression::Crying));
+        a.pose(t0 + ms(1000));
+        a.set_activity_face(None);
+        a.pose(t0 + ms(2000));
+        let now = t0 + ms(5000);
+        a.pose(now);
+        assert!(
+            a.next_frame(now) > now + FRAME,
+            "no fast redraws after crying"
+        );
     }
 }

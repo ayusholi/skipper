@@ -65,6 +65,36 @@ const THINKING_RIGHT: [&str; 10] = [
 ];
 const THINKING_RIGHT_EYE_ROWS: (usize, usize) = (2, 5);
 
+/// Drooping at the outer corners (left eye; the right one is its mirror).
+const SAD_LEFT: [&str; 6] = [
+    "....###", "..#####", ".######", "#######", "#######", ".#####.",
+];
+const SAD_RIGHT: [&str; 6] = [
+    "###....", "#####..", "######.", "#######", "#######", ".#####.",
+];
+/// Crying eyes: the bottom of the sad eyes, the rest squeezed shut.
+const CRY_EYE_ROWS: (usize, usize) = (0, 3);
+
+/// Round eyes under a raised brow line.
+const SURPRISED_EYE: [&str; 10] = [
+    "..#####..",
+    ".........",
+    ".#######.",
+    "#########",
+    "###...###",
+    "##.....##",
+    "##.....##",
+    "###...###",
+    "#########",
+    ".#######.",
+];
+
+/// Thin arcs, upturned (a laugh).
+const LAUGH_EYE: [&str; 3] = ["..###..", ".#...#.", "#.....#"];
+
+/// Eyes cast down.
+const DOWN_EYE: [&str; 3] = ["#######", "#######", ".#####."];
+
 // ---- icons -----------------------------------------------------------------
 
 /// A sealed envelope.
@@ -156,6 +186,14 @@ const DOTS: [[&str; 2]; 3] = [
     ["##.##...", "##.##..."],
     ["##.##.##", "##.##.##"],
 ];
+const SAD_MOUTH: [&str; 2] = [".#######.", "#.......#"];
+const LAUGH_MOUTH: [&str; 4] = [
+    "#############",
+    ".###########.",
+    "..#########..",
+    "...#######...",
+];
+const SHY_MOUTH: [&str; 2] = [".##..##.", "#..##..#"];
 const OH: [&str; 4] = [".###.", "#...#", "#...#", ".###."];
 const WOBBLY: [&str; 2] = [".##..##..##.", "#..##..##..#"];
 const ZIGZAG: [&str; 3] = ["..#...#...#..", ".#.#.#.#.#.#.", "#...#...#...#"];
@@ -164,6 +202,35 @@ const TALK: [[&str; 4]; 3] = [
     [".......", ".#####.", "#.....#", ".#####."],
     [".#####.", "#.....#", "#.....#", ".#####."],
 ];
+
+/// Tear streams run this many rows, a tear starting every `TEAR_ROWS` frames.
+const TEAR_ROWS: usize = 8;
+
+/// A squeezed eye with a tear falling under it (`phase` offsets the loop).
+fn crying_eye(art: &[&str], col: i32, f: usize, phase: usize, tear_col: usize) -> Item {
+    let mut eye = Item::art(col, 4, Ink::Mint, art).hide_rows(CRY_EYE_ROWS.0, CRY_EYE_ROWS.1);
+    let width = art[0].len();
+    // Pad down to the bottom of the screen, then light one tear pixel.
+    while eye.cells.len() < 14 {
+        eye.cells.push(vec![None; width]);
+    }
+    eye.cells[art.len() + (f + phase) % TEAR_ROWS][tear_col] = Some(Ink::Mint);
+    eye
+}
+
+/// An eye cast down, with blush dots two rows under it.
+fn shy_eye(col: i32) -> Item {
+    let mut eye = Item::art(col, 7, Ink::Mint, &DOWN_EYE);
+    for _ in 0..2 {
+        eye.cells.push(vec![None; 7]);
+    }
+    let mut blush = vec![None; 7];
+    for c in [1, 3, 5] {
+        blush[c] = Some(Ink::Amber);
+    }
+    eye.cells.push(blush);
+    eye
+}
 
 /// The items that make up `pose`'s face (never more than three).
 pub(super) fn items(pose: &Pose) -> Vec<Item> {
@@ -283,6 +350,27 @@ pub(super) fn items(pose: &Pose) -> Vec<Item> {
             };
             vec![icon, mint(11, 14, &FLAT)]
         }
+        Sad => vec![
+            mint(5, 4, &SAD_LEFT),
+            mint(20, 4, &SAD_RIGHT),
+            mint(11, 13, &SAD_MOUTH),
+        ],
+        Crying => vec![
+            crying_eye(&SAD_LEFT, 5, f, 0, 4),
+            crying_eye(&SAD_RIGHT, 20, f, TEAR_ROWS / 2, 2),
+            mint(11, 13, &SAD_MOUTH),
+        ],
+        Laughing => vec![
+            mint(5, 5, &LAUGH_EYE),
+            mint(20, 5, &LAUGH_EYE),
+            mint(9, 11, &LAUGH_MOUTH),
+        ],
+        Embarrassed => vec![shy_eye(5), shy_eye(20), mint(12, 15, &SHY_MOUTH)],
+        Surprised => vec![
+            mint(4, 1, &SURPRISED_EYE),
+            mint(19, 1, &SURPRISED_EYE),
+            mint(14, 13, &OH),
+        ],
     };
     v.truncate(3);
     v
@@ -445,6 +533,53 @@ mod tests {
                 assert_ne!(a.data(), b.data(), "{ea:?} looks identical to {eb:?}");
             }
         }
+    }
+
+    const NEW_FACES: [Expression; 5] = [
+        Expression::Sad,
+        Expression::Crying,
+        Expression::Laughing,
+        Expression::Embarrassed,
+        Expression::Surprised,
+    ];
+
+    #[test]
+    fn new_faces_have_names() {
+        for (e, name) in
+            NEW_FACES
+                .iter()
+                .zip(["sad", "crying", "laughing", "embarrassed", "surprised"])
+        {
+            assert_eq!(Expression::from_name(name), Some(*e));
+        }
+    }
+
+    #[test]
+    fn new_faces_draw_distinct_pixels() {
+        let mut faces = vec![(Expression::Idle, face(Expression::Idle))];
+        faces.extend(NEW_FACES.iter().map(|&e| (e, face(e))));
+        for (i, (ea, a)) in faces.iter().enumerate() {
+            for (eb, b) in &faces[i + 1..] {
+                assert_ne!(a.data(), b.data(), "{ea:?} looks identical to {eb:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn tears_move_only_when_crying() {
+        assert_ne!(
+            items(&pose(Expression::Crying, 0)),
+            items(&pose(Expression::Crying, 2))
+        );
+        assert_eq!(
+            items(&pose(Expression::Sad, 0)),
+            items(&pose(Expression::Sad, 2))
+        );
+        // The stream loops: the same frame, one loop later.
+        assert_eq!(
+            items(&pose(Expression::Crying, 1)),
+            items(&pose(Expression::Crying, 9))
+        );
     }
 
     /// Dev aid: `SKIPPER_PREVIEW=/tmp/faces.png cargo test contact_sheet -- --ignored`
