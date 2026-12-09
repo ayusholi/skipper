@@ -6,13 +6,14 @@ use std::time::{Duration, Instant};
 use skipper_protocol::{BodyEvent, Outcome, Place, ReflexKind};
 
 use crate::act::place::{Stage, away_spot, resolve, route};
-use crate::act::reflex::{Reflex, Senses, interrupts};
+use crate::act::reflex::{Reflex, Senses, click_is_on_me, interrupts};
 use crate::act::script::Speed;
 use crate::render::animation::{Body, Expression, Facing};
 use crate::render::arm::{Move, Side};
 use crate::sound::{Cue, Sound};
 use crate::watch::zone::REFLEX_STALE;
 use crate::window::geometry::{Rect, figure_rect};
+use crate::window::hitbox::hitbox;
 
 use super::perform::{Moving, POLL_IDLE, moving_for, travel_at};
 use super::{App, seed};
@@ -76,16 +77,28 @@ fn reflexes_blocked(
     dragging: bool,
     menu_or_input: bool,
     question_or_sticky: bool,
+    sticky_after_move: bool,
     on_a_trip: bool,
 ) -> bool {
-    hidden || waking_or_sleeping || dragging || menu_or_input || question_or_sticky || on_a_trip
+    hidden
+        || waking_or_sleeping
+        || dragging
+        || menu_or_input
+        || question_or_sticky
+        || sticky_after_move
+        || on_a_trip
 }
 
 impl App {
     /// Look at the world and let a reflex fire, if one is due. Called when the pointer has
     /// just been read, or the idle watcher or the focus has reported.
     pub(super) fn sense_reflexes(&mut self, now: Instant) {
-        let clicked = self.pointer.clicked();
+        // A click on anything of his is meant for him, not a fright.
+        let mine = self.my_rects();
+        let clicked = self
+            .pointer
+            .clicked()
+            .filter(|&p| !click_is_on_me(p, &mine));
         let presence = self.pending_presence.take();
         let window = self.pending_look.take();
         if reflexes_blocked(
@@ -94,6 +107,7 @@ impl App {
             self.drag.is_some(),
             self.menu.is_some() || self.input.is_some(),
             self.showing_question() || self.showing_sticky(),
+            self.ring_after_move.is_some(),
             self.flying(),
         ) {
             return;
@@ -125,6 +139,26 @@ impl App {
             }
             self.do_reflex(now, reflex);
         }
+    }
+
+    /// Everything of his a click can land on, screen px: his figure and arms out, the
+    /// badges beside him and the open bubble.
+    fn my_rects(&self) -> Vec<Rect> {
+        let mut rects = Vec::new();
+        if let Some(robot) = &self.robot {
+            let window = robot.overlay.rect();
+            let scale = self.scale();
+            rects.push(figure_rect(window, scale));
+            rects.extend(
+                hitbox(&robot.pose, scale)
+                    .into_iter()
+                    .map(|r| Rect::new(window.x + r.x, window.y + r.y, r.w, r.h)),
+            );
+        }
+        rects.extend(self.bubble_anchor());
+        rects.extend(self.badge_rects());
+        rects.extend(self.bubble.as_ref().map(|b| b.overlay.rect()));
+        rects
     }
 
     fn do_reflex(&mut self, now: Instant, reflex: Reflex) {
@@ -408,10 +442,15 @@ mod tests {
 
     #[test]
     fn anything_of_higher_priority_blocks_reflexes() {
-        assert!(!reflexes_blocked(false, false, false, false, false, false));
-        for i in 0..6 {
+        assert!(!reflexes_blocked(
+            false, false, false, false, false, false, false
+        ));
+        for i in 0..7 {
             let f = |n| i == n;
-            assert!(reflexes_blocked(f(0), f(1), f(2), f(3), f(4), f(5)), "{i}");
+            assert!(
+                reflexes_blocked(f(0), f(1), f(2), f(3), f(4), f(5), f(6)),
+                "{i}"
+            );
         }
     }
 }

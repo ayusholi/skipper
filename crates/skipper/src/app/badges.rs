@@ -156,6 +156,14 @@ impl App {
         }))
     }
 
+    /// Where the badges on show are, screen px.
+    pub(super) fn badge_rects(&self) -> Vec<Rect> {
+        self.badges
+            .iter()
+            .filter_map(|b| b.overlay.as_ref().map(|o| o.rect()))
+            .collect()
+    }
+
     pub(super) fn badge_for(&self, id: WindowId) -> Option<IconKind> {
         self.badges
             .iter()

@@ -128,6 +128,12 @@ pub struct Reflexes {
     still_since: Option<Instant>,
 }
 
+/// Whether a click landed on anything of his (figure, held-out arm, badges, open bubble):
+/// such a click is meant for him and never makes him flinch.
+pub fn click_is_on_me(click: (i32, i32), me_rects: &[Rect]) -> bool {
+    me_rects.iter().any(|r| r.contains_point(click))
+}
+
 impl Reflexes {
     pub fn new(seed: u64) -> Reflexes {
         Reflexes {
@@ -724,5 +730,19 @@ mod tests {
         for i in 0..100 {
             assert_eq!(r.sense(t0 + secs(10 * i), &s), None);
         }
+    }
+
+    #[test]
+    fn a_click_on_any_part_of_him_is_on_him() {
+        let arm = Rect::new(1120, 830, 30, 20);
+        let badges = Rect::new(940, 800, 200, 100);
+        let bubble = Rect::new(900, 600, 300, 150);
+        let mine = [ME, arm, badges, bubble];
+        assert!(click_is_on_me((1050, 850), &mine), "the figure");
+        assert!(click_is_on_me((1140, 840), &mine), "the held-out arm");
+        assert!(click_is_on_me((950, 850), &mine), "a badge");
+        assert!(click_is_on_me((1000, 700), &mine), "the open bubble");
+        assert!(!click_is_on_me((1170, 850), &mine), "beside him");
+        assert!(!click_is_on_me((1050, 850), &[]), "nothing of his");
     }
 }
