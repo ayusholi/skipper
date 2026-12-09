@@ -254,6 +254,11 @@ impl Routine {
             .map(|f| f.id.clone())
     }
 
+    /// A short pause, up to 5 s, before a follow-up.
+    pub fn quick(&mut self) -> Duration {
+        Duration::from_secs_f32(self.rng.f32() * 5.0)
+    }
+
     /// How long to wait before the next activity.
     pub fn gap(&mut self, s: &Situation) -> Duration {
         let (lo, hi) = match s.user {

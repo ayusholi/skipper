@@ -970,3 +970,213 @@ fn waiting_mail_at_connect_starts_the_count() {
     assert!(nudges(&r.work(1)).is_empty(), "a fresh two minutes");
     assert_eq!(nudges(&r.work(2)).len(), 1);
 }
+
+// ---- the routine ------------------------------------------------------------
+
+const CATALOGUE: &str = r#"
+[[activity]]
+id = "look_around"
+category = "idle"
+energy = 0
+quiet_ok = true
+place = "here"
+cooldown_min = 0
+weight = 1.0
+
+[[activity]]
+id = "sweep"
+category = "cleaning"
+energy = 1
+place = "anywhere"
+cooldown_min = 0
+weight = 1.0
+"#;
+
+const CHAIN: &str = r#"
+[[activity]]
+id = "start"
+category = "idle"
+energy = 0
+place = "here"
+cooldown_min = 0
+weight = 1.0
+then = [{ id = "finish", odds = 1.0 }]
+
+[[activity]]
+id = "finish"
+category = "idle"
+energy = 0
+place = "corner"
+cooldown_min = 0
+weight = 0.0
+"#;
+
+fn routine_rig(hour: u8, catalogue: &str) -> Rig {
+    let mut r = rig(hour, 0);
+    r.mind = r
+        .mind
+        .with_routine(crate::persona::routine::Routine::from_str(catalogue, 3).unwrap());
+    // The rig connected before the routine was swapped; connect again.
+    r.mind.disconnected(BODY);
+    r.mind.connected(BODY);
+    r
+}
+
+impl Rig {
+    fn secs(&mut self, n: u64) -> Vec<BrainCommand> {
+        self.clock.advance(Duration::from_secs(n));
+        commands(self.mind.tick())
+    }
+}
+
+fn performed(commands: &[BrainCommand]) -> Vec<(String, skipper_protocol::Place)> {
+    commands
+        .iter()
+        .filter_map(|c| match c {
+            BrainCommand::Perform {
+                activity, place, ..
+            } => Some((activity.clone(), *place)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn ended(r: &mut Rig, id: &str, outcome: skipper_protocol::Outcome) -> Vec<BrainCommand> {
+    r.send(BodyEvent::ActivityEnded {
+        activity: id.into(),
+        outcome,
+    })
+}
+
+#[test]
+fn first_activity_comes_30s_after_connect() {
+    let mut r = routine_rig(10, CATALOGUE);
+    assert!(performed(&r.secs(29)).is_empty());
+    let got = performed(&r.secs(2));
+    assert_eq!(got.len(), 1, "{got:?}");
+}
+
+#[test]
+fn next_waits_for_activity_ended() {
+    let mut r = routine_rig(10, CATALOGUE);
+    let first = performed(&r.secs(31));
+    assert_eq!(first.len(), 1);
+    // Nothing more while it is still going.
+    for _ in 0..10 {
+        assert!(performed(&r.secs(10)).is_empty());
+    }
+    ended(&mut r, &first[0].0, skipper_protocol::Outcome::Done);
+    // The gap is at least a hundred seconds for someone at the keys.
+    assert!(performed(&r.secs(60)).is_empty());
+    let mut next = Vec::new();
+    for _ in 0..20 {
+        next.extend(performed(&r.secs(30)));
+        r.send(BodyEvent::UserActive { seconds: 0 });
+        if !next.is_empty() {
+            break;
+        }
+    }
+    assert_eq!(next.len(), 1, "{next:?}");
+}
+
+#[test]
+fn follow_up_comes_within_5s() {
+    let mut r = routine_rig(10, CHAIN);
+    let first = performed(&r.secs(31));
+    assert_eq!(first[0].0, "start");
+    ended(&mut r, "start", skipper_protocol::Outcome::Done);
+    let got = performed(&r.secs(6));
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0].0, "finish");
+    assert_eq!(got[0].1, skipper_protocol::Place::Corner);
+}
+
+#[test]
+fn quiet_hours_only_quiet_ok() {
+    let mut r = routine_rig(23, CATALOGUE);
+    let mut all = Vec::new();
+    for _ in 0..8 {
+        all.extend(performed(&r.secs(31)));
+        let id = all.last().map(|(id, _)| id.clone());
+        if let Some(id) = id {
+            ended(&mut r, &id, skipper_protocol::Outcome::Done);
+        }
+        // Rare gaps are long; keep going for a good while.
+        all.extend(performed(&r.secs(15 * 60)));
+        if let Some((id, _)) = all.last() {
+            let id = id.clone();
+            ended(&mut r, &id, skipper_protocol::Outcome::Done);
+        }
+    }
+    assert!(!all.is_empty());
+    assert!(all.iter().all(|(id, _)| id == "look_around"), "{all:?}");
+}
+
+#[test]
+fn held_back_while_question_open() {
+    let mut r = routine_rig(10, CATALOGUE);
+    r.mind.asks.insert(
+        "q1".into(),
+        Ask {
+            body: BODY.into(),
+            window_id: 7,
+            app: "Gimp".into(),
+            approved: false,
+            asked: r.clock.now().timestamp(),
+        },
+    );
+    assert!(performed(&r.secs(31)).is_empty());
+    // Still held while the question lasts (it is forgotten after ten minutes).
+    assert!(performed(&r.secs(60)).is_empty());
+    r.mind.asks.clear();
+    assert!(!performed(&r.secs(31)).is_empty());
+}
+
+#[test]
+fn held_back_while_fullscreen() {
+    let mut r = routine_rig(10, CATALOGUE);
+    r.send(BodyEvent::FullscreenChanged { fullscreen: true });
+    assert!(performed(&r.secs(31)).is_empty());
+    assert!(performed(&r.secs(100)).is_empty());
+    r.send(BodyEvent::FullscreenChanged { fullscreen: false });
+    assert!(!performed(&r.secs(31)).is_empty());
+}
+
+#[test]
+fn lost_ended_clears_after_120s() {
+    let mut r = routine_rig(10, CATALOGUE);
+    assert_eq!(performed(&r.secs(31)).len(), 1);
+    // No ActivityEnded ever arrives.
+    let mut more = Vec::new();
+    for _ in 0..80 {
+        more.extend(performed(&r.secs(30)));
+        r.send(BodyEvent::UserActive { seconds: 0 });
+    }
+    assert!(!more.is_empty(), "never moved on");
+}
+
+#[test]
+fn activity_is_logged() {
+    let mut r = routine_rig(10, CATALOGUE);
+    let first = performed(&r.secs(31));
+    ended(&mut r, &first[0].0, skipper_protocol::Outcome::Done);
+    let (activity, outcome): (String, String) = r
+        .mind
+        .db
+        .query_row("SELECT activity, outcome FROM activity_log", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .unwrap();
+    assert_eq!(activity, first[0].0);
+    assert_eq!(outcome, "done");
+}
+
+#[test]
+fn nothing_is_sent_to_a_disconnected_body() {
+    let mut r = routine_rig(10, CATALOGUE);
+    r.mind.disconnected(BODY);
+    assert!(performed(&r.secs(120)).is_empty());
+    r.mind.connected(BODY);
+    assert!(performed(&r.secs(29)).is_empty());
+    assert_eq!(performed(&r.secs(2)).len(), 1);
+}

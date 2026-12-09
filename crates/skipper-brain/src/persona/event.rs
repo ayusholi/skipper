@@ -8,6 +8,11 @@ macro_rules! events {
         impl Event {
             pub const ALL: &'static [Event] = &[$(Event::$name,)*];
 
+            /// The event whose table name is `key`.
+            pub fn from_key(key: &str) -> Option<Event> {
+                Event::ALL.iter().copied().find(|e| e.key() == key)
+            }
+
             pub fn key(self) -> &'static str {
                 match self { $(Event::$name => $key,)* }
             }
@@ -45,4 +50,17 @@ events! {
     MailNudge => "mail_nudge",
     WorkRepo => "work_repo",
     WorkApp => "work_app",
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_key_finds_its_event() {
+        for e in Event::ALL {
+            assert_eq!(Event::from_key(e.key()), Some(*e));
+        }
+        assert_eq!(Event::from_key("no_such_event"), None);
+    }
 }

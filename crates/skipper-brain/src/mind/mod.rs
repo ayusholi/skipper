@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime};
 use jiff::{Timestamp, ZonedDateTime};
 use rusqlite::Connection;
 use skipper_protocol::command::{self, Command, EXAMPLES, short_duration};
-use skipper_protocol::{Action, BodyEvent, BrainCommand, Mood, SoundName, Work};
+use skipper_protocol::{Action, BodyEvent, BrainCommand, Mood, Outcome, SoundName, Work};
 use tracing::{info, warn};
 
 use crate::breaks::Breaks;
@@ -21,6 +21,7 @@ use crate::persona::appraisal::Appraisal;
 use crate::persona::event::Event;
 use crate::persona::mood::Levels;
 use crate::persona::relationship::{self, NudgeKind, Topic};
+use crate::persona::routine::{Routine, Situation, UserState};
 use crate::persona::{self, Behaviour, Context, Decision, Persona, Risk, Stimulus};
 use crate::reminders;
 
@@ -38,6 +39,13 @@ const RECENT: usize = 200;
 const REAL_BREAK: Duration = Duration::from_secs(5 * 60);
 /// An unanswered question is forgotten after this.
 const ASK_LASTS: i64 = 10 * 60;
+/// Wait this long after connecting, and after holding back, before an activity.
+const ACTIVITY_WAIT: i64 = 30;
+/// An activity whose end never gets reported is given up on after this.
+const ACTIVITY_LASTS: i64 = 120;
+/// No input for this long is idle; for this long, away (from the routine's view).
+const USER_IDLE: i64 = 120;
+const USER_AWAY: i64 = 900;
 /// Later than this and a reminder counts as missed.
 const OVERDUE: i64 = 60;
 const SAVE_EVERY: i64 = 3 * 60;
@@ -100,6 +108,14 @@ struct Device {
     last_active: Timestamp,
     /// The face it was last told to wear.
     face: Option<Mood>,
+    /// When the next activity is due.
+    next_activity: Option<Timestamp>,
+    /// The activity it was sent, and when.
+    performing: Option<(String, Timestamp)>,
+    /// What is to be performed next instead of a pick.
+    follow_up: Option<String>,
+    /// The latest idle reading, and when it arrived.
+    idle_reading: Option<(i64, Timestamp)>,
 }
 
 /// A question about closing a window.
@@ -159,6 +175,7 @@ pub struct Mind {
     clock: Arc<dyn Clock>,
     settings: Settings,
     persona: Persona,
+    routine: Routine,
     devices: HashMap<String, Device>,
     asks: HashMap<String, Ask>,
     /// Reminders on show, and where.
@@ -199,6 +216,7 @@ impl Mind {
             clock,
             settings,
             persona,
+            routine: Routine::builtin(seed),
             devices: HashMap::new(),
             asks: HashMap::new(),
             shown: HashMap::new(),
@@ -210,6 +228,12 @@ impl Mind {
             logged: HashMap::new(),
             recent: VecDeque::new(),
         })
+    }
+
+    #[cfg(test)]
+    fn with_routine(mut self, routine: Routine) -> Mind {
+        self.routine = routine;
+        self
     }
 
     pub fn mood(&self) -> Levels {
@@ -268,6 +292,10 @@ impl Mind {
                 late_noted: false,
                 last_active: now,
                 face: None,
+                next_activity: None,
+                performing: None,
+                follow_up: None,
+                idle_reading: None,
             })
     }
 
@@ -277,6 +305,9 @@ impl Mind {
         device.connected = true;
         device.last_active = now;
         device.face = None;
+        device.performing = None;
+        device.follow_up = None;
+        device.next_activity = Some(now + Duration::from_secs(ACTIVITY_WAIT as u64));
         let mut out = Vec::new();
         self.faces(&mut out);
         if !ok(mail::all(&self.db)).is_empty() {
@@ -292,7 +323,11 @@ impl Mind {
     }
 
     pub fn disconnected(&mut self, body: &str) {
-        self.device(body).connected = false;
+        let device = self.device(body);
+        device.connected = false;
+        device.performing = None;
+        device.next_activity = None;
+        device.follow_up = None;
         self.asks.retain(|_, a| a.body != body);
         // Whatever was on its screen wasn't acknowledged.
         self.shown.retain(|_, on| on != body);
@@ -354,10 +389,10 @@ impl Mind {
             BodyEvent::FullscreenChanged { fullscreen } => {
                 self.device(body).fullscreen = fullscreen
             }
-            BodyEvent::Hello { .. }
-            | BodyEvent::AppClosed { .. }
-            | BodyEvent::ActivityEnded { .. }
-            | BodyEvent::Reflex { .. } => {}
+            BodyEvent::ActivityEnded { activity, outcome } => {
+                self.activity_ended(body, &activity, outcome)
+            }
+            BodyEvent::Hello { .. } | BodyEvent::AppClosed { .. } | BodyEvent::Reflex { .. } => {}
         }
         self.faces(&mut out);
         out
@@ -369,6 +404,7 @@ impl Mind {
         let mut out = Vec::new();
         self.ring(&mut out);
         self.nudge_mail(&mut out);
+        self.activities(&mut out);
         self.asks
             .retain(|_, a| now.as_second() - a.asked.as_second() < ASK_LASTS);
         if now.as_second() - self.saved.as_second() >= SAVE_EVERY {
@@ -376,6 +412,161 @@ impl Mind {
         }
         self.faces(&mut out);
         out
+    }
+
+    // ---- the routine ----------------------------------------------------------
+
+    /// How the routine sees things for this body right now.
+    fn situation(&mut self, body: &str) -> Situation {
+        let now = self.now();
+        let quiet = self.is_quiet(body);
+        let hour = self.clock.now().hour();
+        let device = self.device(body);
+        let since_active = now.as_second() - device.last_active.as_second();
+        let idle = match device.idle_reading {
+            Some((seconds, at)) => (seconds + (now.as_second() - at.as_second())).min(since_active),
+            None => since_active,
+        }
+        .max(0);
+        let user = if idle >= USER_AWAY {
+            UserState::Away
+        } else if idle >= USER_IDLE {
+            UserState::Idle
+        } else {
+            UserState::Active
+        };
+        Situation {
+            user,
+            quiet,
+            hour,
+            mood: self.persona.mood(now),
+        }
+    }
+
+    /// Something that matters more than an activity is going on.
+    fn too_busy_for_activity(&mut self, body: &str, now: Timestamp) -> bool {
+        // No unanswered security mail is tracked here; reminders, open
+        // questions and fullscreen stand in for "something serious".
+        let reminder_due = ok(reminders::all(&self.db)).iter().any(|r| r.due <= now)
+            || self.shown.values().any(|on| on == body);
+        reminder_due || self.asks.values().any(|a| a.body == body) || self.device(body).fullscreen
+    }
+
+    fn schedule(&mut self, body: &str, after: Duration) {
+        let at = self.now() + after;
+        self.device(body).next_activity = Some(at);
+    }
+
+    fn schedule_gap(&mut self, body: &str) {
+        let situation = self.situation(body);
+        let gap = self.routine.gap(&situation);
+        self.schedule(body, gap);
+    }
+
+    /// Send a connected body its next activity, when one is due.
+    fn activities(&mut self, out: &mut Vec<Out>) {
+        let now = self.now();
+        let mut bodies: Vec<String> = self
+            .devices
+            .iter()
+            .filter(|(_, d)| d.connected)
+            .map(|(name, _)| name.clone())
+            .collect();
+        bodies.sort();
+        for body in bodies {
+            let device = self.device(&body);
+            if let Some((id, at)) = &device.performing {
+                if now.as_second() - at.as_second() < ACTIVITY_LASTS {
+                    continue;
+                }
+                warn!("no word on `{id}` after {ACTIVITY_LASTS} s; moving on");
+                device.performing = None;
+                device.follow_up = None;
+                self.schedule_gap(&body);
+                continue;
+            }
+            if device.next_activity.is_none_or(|due| due > now) {
+                continue;
+            }
+            if self.too_busy_for_activity(&body, now) {
+                self.schedule(&body, Duration::from_secs(ACTIVITY_WAIT as u64));
+                continue;
+            }
+            let situation = self.situation(&body);
+            let follow = self.device(&body).follow_up.take();
+            let chosen = match follow {
+                Some(id) => self
+                    .routine
+                    .get(&id)
+                    .filter(|a| !situation.quiet || a.quiet_ok),
+                None => self.routine.pick(&situation, now),
+            };
+            let Some(chosen) = chosen else {
+                self.schedule_gap(&body);
+                continue;
+            };
+            let (activity, place, line) = (chosen.id.clone(), chosen.place, chosen.line.clone());
+            let line = line.and_then(|name| match Event::from_key(&name) {
+                Some(event) => {
+                    let sass = self.sass();
+                    self.persona.line(event, sass, &[], false, now)
+                }
+                None => {
+                    warn!("activity `{activity}` names unknown line `{name}`");
+                    None
+                }
+            });
+            out.push(Out {
+                to: body.clone(),
+                command: BrainCommand::Perform {
+                    activity: activity.clone(),
+                    place,
+                    line,
+                },
+            });
+            self.note(format!("perform {activity}"));
+            let device = self.device(&body);
+            device.performing = Some((activity, now));
+            device.next_activity = None;
+        }
+    }
+
+    fn activity_ended(&mut self, body: &str, activity: &str, outcome: Outcome) {
+        let now = self.now();
+        let word = match outcome {
+            Outcome::Done => "done",
+            Outcome::Interrupted => "interrupted",
+            Outcome::Skipped => "skipped",
+            Outcome::Failed => "failed",
+        };
+        ok(self.db.execute(
+            "INSERT INTO activity_log (at, activity, outcome) VALUES (?1, ?2, ?3)",
+            rusqlite::params![now.as_second(), activity, word],
+        ));
+        self.routine.remember(activity, now);
+        self.note(format!("activity {activity}: {word}"));
+        let device = self.device(body);
+        if device
+            .performing
+            .as_ref()
+            .is_none_or(|(id, _)| id != activity)
+        {
+            return;
+        }
+        device.performing = None;
+        let follow = if outcome == Outcome::Done {
+            self.routine.follow_up(activity)
+        } else {
+            None
+        };
+        match follow {
+            Some(id) => {
+                self.device(body).follow_up = Some(id);
+                let wait = self.routine.quick();
+                self.schedule(body, wait);
+            }
+            None => self.schedule_gap(body),
+        }
     }
 
     // ---- mail -----------------------------------------------------------------
@@ -752,6 +943,7 @@ impl Mind {
         let seconds = u64::try_from(now.as_second()).unwrap_or(0);
         let wall = SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
         let device = self.device(body);
+        device.idle_reading = Some((i64::try_from(idle.as_secs()).unwrap_or(i64::MAX), now));
         device.away = idle >= AWAY;
         if !device.away {
             device.last_active = now;

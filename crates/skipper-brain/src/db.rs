@@ -12,6 +12,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_meta.sql"),
     include_str!("../migrations/0002_persona.sql"),
     include_str!("../migrations/0003_mail.sql"),
+    include_str!("../migrations/0004_activity.sql"),
 ];
 
 /// Open (or create) the database and bring it up to date.
@@ -89,6 +90,17 @@ mod tests {
         assert!(!created_at(&db).is_empty());
         let mode = std::fs::metadata(&path).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[test]
+    fn migration_4_applies() {
+        let db = open_in_memory().unwrap();
+        assert_eq!(schema_version(&db).unwrap(), 4);
+        db.execute(
+            "INSERT INTO activity_log (at, activity, outcome) VALUES (1, 'nap', 'done')",
+            [],
+        )
+        .unwrap();
     }
 
     #[test]
