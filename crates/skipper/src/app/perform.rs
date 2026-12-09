@@ -10,7 +10,7 @@ use crate::act::player::{Player, Travel};
 use crate::act::script::Gait;
 use crate::render::animation::{Body, Facing};
 use crate::sound::Cue;
-use crate::watch::zone;
+use crate::watch::zone::{self, NUDGE_STALE};
 use crate::window::flight::Flight;
 use crate::window::geometry::{Rect, clamp_nudge, clamp_to_screen, figure_rect, outward_dx};
 use crate::window::start_position;
@@ -55,6 +55,8 @@ pub(super) struct Running {
     pub(super) body: Body,
     /// Flying out of the work zone: the script's own moves wait.
     evading: bool,
+    /// The zone covers him and no edge is free: moves complete in place, no more zone trips.
+    stuck: bool,
     /// Said when the first face or arm step fires.
     line: Option<String>,
 }
@@ -104,6 +106,23 @@ fn place_named(name: &str) -> Option<Place> {
 }
 
 /// The fallback shuffle runs whenever there's no brain on the line (offline or not linked at all).
+/// What to do about the work zone.
+#[derive(Debug, PartialEq, Eq)]
+enum ZoneResponse {
+    Nothing,
+    Fly((i32, i32)),
+    /// Covered with no free edge.
+    Stay,
+}
+
+fn zone_response(trips: bool, edge: Option<(i32, i32)>) -> ZoneResponse {
+    match (trips, edge) {
+        (false, _) => ZoneResponse::Nothing,
+        (true, Some(to)) => ZoneResponse::Fly(to),
+        (true, None) => ZoneResponse::Stay,
+    }
+}
+
 fn fallback_may_run(online: bool, running: bool) -> bool {
     !online && !running
 }
@@ -215,6 +234,12 @@ impl App {
         )
     }
 
+    /// The user just did something: the idle clock starts again.
+    pub(super) fn note_input(&mut self) {
+        self.last_idle = Duration::ZERO;
+        self.pointer.set_input_idle(Duration::ZERO);
+    }
+
     /// Read the active window's frame again. His own windows don't count: the last
     /// other one stands.
     pub(super) fn refresh_active(&mut self) {
@@ -248,7 +273,6 @@ impl App {
             return Some(due);
         }
         let reading = x11.pointer();
-        self.pointer.saw(now, reading);
         let near = reading.is_some_and(|(p, _)| {
             let r = robot.overlay.rect();
             let (dx, dy) = (
@@ -257,25 +281,29 @@ impl App {
             );
             dx.hypot(dy) < NEAR * self.scale()
         });
+        if self.pointer.saw(now, reading) {
+            self.note_input();
+        }
         let next = now + if near { POLL_FAST } else { POLL_SLOW };
         self.next_poll = Some(next);
         Some(next)
     }
 
-    /// If the work zone now covers him, fly to an edge it leaves free and carry on. False
-    /// when there is nowhere to go and the activity has to end.
-    fn keep_out_of_zone(&mut self, run: &mut Running, now: Instant) -> bool {
-        if run.evading {
-            return true;
+    /// If the work zone now covers him, fly to an edge it leaves free and carry on. With no
+    /// edge free he stays put and the rest of the activity runs without travel.
+    fn keep_out_of_zone(&mut self, run: &mut Running, now: Instant) {
+        if run.evading || run.stuck {
+            return;
         }
         let zone = self.work_zone();
         let (Some(x11), Some(robot)) = (&self.x11, &self.robot) else {
-            return true;
+            return;
         };
         let scale = self.scale();
         let window = robot.overlay.rect();
-        if !zone::must_leave(figure_rect(window, scale), zone) {
-            return true;
+        let trips = zone::must_leave(figure_rect(window, scale), zone);
+        if !trips {
+            return;
         }
         let areas = x11.work_areas();
         let stage = Stage {
@@ -287,9 +315,15 @@ impl App {
             size: (window.w, window.h),
         };
         let rng = &mut fastrand::Rng::with_seed(seed() ^ 0x51ed_270b_a5c3_9f17);
-        let Some(to) = resolve(Place::Edge, &stage, rng) else {
-            log!("the work zone covers him and no edge is free");
-            return false;
+        let edge = resolve(Place::Edge, &stage, rng);
+        let ZoneResponse::Fly(to) = zone_response(trips, edge) else {
+            if trips {
+                log!("the work zone covers him and no edge is free: staying put");
+                run.stuck = true;
+                run.travel = None;
+                run.arrived = true;
+            }
+            return;
         };
         log!("{} left the work zone", run.id);
         // A later `Go` must not head back in.
@@ -301,7 +335,6 @@ impl App {
         }
         self.begin_travel(run, now, to, EVADE_SPEED * scale, run.gait, true);
         run.evading = run.travel.is_some();
-        true
     }
 
     /// Run activity `id` at `place`. `from_brain`: the brain asked, so it is told how it ended.
@@ -357,7 +390,7 @@ impl App {
         let stage = Stage {
             areas: &areas,
             zone: self.work_zone(),
-            pointer: self.pointer.fresh(now),
+            pointer: self.pointer.fresh(now, NUDGE_STALE),
             home,
             at: robot.at,
             size,
@@ -392,6 +425,7 @@ impl App {
             },
             body: Body::NEUTRAL,
             evading: false,
+            stuck: false,
             line,
         });
         if let Some(robot) = self.robot.as_mut() {
@@ -443,11 +477,7 @@ impl App {
         if now >= self.next_zone_check {
             self.next_zone_check = now + ZONE_CHECK;
             self.refresh_active();
-            if !self.keep_out_of_zone(&mut run, now) {
-                self.running = Some(run);
-                self.stop_activity(Outcome::Interrupted);
-                return None;
-            }
+            self.keep_out_of_zone(&mut run, now);
         }
         let beat = run.player.step(now, std::mem::take(&mut run.arrived));
 
@@ -468,6 +498,8 @@ impl App {
 
         let mut skipped = false;
         match beat.travel {
+            // Nowhere to go: the move is over before it starts.
+            Some(Travel::ToPlace { .. } | Travel::By { .. }) if run.stuck => run.arrived = true,
             Some(Travel::ToPlace { speed, gait }) if !(run.travel.is_some() && run.to_place) => {
                 match run.target {
                     Some(target) => self.begin_travel(
@@ -685,6 +717,13 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_free_edge_means_stay() {
+        assert_eq!(zone_response(false, Some((1, 1))), ZoneResponse::Nothing);
+        assert_eq!(zone_response(true, Some((1, 1))), ZoneResponse::Fly((1, 1)));
+        assert_eq!(zone_response(true, None), ZoneResponse::Stay);
+    }
 
     #[test]
     fn fallback_runs_with_no_brain_and_nothing_running() {

@@ -11,6 +11,8 @@ use crate::sound::Cue;
 use crate::window::flight::{Flight, Phase};
 use crate::window::geometry::{Rect, clamp_to_screen};
 
+use crate::watch::zone::NUDGE_STALE;
+
 use super::{App, robot_area};
 
 /// How long he stays by the user before going home.
@@ -84,7 +86,7 @@ impl App {
         let size = robot.overlay.window.inner_size();
         let size = (size.width as i32, size.height as i32);
         let scale = robot.overlay.window.scale_factor() as f32;
-        let pointer = self.pointer.fresh(now);
+        let pointer = self.pointer.fresh(now, NUDGE_STALE);
         if pointer.is_none() {
             log!("pointer position unknown: nudging from the bottom of the screen");
         }

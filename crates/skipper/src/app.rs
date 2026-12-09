@@ -805,6 +805,7 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Active(window) => {
                 let now = Instant::now();
                 self.tracker.focus(now, window);
+                self.note_input();
                 self.refresh_active();
                 // A running activity looks at the new zone on its next frame.
                 self.next_zone_check = now;
