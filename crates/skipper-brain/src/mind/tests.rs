@@ -1285,3 +1285,166 @@ fn other_reflexes_change_nothing() {
     let d = r.mind.device(BODY);
     assert_eq!((d.next_activity, d.follow_up.clone()), (next, follow));
 }
+
+// ---- mood feedback and history ----------------------------------------------
+
+const RESTFUL: &str = r#"
+[[activity]]
+id = "rest"
+category = "idle"
+energy = 0
+quiet_ok = true
+place = "here"
+cooldown_min = 0
+weight = 1.0
+after = { energy = 0.3 }
+"#;
+
+/// A rig that has started `rest`, and the mood just before it ends.
+fn resting() -> (Rig, skipper_protocol::Place, Levels) {
+    let mut r = routine_rig(10, RESTFUL);
+    let got = performed(&r.secs(31));
+    assert_eq!(got[0].0, "rest");
+    let before = r.mind.mood();
+    (r, got[0].1, before)
+}
+
+#[test]
+fn done_activity_shifts_mood() {
+    let (mut r, _, before) = resting();
+    ended(&mut r, "rest", skipper_protocol::Outcome::Done);
+    let after = r.mind.mood();
+    assert!(
+        (after.energy - (before.energy + 0.3)).abs() < 1e-4,
+        "{before:?} {after:?}"
+    );
+    assert_eq!(after.pride, before.pride);
+}
+
+#[test]
+fn interrupted_activity_leaves_mood() {
+    let (mut r, _, before) = resting();
+    ended(&mut r, "rest", skipper_protocol::Outcome::Interrupted);
+    assert_eq!(r.mind.mood(), before);
+}
+
+#[test]
+fn skipped_activity_leaves_mood() {
+    let (mut r, _, before) = resting();
+    ended(&mut r, "rest", skipper_protocol::Outcome::Skipped);
+    assert_eq!(r.mind.mood(), before);
+}
+
+#[test]
+fn stray_ended_leaves_mood() {
+    let mut r = routine_rig(10, RESTFUL);
+    let before = r.mind.mood();
+    ended(&mut r, "rest", skipper_protocol::Outcome::Done);
+    assert_eq!(r.mind.mood(), before);
+}
+
+const NAPPER: &str = r#"
+[[activity]]
+id = "nap"
+category = "idle"
+energy = 0
+quiet_ok = true
+place = "here"
+cooldown_min = 45
+weight = 1.0
+
+[[activity]]
+id = "look_around"
+category = "idle"
+energy = 0
+quiet_ok = true
+place = "here"
+cooldown_min = 0
+weight = 1.0
+"#;
+
+/// Every activity picked over twenty minutes, with
+/// `nap` logged a minute ago if `napped`.
+fn picks_after_restart(name: &str, napped: bool) -> Vec<String> {
+    let path = crate::test_dir(name).join("brain.db");
+    let clock = Arc::new(FakeClock::at(2026, 12, 8, 10, 0));
+    let db = crate::db::open(&path).unwrap();
+    if napped {
+        db.execute(
+            "INSERT INTO activity_log (at, activity, outcome) VALUES (?1, 'nap', 'done')",
+            [clock.now().timestamp().as_second() - 60],
+        )
+        .unwrap();
+    }
+    let mind = Mind::new(db, clock.clone(), Settings::default(), 7)
+        .unwrap()
+        .with_routine(crate::persona::routine::Routine::from_str(NAPPER, 3).unwrap());
+    let mut mind = mind;
+    mind.connected(BODY);
+    let mut r = Rig { mind, clock };
+    let mut all = Vec::new();
+    for _ in 0..40 {
+        for (id, _) in performed(&r.secs(30)) {
+            ended(&mut r, &id, skipper_protocol::Outcome::Interrupted);
+            all.push(id);
+        }
+    }
+    all
+}
+
+#[test]
+fn history_reloaded_on_start() {
+    let fresh = picks_after_restart("mind-history-fresh", false);
+    assert!(
+        fresh.iter().any(|id| id == "nap"),
+        "the check needs naps: {fresh:?}"
+    );
+    let kept = picks_after_restart("mind-history-kept", true);
+    assert!(!kept.is_empty());
+    assert!(kept.iter().all(|id| id != "nap"), "{kept:?}");
+}
+
+#[test]
+fn history_reload_empty_db() {
+    let clock = Arc::new(FakeClock::at(2026, 12, 8, 10, 0));
+    let db = crate::db::open_in_memory().unwrap();
+    assert!(Mind::new(db, clock, Settings::default(), 7).is_ok());
+}
+
+const SASSY_CHAIN: &str = r#"
+[[activity]]
+id = "start"
+category = "idle"
+energy = 0
+place = "here"
+cooldown_min = 0
+weight = 1.0
+then = [{ id = "snark", odds = 1.0 }]
+
+[[activity]]
+id = "snark"
+category = "idle"
+energy = 0
+place = "corner"
+cooldown_min = 0
+weight = 0.0
+sass = [2, 3]
+"#;
+
+#[test]
+fn follow_up_obeys_sass() {
+    let mut r = routine_rig(10, SASSY_CHAIN);
+    r.typed("sass 0");
+    assert_eq!(r.mind.sass(), 0);
+    let first = performed(&r.secs(31));
+    assert_eq!(first[0].0, "start");
+    ended(&mut r, "start", skipper_protocol::Outcome::Done);
+    let got = performed(&r.secs(6));
+    assert!(got.is_empty(), "{got:?}");
+    // At sass 3 the same follow-up does come.
+    let mut r2 = routine_rig(10, SASSY_CHAIN);
+    r2.typed("sass 3");
+    performed(&r2.secs(31));
+    ended(&mut r2, "start", skipper_protocol::Outcome::Done);
+    assert_eq!(performed(&r2.secs(6))[0].0, "snark");
+}

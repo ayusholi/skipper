@@ -215,12 +215,14 @@ impl Mind {
         let mut persona = Persona::new(persona::Config::builtin(), seed);
         persona.load(&db).map_err(|e| format!("mood: {e}"))?;
         let saved = clock.now().timestamp();
+        let mut routine = Routine::builtin(seed);
+        Self::reload_history(&db, &mut routine);
         Ok(Mind {
             db,
             clock,
             settings,
             persona,
-            routine: Routine::builtin(seed),
+            routine,
             devices: HashMap::new(),
             asks: HashMap::new(),
             shown: HashMap::new(),
@@ -234,9 +236,30 @@ impl Mind {
         })
     }
 
+    /// Tells the routine what he did lately, so cooldowns survive a restart.
+    fn reload_history(db: &Connection, routine: &mut Routine) {
+        let rows = db
+            .prepare("SELECT at, activity FROM activity_log ORDER BY at DESC, rowid DESC LIMIT 50")
+            .and_then(|mut q| {
+                q.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+            });
+        match rows {
+            Ok(rows) => {
+                for (at, id) in rows.into_iter().rev() {
+                    if let Ok(at) = Timestamp::from_second(at) {
+                        routine.remember(&id, at);
+                    }
+                }
+            }
+            Err(e) => warn!("activity history: {e}"),
+        }
+    }
+
     #[cfg(test)]
     fn with_routine(mut self, routine: Routine) -> Mind {
         self.routine = routine;
+        Self::reload_history(&self.db, &mut self.routine);
         self
     }
 
@@ -581,6 +604,12 @@ impl Mind {
             return;
         }
         device.performing = None;
+        if outcome == Outcome::Done {
+            let change = self.routine.get(activity).map(|a| a.after.levels());
+            if let Some(change) = change {
+                self.persona.shift_mood(change, now);
+            }
+        }
         let follow = if outcome == Outcome::Done {
             self.routine.follow_up(activity)
         } else {

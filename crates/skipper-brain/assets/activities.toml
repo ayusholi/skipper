@@ -79,6 +79,7 @@ id = "nap"
 category = "idle"
 energy = 0
 mood = { energy = -1.0 }
+after = { energy = 0.3 }
 when = "user_away"
 quiet_ok = true
 place = "home"

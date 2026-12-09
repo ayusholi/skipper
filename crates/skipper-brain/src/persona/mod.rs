@@ -76,6 +76,11 @@ impl Persona {
         self.mood.at(now)
     }
 
+    /// Moves the mood by `change`, as when an activity finishes.
+    pub fn shift_mood(&mut self, change: Levels, now: Timestamp) {
+        self.mood.shift(change, now);
+    }
+
     pub fn appraise(&mut self, what: Appraisal, now: Timestamp) {
         if let Some(change) = self.appraisals.get(what) {
             self.mood.shift(change, now);
