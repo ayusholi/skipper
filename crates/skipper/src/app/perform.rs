@@ -106,7 +106,6 @@ fn place_named(name: &str) -> Option<Place> {
     serde_json::from_value(serde_json::Value::String(name.into())).ok()
 }
 
-/// The fallback shuffle runs whenever there's no brain on the line (offline or not linked at all).
 /// What to do about the work zone.
 #[derive(Debug, PartialEq, Eq)]
 enum ZoneResponse {
@@ -124,6 +123,7 @@ fn zone_response(trips: bool, edge: Option<(i32, i32)>) -> ZoneResponse {
     }
 }
 
+/// The fallback shuffle runs whenever there's no brain on the line (offline or not linked at all).
 fn fallback_may_run(online: bool, running: bool) -> bool {
     !online && !running
 }

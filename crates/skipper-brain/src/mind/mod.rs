@@ -41,9 +41,9 @@ const RECENT: usize = 200;
 const REAL_BREAK: Duration = Duration::from_secs(5 * 60);
 /// An unanswered question is forgotten after this.
 const ASK_LASTS: i64 = 10 * 60;
-/// Wait this long after connecting, and after holding back, before an activity.
 /// Irritation above this and a rough drop makes him huff.
 const HUFF_ABOVE: f32 = 0.6;
+/// Wait this long after connecting, and after holding back, before an activity.
 const ACTIVITY_WAIT: i64 = 30;
 /// An activity whose end never gets reported is given up on after this.
 const ACTIVITY_LASTS: i64 = 120;
