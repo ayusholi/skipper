@@ -100,7 +100,7 @@ struct Robot {
     /// Key of the last frame drawn; idle ticks that wouldn't change a pixel are skipped.
     drawn_key: Option<FrameKey>,
     /// What the click-through shape was last built from; resent only when it changes.
-    shape_key: Option<(i32, i32, i32, u8)>,
+    shape_key: Option<hitbox::InputKey>,
     /// Where we last put the window (the WM moves it asynchronously).
     at: (i32, i32),
     /// Lean while flying, radians clockwise.

@@ -3,7 +3,7 @@
 
 use super::geometry::Rect;
 use crate::render::animation::Pose;
-use crate::render::arm::{self, Side};
+use crate::render::arm::{self, ArmPose, Side};
 use crate::render::robot::INSET;
 
 /// Head, ears and antenna with room for the bulb's glow and sway, figure coords:
@@ -11,42 +11,68 @@ use crate::render::robot::INSET;
 const HEAD: (f32, f32, f32, f32) = (8.0, 0.0, 112.0, 88.0);
 /// Torso, neck and treads.
 const TORSO: (f32, f32, f32, f32) = (26.0, 84.0, 94.0, 114.0);
-/// How far an arm can reach from its port: both segments, the fingers and the stroke.
-const ARM_REACH: f32 = 37.0;
+/// Margin round the arm's joints for the stroke, grabber and the key's rounding, logical px.
+const ARM_MARGIN: f32 = 6.0;
+/// The arm box moves in steps of this many logical px.
+const ARM_STEP: f32 = 4.0;
 
-/// Rectangles that take clicks, relative to the window. The arm's box covers its
-/// whole reach (not just where it is now), so it only changes when an arm goes out
-/// or folds in; see [`input_key`].
+/// What the shape is built from; see [`input_key`].
+pub type InputKey = (i32, i32, i32, u8, [i32; 4]);
+
+/// The arm, only while it's actually out. Shared by the boxes and the key.
+fn arm_out(pose: &Pose) -> Option<&ArmPose> {
+    pose.arm.as_ref().filter(|a| a.out > 0.02)
+}
+
+/// Bounding box of the arm's joints, figure coords: (left, top, right, bottom).
+fn arm_bounds(a: &ArmPose) -> (f32, f32, f32, f32) {
+    let j = arm::joints(a);
+    let xs = j.map(|p| p.0);
+    let ys = j.map(|p| p.1);
+    let lo = |v: [f32; 3]| v.into_iter().fold(f32::MAX, f32::min);
+    let hi = |v: [f32; 3]| v.into_iter().fold(f32::MIN, f32::max);
+    (lo(xs), lo(ys), hi(xs), hi(ys))
+}
+
+/// Rectangles that take clicks, relative to the window. The arm's box wraps its
+/// joints and follows it.
 pub fn hitbox(pose: &Pose, scale: f32) -> Vec<Rect> {
     let (bob, head) = (pose.bob.round(), (pose.head.0.round(), pose.head.1.round()));
     let mut rects = vec![
         figure_rect(HEAD, head.0, head.1 + bob, scale),
         figure_rect(TORSO, 0.0, bob, scale),
     ];
-    if let Some(a) = &pose.arm {
-        let [port, ..] = arm::joints(a);
-        let r = ARM_REACH;
-        let area = (port.0 - r, port.1 - r, port.0 + r, port.1 + r);
-        rects.push(figure_rect(area, 0.0, bob, scale));
+    if let Some(a) = arm_out(pose) {
+        let b = arm_bounds(a);
+        let m = ARM_MARGIN;
+        rects.push(figure_rect(
+            (b.0 - m, b.1 - m, b.2 + m, b.3 + m),
+            0.0,
+            bob,
+            scale,
+        ));
     }
     rects
 }
 
 /// The shape only needs resending when this changes: rounded bob, rounded head
-/// offset, and which arms are out.
-pub fn input_key(pose: &Pose) -> (i32, i32, i32, u8) {
-    let arms = match &pose.arm {
-        Some(a) if a.out > 0.02 => match a.side {
-            Side::Left => 1,
-            Side::Right => 2,
-        },
-        _ => 0,
+/// offset, which arm is out and its joints' box in [`ARM_STEP`] steps.
+pub fn input_key(pose: &Pose) -> InputKey {
+    let (arms, bounds) = match arm_out(pose) {
+        Some(a) => {
+            let b = arm_bounds(a);
+            let q = |v: f32| (v / ARM_STEP).floor() as i32;
+            let side = if a.side == Side::Left { 1 } else { 2 };
+            (side, [q(b.0), q(b.1), q(b.2), q(b.3)])
+        }
+        None => (0, [0; 4]),
     };
     (
         pose.bob.round() as i32,
         pose.head.0.round() as i32,
         pose.head.1.round() as i32,
         arms,
+        bounds,
     )
 }
 
@@ -113,5 +139,57 @@ mod tests {
         assert_eq!(bobbed[1].y, rest[1].y + 4);
         assert_eq!(bobbed[0].y, rest[0].y + 4);
         assert_ne!(input_key(&pose), input_key(&Pose::rest()));
+    }
+
+    #[test]
+    fn a_retracted_arm_adds_no_box() {
+        let mut pose = Pose::rest();
+        pose.arm = Some(ArmPose {
+            out: 0.01,
+            ..wave_out()
+        });
+        assert_eq!(hitbox(&pose, 1.0).len(), 2);
+        assert_eq!(input_key(&pose), input_key(&Pose::rest()));
+    }
+
+    #[test]
+    fn every_joint_is_covered_across_every_move() {
+        use crate::render::arm::{Move, pose_at};
+        for m in [
+            Move::Tap,
+            Move::Press,
+            Move::Wave,
+            Move::Point,
+            Move::Salute,
+        ] {
+            for side in [Side::Left, Side::Right] {
+                for quarter in 0..4 {
+                    let at = m.length() * quarter / 4;
+                    let mut pose = Pose::rest();
+                    pose.arm = pose_at(m, side, at);
+                    let Some(a) = pose.arm else { continue };
+                    if a.out <= 0.02 {
+                        continue;
+                    }
+                    let rects = hitbox(&pose, 1.0);
+                    for (x, y) in arm::joints(&a) {
+                        assert!(
+                            inside(&rects, x + INSET.0, y + INSET.1),
+                            "{m:?} {side:?} {at:?}"
+                        );
+                    }
+                }
+            }
+        }
+        let hit = pose_at(Move::Press, Side::Left, arm::PRESS_HIT).unwrap();
+        let mut pose = Pose::rest();
+        pose.arm = Some(hit);
+        let rects = hitbox(&pose, 2.0);
+        let [_, _, hand] = arm::joints(&hit);
+        assert!(inside(
+            &rects,
+            (hand.0 + INSET.0) * 2.0,
+            (hand.1 + INSET.1) * 2.0
+        ));
     }
 }

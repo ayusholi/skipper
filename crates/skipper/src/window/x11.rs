@@ -184,7 +184,6 @@ impl X11 {
         Ok(())
     }
 
-    /// The X11 window with the keyboard. None for a native Wayland one.
     /// Let clicks outside `rects` (window px) fall through to whatever is below.
     /// An empty list would make the window unclickable, so it's ignored.
     pub fn set_input_shape(&self, win: Window, rects: &[Rect]) {
@@ -219,6 +218,7 @@ impl X11 {
         }
     }
 
+    /// The X11 window with the keyboard. None for a native Wayland one.
     pub fn active_window(&self) -> Option<Window> {
         self.conn
             .get_property(
