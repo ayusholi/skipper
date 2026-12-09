@@ -466,6 +466,7 @@ impl Mind {
             quiet,
             hour,
             mood: self.persona.mood(now),
+            sass: self.sass(),
         }
     }
 
@@ -524,7 +525,7 @@ impl Mind {
                 Some(id) => self
                     .routine
                     .get(&id)
-                    .filter(|a| !situation.quiet || a.quiet_ok),
+                    .filter(|a| self.routine.fits(a, &situation)),
                 None => self.routine.pick(&situation, now),
             };
             let Some(chosen) = chosen else {

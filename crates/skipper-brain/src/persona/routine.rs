@@ -46,6 +46,36 @@ impl MoodFit {
     }
 }
 
+/// How an activity nudges the mood levels once it is done.
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MoodShift {
+    #[serde(default)]
+    pub energy: f32,
+    #[serde(default)]
+    pub irritation: f32,
+    #[serde(default)]
+    pub pride: f32,
+    #[serde(default)]
+    pub concern: f32,
+}
+
+impl MoodShift {
+    /// The shift as mood levels.
+    pub fn levels(&self) -> Levels {
+        Levels {
+            energy: self.energy,
+            irritation: self.irritation,
+            pride: self.pride,
+            concern: self.concern,
+        }
+    }
+}
+
+fn full_sass() -> [u8; 2] {
+    [0, 3]
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum When {
@@ -79,6 +109,12 @@ pub struct Activity {
     pub place: Place,
     pub cooldown_min: u32,
     pub weight: f32,
+    /// Sass levels (min, max) this activity suits.
+    #[serde(default = "full_sass")]
+    pub sass: [u8; 2],
+    /// How doing it shifts the mood afterwards.
+    #[serde(default)]
+    pub after: MoodShift,
     #[serde(default)]
     pub then: Vec<FollowUp>,
     /// Persona event name to write a line with, if any.
@@ -108,6 +144,8 @@ pub struct Situation {
     /// Local hour, 0-23.
     pub hour: i8,
     pub mood: Levels,
+    /// Sass level, 0..=3.
+    pub sass: u8,
 }
 
 pub struct Routine {
@@ -141,6 +179,12 @@ impl Routine {
             }
             if a.energy > 3 {
                 return Err(format!("`{}`: energy {} is not 0..=3", a.id, a.energy));
+            }
+            if a.sass[0] > a.sass[1] || a.sass[1] > 3 {
+                return Err(format!(
+                    "`{}`: sass {:?} is not a range in 0..=3",
+                    a.id, a.sass
+                ));
             }
             if !(a.weight >= 0.0 && a.weight.is_finite()) {
                 return Err(format!("`{}`: weight must be 0 or more", a.id));
@@ -181,13 +225,18 @@ impl Routine {
         }
     }
 
+    /// Whether quiet hours and the sass level let `a` happen at all.
+    pub fn fits(&self, a: &Activity, s: &Situation) -> bool {
+        (!s.quiet || a.quiet_ok) && (a.sass[0]..=a.sass[1]).contains(&s.sass)
+    }
+
     fn allowed(&self, a: &Activity, s: &Situation, now: Timestamp) -> bool {
         let when_ok = match a.when {
             When::Any => true,
             When::UserIdle => s.user != UserState::Active,
             When::UserAway => s.user == UserState::Away,
         };
-        if !when_ok || (s.quiet && !a.quiet_ok) {
+        if !when_ok || !self.fits(a, s) {
             return false;
         }
         match s.user {
@@ -327,7 +376,77 @@ weight = 1.0
             quiet,
             hour: 14,
             mood: Levels::default(),
+            sass: 3,
         }
+    }
+
+    fn entry(id: &str, extra: &str) -> String {
+        format!(
+            "[[activity]]\nid = \"{id}\"\ncategory = \"idle\"\nenergy = 0\nplace = \"here\"\ncooldown_min = 0\nweight = 1.0\n{extra}\n"
+        )
+    }
+
+    #[test]
+    fn sass_range_filters_picks() {
+        let text = format!(
+            "{}{}",
+            entry("a", "sass = [2, 3]"),
+            entry("b", "sass = [0, 1]")
+        );
+        let mut r = Routine::from_str(&text, 1).unwrap();
+        let mut s = sit(UserState::Idle, false);
+        s.sass = 0;
+        assert_eq!(picks(&mut r, &s), HashSet::from(["b".to_string()]));
+        s.sass = 3;
+        assert_eq!(picks(&mut r, &s), HashSet::from(["a".to_string()]));
+    }
+
+    #[test]
+    fn sass_defaults_to_all_levels() {
+        let mut r = Routine::from_str(&entry("a", ""), 1).unwrap();
+        for sass in [0, 3] {
+            let mut s = sit(UserState::Idle, false);
+            s.sass = sass;
+            assert_eq!(picks(&mut r, &s), HashSet::from(["a".to_string()]));
+        }
+    }
+
+    #[test]
+    fn bad_sass_range_is_rejected() {
+        for bad in ["sass = [3, 1]", "sass = [0, 4]"] {
+            let err = Routine::from_str(&entry("oops", bad), 1).err().unwrap();
+            assert!(err.contains("oops"), "{err}");
+        }
+    }
+
+    #[test]
+    fn after_parses_and_defaults_to_zero() {
+        let r = Routine::from_str(&entry("a", "after = { pride = 0.2 }"), 1).unwrap();
+        let l = r.get("a").unwrap().after.levels();
+        assert_eq!(
+            (l.energy, l.irritation, l.pride, l.concern),
+            (0.0, 0.0, 0.2, 0.0)
+        );
+        let r = Routine::from_str(&entry("a", ""), 1).unwrap();
+        let l = r.get("a").unwrap().after.levels();
+        assert_eq!(
+            (l.energy, l.irritation, l.pride, l.concern),
+            (0.0, 0.0, 0.0, 0.0)
+        );
+    }
+
+    #[test]
+    fn follow_up_respects_sass() {
+        let text = format!("{}{}", entry("a", "sass = [1, 3]"), entry("b", ""));
+        let r = Routine::from_str(&text, 1).unwrap();
+        let (a, b) = (r.get("a").unwrap(), r.get("b").unwrap());
+        let mut s = sit(UserState::Idle, false);
+        s.sass = 0;
+        assert!(!r.fits(a, &s));
+        s.sass = 2;
+        assert!(r.fits(a, &s));
+        s.quiet = true;
+        assert!(!r.fits(b, &s));
     }
 
     fn routine() -> Routine {
