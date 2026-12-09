@@ -35,6 +35,7 @@ impl App {
     }
 
     fn create_input(&mut self, event_loop: &ActiveEventLoop) -> Result<(), Error> {
+        self.cancel_reflex_move();
         self.stop_activity(skipper_protocol::Outcome::Interrupted);
         self.menu = None;
         self.close_bubble();

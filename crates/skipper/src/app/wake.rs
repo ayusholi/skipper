@@ -39,6 +39,8 @@ impl App {
     /// Doze off and switch off, then quit. Where that can't be shown (hidden,
     /// or out on a trip), quit at once.
     pub(super) fn go_to_sleep(&mut self, event_loop: &ActiveEventLoop) {
+        // Before the activity stops, so a landing it starts isn't cut off.
+        self.cancel_reflex_move();
         self.stop_activity(Outcome::Interrupted);
         let busy = self.trip.is_some() || self.visit.is_some();
         if self.hidden || busy || self.robot.is_none() {

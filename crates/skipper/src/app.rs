@@ -469,6 +469,7 @@ impl App {
         if self.menu.take().is_some() {
             return;
         }
+        self.cancel_reflex_move();
         self.stop_activity(Outcome::Interrupted);
         if let Err(e) = self.open_menu(event_loop) {
             log!("couldn't open menu: {e}");
