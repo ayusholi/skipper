@@ -87,6 +87,11 @@ fn place_named(name: &str) -> Option<Place> {
     serde_json::from_value(serde_json::Value::String(name.into())).ok()
 }
 
+/// The fallback shuffle runs whenever there's no brain on the line (offline or not linked at all).
+fn fallback_may_run(online: bool, running: bool) -> bool {
+    !online && !running
+}
+
 /// Why a script can't start: it travels to its place and there's no spot.
 fn nowhere_to_go(travels: bool, target: Option<(i32, i32)>) -> Option<&'static str> {
     (travels && target.is_none()).then_some("no spot for its place")
@@ -287,6 +292,8 @@ impl App {
             return;
         };
         log!("{} ended: {outcome:?}", run.id);
+        // A fresh gap before the fallback picks anything again.
+        self.fallback.reset(Instant::now());
         // An interrupted edge peek must not leave him partly off-screen.
         if let (Some(x11), Some(robot)) = (&self.x11, self.robot.as_mut()) {
             let size = robot.overlay.window.inner_size();
@@ -523,7 +530,7 @@ impl App {
     /// While the brain is offline, give him something small to do now and then. Returns when
     /// the next one is due, only while that's worth waking for.
     pub(super) fn check_fallback(&mut self, now: Instant) -> Option<Instant> {
-        if !self.brain.offline() || self.running.is_some() {
+        if !fallback_may_run(self.brain.online(), self.running.is_some()) {
             return None;
         }
         let silenced = self.silenced();
@@ -555,6 +562,13 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fallback_runs_with_no_brain_and_nothing_running() {
+        assert!(fallback_may_run(false, false), "offline or unlinked");
+        assert!(!fallback_may_run(true, false), "brain is up");
+        assert!(!fallback_may_run(false, true), "already at it");
+    }
 
     #[test]
     fn none_when_clear() {

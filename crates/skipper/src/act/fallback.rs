@@ -126,4 +126,19 @@ mod tests {
         f.reset(now);
         assert!(f.next() >= now + Duration::from_secs(45));
     }
+
+    #[test]
+    fn menu_matches_the_catalogue() {
+        let c = crate::act::script::Catalogue::builtin();
+        let from_catalogue = |id: &str| c.get(id).is_some_and(|s| s.quiet_ok);
+        for (id, _) in MENU {
+            assert!(c.get(id).is_some(), "{id} missing from the catalogue");
+        }
+        for id in ["look_around", "sit", "yawn", "blink"] {
+            assert!(from_catalogue(id), "{id} should be quiet_ok");
+        }
+        for id in ["random_walk", "scratch_head"] {
+            assert!(!from_catalogue(id), "{id} should not be quiet_ok");
+        }
+    }
 }
