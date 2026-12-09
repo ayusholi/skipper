@@ -182,7 +182,8 @@ impl App {
 
 /// Where to stand for a visit, and which arm taps. First the spot by the pointer (or the
 /// bottom middle with no pointer), but only if his figure there misses the work zone;
-/// else beside the work; else beside the pointer; else nowhere. Physical px.
+/// else beside the work; else beside the pointer; else a bottom corner (nowhere only
+/// with no monitors). Physical px.
 pub(super) fn visit_target(
     stage: &Stage,
     scale: f32,
@@ -198,8 +199,9 @@ pub(super) fn visit_target(
     if clear {
         return Some((at, side));
     }
-    let spot =
-        resolve(Place::NearWork, stage, rng).or_else(|| resolve(Place::NearPointer, stage, rng))?;
+    let spot = resolve(Place::NearWork, stage, rng)
+        .or_else(|| resolve(Place::NearPointer, stage, rng))
+        .or_else(|| corner_spot(stage, scale, area, monitors))?;
     // Tap toward the work, or toward the pointer when there is no zone.
     let toward = stage.zone.map(|z| z.centre()).or(stage.pointer)?;
     let mid = spot.0 + stage.size.0 / 2;
@@ -209,6 +211,43 @@ pub(super) fn visit_target(
         Side::Right
     };
     Some((spot, side))
+}
+
+/// The last resort when the work leaves no free spot (a maximized window): the bottom
+/// corner of the pointer's work area (his own with no pointer) that his figure overlaps
+/// the zone least at, the one nearer the pointer on a tie. None only with no monitors.
+fn corner_spot(stage: &Stage, scale: f32, area: Rect, monitors: &[Rect]) -> Option<(i32, i32)> {
+    if monitors.is_empty() {
+        return None;
+    }
+    let (w, h) = stage.size;
+    let screen = stage
+        .pointer
+        .and_then(|p| stage.areas.iter().find(|a| a.contains_point(p)))
+        .copied()
+        .unwrap_or(area);
+    let y = screen.y + screen.h - h;
+    let corners = [(screen.x + screen.w - w, y), (screen.x, y)];
+    let covered = |p: (i32, i32)| {
+        let fig = figure_rect(Rect::new(p.0, p.1, w, h), scale);
+        stage.zone.map_or(0, |z| overlap(&z, &fig))
+    };
+    let from_pointer = |p: (i32, i32)| {
+        stage.pointer.map_or(0, |(px, py)| {
+            let (cx, cy) = (p.0 + w / 2, p.1 + h / 2);
+            (cx - px) as i64 * (cx - px) as i64 + (cy - py) as i64 * (cy - py) as i64
+        })
+    };
+    corners
+        .into_iter()
+        .min_by_key(|&p| (covered(p), from_pointer(p)))
+}
+
+/// Area two rectangles share.
+fn overlap(a: &Rect, b: &Rect) -> i64 {
+    let w = (a.x + a.w).min(b.x + b.w) - a.x.max(b.x);
+    let h = (a.y + a.h).min(b.y + b.h) - a.y.max(b.y);
+    w.max(0) as i64 * h.max(0) as i64
 }
 
 /// Where a line that stays should move him first: beside the work, if his figure `me`
@@ -402,10 +441,30 @@ mod tests {
 
     #[test]
     fn visit_skipped_when_nowhere() {
-        // The work fills the whole screen: no side, no pointer spot.
+        // No monitors at all: nowhere to stand.
+        let st = stage(&[], Some(Rect::new(0, 0, 1920, 1080)), Some((800, 500)));
+        let got = visit_target(&st, 1.0, SCREEN, &[], &mut fastrand::Rng::with_seed(9));
+        assert_eq!(got, None);
+    }
+
+    #[test]
+    fn visit_with_maximized_window_uses_a_corner() {
+        // The work fills the whole screen: no side, no pointer spot, so a bottom corner.
         let areas = [SCREEN];
-        let st = stage(&areas, Some(Rect::new(0, 0, 1920, 1080)), Some((800, 500)));
-        assert_eq!(target(&st, 9), None);
+        let zone = Some(Rect::new(-24, -24, 1968, 1128));
+        let st = stage(&areas, zone, Some((800, 500)));
+        // Nearer the pointer, tapping toward the work.
+        assert_eq!(target(&st, 9), Some(((0, 940), Side::Right)));
+        let st = stage(&areas, zone, Some((1500, 500)));
+        assert_eq!(target(&st, 9), Some(((1760, 940), Side::Left)));
+        // The corner the work covers least wins over the nearer one.
+        let zone = Some(Rect::new(100, -24, 1844, 1128));
+        let st = stage(&areas, zone, Some((1500, 500)));
+        assert_eq!(target(&st, 9).map(|t| t.0), Some((0, 940)));
+        // No pointer: a corner of his own monitor.
+        let st = stage(&areas, Some(Rect::new(-24, -24, 1968, 1128)), None);
+        let (at, _) = target(&st, 9).expect("a corner");
+        assert!(at == (0, 940) || at == (1760, 940), "{at:?}");
     }
 
     #[test]
