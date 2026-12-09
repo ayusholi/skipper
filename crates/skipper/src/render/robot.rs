@@ -671,6 +671,7 @@ impl Antenna {
             Expression::Annoyed => ((7.0, 4.0), ALERT, 0.65),
             Expression::Sleeping => ((12.0, 9.0), STEEL_DARK, 0.0),
             Expression::Thinking => ((-10.0, 1.5), BOLT, 0.7),
+            Expression::Sad | Expression::Crying => ((10.0, 7.0), STEEL_DARK, 0.15),
             _ => ((0.0, 0.0), AMBER, 0.55),
         };
         Antenna { lean, bulb, glow }
@@ -885,6 +886,16 @@ fn draw_head(pm: &mut Pixmap, ts: Transform) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sad_and_crying_droop_the_antenna() {
+        let rest = Antenna::of(Expression::Idle);
+        for e in [Expression::Sad, Expression::Crying] {
+            let a = Antenna::of(e);
+            assert!(a.lean.0 > rest.lean.0 && a.lean.1 > rest.lean.1, "{e:?}");
+            assert!(a.glow < rest.glow, "{e:?}");
+        }
+    }
     use crate::render::arm::{Move, Side, pose_at};
     use std::time::Duration;
 

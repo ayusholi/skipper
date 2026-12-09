@@ -215,15 +215,28 @@ static NO_WAY_ROUND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBo
 /// One waypoint if that gets round; else up and over (or beside) with two. Empty when the
 /// straight way is clear, or nothing gets round (then it flies straight, and says so once).
 fn via_zone(from: (i32, i32), to: (i32, i32), stage: &Stage) -> Vec<(i32, i32)> {
+    let (via, failed) = round_zone(from, to, stage);
+    if failed && !NO_WAY_ROUND.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        log!("no way round the work zone: flying straight");
+    }
+    via
+}
+
+/// The waypoints, and whether a way round was needed but not found. Starting on the zone
+/// (a back-out, or only his transparent margin) the first leg isn't judged, since its box
+/// holds his own window; no way found then is not a failure to report.
+fn round_zone(from: (i32, i32), to: (i32, i32), stage: &Stage) -> (Vec<(i32, i32)>, bool) {
+    let none = (Vec::new(), false);
     let Some(zone) = stage.zone else {
-        return Vec::new();
+        return none;
     };
     if !zone.intersects(&stage.rect_at(from).union(&stage.rect_at(to))) {
-        return Vec::new();
+        return none;
     }
     let Some(area) = monitor_of(stage.areas, stage.rect_at(from).centre()) else {
-        return Vec::new();
+        return none;
     };
+    let on_zone = zone.intersects(&stage.rect_at(from));
     let (w, h) = stage.size;
     let above = zone.y - h - VIA_GAP;
     let (near, far) = if from.0 + w / 2 < zone.x + zone.w / 2 {
@@ -247,20 +260,18 @@ fn via_zone(from: (i32, i32), to: (i32, i32), stage: &Stage) -> Vec<(i32, i32)> 
     ];
     let clear = |via: &Vec<(i32, i32)>| {
         let mut at = from;
-        via.iter().chain([&to]).all(|&next| {
+        via.iter().chain([&to]).enumerate().all(|(i, &next)| {
             let hit = zone.intersects(&stage.rect_at(at).union(&stage.rect_at(next)));
             at = next;
-            !hit
+            !hit || (i == 0 && on_zone)
         }) && via.iter().all(|&p| {
             let spot = stage.rect_at(p);
             area.contains_rect(&spot) && !zone.intersects(&spot)
         })
     };
     let found = one.into_iter().chain(two).find(clear);
-    if found.is_none() && !NO_WAY_ROUND.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        log!("no way round the work zone: flying straight");
-    }
-    found.unwrap_or_default()
+    let failed = found.is_none() && !on_zone;
+    (found.unwrap_or_default(), failed)
 }
 
 #[cfg(test)]
@@ -556,6 +567,38 @@ mod tests {
             at = next;
         }
         assert!(via.iter().all(|&p| SCREEN.contains_rect(&st.rect_at(p))));
+    }
+
+    #[test]
+    fn margin_overlap_still_goes_round() {
+        let areas = [SCREEN];
+        let zone = Rect::new(800, 400, 400, 400);
+        let st = stage(&areas, Some(zone));
+        // Only the edge of his window touches the zone.
+        let (from, to) = ((1150, 780), (150, 780));
+        assert!(zone.intersects(&st.rect_at(from)));
+        let (via, failed) = round_zone(from, to, &st);
+        assert!(!failed);
+        assert!(!via.is_empty(), "round, not across");
+        assert!(via.iter().all(|p| p.1 < zone.y), "up and over: {via:?}");
+        let mut at = via[0];
+        for &next in via[1..].iter().chain([&to]) {
+            assert!(!zone.intersects(&st.rect_at(at).union(&st.rect_at(next))));
+            at = next;
+        }
+    }
+
+    #[test]
+    fn starting_on_the_zone_does_not_log_no_way_round() {
+        let areas = [SCREEN];
+        // The zone covers the whole screen: nothing gets round, but that is no report.
+        let st = stage(&areas, Some(SCREEN));
+        let (via, failed) = round_zone((1000, 500), (100, 100), &st);
+        assert!(via.is_empty() && !failed);
+        // Standing clear, the same failure is reported.
+        let zone = Rect::new(0, 300, 1920, 780);
+        let st = stage(&areas, Some(zone));
+        assert!(round_zone((100, 100), (100, 940), &st).1);
     }
 
     #[test]

@@ -384,7 +384,7 @@ impl App {
             self.clicks.cancel();
             self.stop_activity(Outcome::Interrupted);
             // He is put where the user wants him: nothing left to land from.
-            self.land_pending = false;
+            reflexes::drag_clears_pending(&mut self.land_pending);
             self.drag = Some((start.0.round() as i32, start.1.round() as i32));
             self.reflex_picked_up(Instant::now());
             self.beep(Cue::Dragged);

@@ -102,6 +102,11 @@ fn pay_landing(pending: &mut bool, still_out: bool, hidden: bool) -> bool {
     due
 }
 
+/// The user picks him up: he is put where they want him, so nothing is left to land from.
+pub(super) fn drag_clears_pending(pending: &mut bool) {
+    *pending = false;
+}
+
 /// Where he comes down when a flight is cut short: the nearest free spot on the bottom
 /// of his monitor, else an edge, else where he is, pulled back on screen.
 fn landing_spot(stage: &Stage, monitors: &[Rect], rng: &mut fastrand::Rng) -> (i32, i32) {
@@ -554,6 +559,15 @@ mod tests {
             size,
             1.0
         ));
+    }
+
+    #[test]
+    fn drag_clears_pending() {
+        let mut pending = true;
+        super::drag_clears_pending(&mut pending);
+        assert!(!pending);
+        // And nothing is owed afterwards.
+        assert!(!pay_landing(&mut pending, false, false));
     }
 
     #[test]

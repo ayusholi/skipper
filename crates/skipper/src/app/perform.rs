@@ -148,6 +148,13 @@ enum IdleStep {
     NoEdge,
 }
 
+/// Whether the idle back-out must wait: something of his own runs, or the user has the
+/// menu, the input box, a question or sticky bubble, or a pending ring up. The same gates
+/// every other move respects.
+fn idle_busy(own: bool, menu_or_input: bool, bubble: bool, ring_pending: bool) -> bool {
+    own || menu_or_input || bubble || ring_pending
+}
+
 /// The idle back-out: decided once per zone, and only while nothing of his own runs (an
 /// activity has `keep_out_of_zone`). `seen`: the zone last dealt with.
 fn idle_step(
@@ -463,6 +470,12 @@ impl App {
             || self.hidden
             || self.waking(now)
             || self.sleeping();
+        let busy = idle_busy(
+            busy,
+            self.menu.is_some() || self.input.is_some(),
+            self.showing_question() || self.showing_sticky(),
+            self.ring_after_move.is_some(),
+        );
         let inputs = self.zone_inputs();
         // The cheap gate: no X round trip unless there is something to decide.
         if idle_step(busy, inputs, self.idle_seen, false, None) == IdleStep::Wait {
@@ -940,6 +953,15 @@ mod tests {
         }),
         true,
     );
+
+    #[test]
+    fn menu_or_input_waits() {
+        assert!(!idle_busy(false, false, false, false));
+        for i in 0..4 {
+            let f = |n| i == n;
+            assert!(idle_busy(f(0), f(1), f(2), f(3)), "{i}");
+        }
+    }
 
     #[test]
     fn busy_waits() {
