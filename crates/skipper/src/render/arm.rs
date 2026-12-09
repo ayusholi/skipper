@@ -3,7 +3,8 @@
 //!
 //! Angles are given for the left (screen-left) arm and mirrored for the right:
 //! `shoulder` is degrees from pointing straight down, turning outward then up;
-//! the forearm points `shoulder + elbow` degrees the same way.
+//! the forearm points `shoulder + elbow` degrees the same way. Negative angles
+//! swing the other way, toward the torso.
 
 use std::time::Duration;
 
@@ -26,6 +27,19 @@ pub enum Side {
     Right,
 }
 
+impl Side {
+    /// Both sides, left first: the order of per-side arrays.
+    pub const BOTH: [Side; 2] = [Side::Left, Side::Right];
+
+    /// This side's place in a per-side array.
+    pub const fn index(self) -> usize {
+        match self {
+            Side::Left => 0,
+            Side::Right => 1,
+        }
+    }
+}
+
 /// What the arm does. Each move slides out, does its thing and folds back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Move {
@@ -39,6 +53,31 @@ pub enum Move {
     Point,
     /// Hand to the side of the head, held.
     Salute,
+    // The moves below are played by the activity engine (later tasks).
+    /// Forearm up, grip closed, as if holding something.
+    #[allow(dead_code)]
+    Hold,
+    /// Forearm sweeps back and forth, wiping something away.
+    #[allow(dead_code)]
+    Wipe,
+    /// Hand up beside the head, a small wiggle.
+    #[allow(dead_code)]
+    Scratch,
+    /// Hand rests on the torso's side.
+    #[allow(dead_code)]
+    HandsOnHips,
+    /// Hand over the face screen.
+    #[allow(dead_code)]
+    CoverFace,
+    /// Two quick inward jabs to the chest grille.
+    #[allow(dead_code)]
+    Thump,
+    /// Straight up.
+    #[allow(dead_code)]
+    Stretch,
+    /// Hand across the torso front, back and forth.
+    #[allow(dead_code)]
+    Rub,
 }
 
 /// How the arm sits at one moment.
@@ -110,7 +149,97 @@ const SALUTE: &[Key] = &[
     (800, 0.0, 0.0, 0.0, 0.0),
 ];
 
+const HOLD: &[Key] = &[
+    (0, 0.0, 0.0, 0.0, 0.0),
+    (200, 1.0, 25.0, 110.0, 1.0),
+    (1300, 1.0, 25.0, 110.0, 1.0),
+    (1500, 0.0, 0.0, 0.0, 0.0),
+];
+
+/// The forearm swings 25 degrees either side of 40.
+const WIPE: &[Key] = &[
+    (0, 0.0, 0.0, 0.0, 0.0),
+    (150, 1.0, 150.0, 40.0, 0.0),
+    (270, 1.0, 150.0, 65.0, 0.0),
+    (390, 1.0, 150.0, 15.0, 0.0),
+    (510, 1.0, 150.0, 65.0, 0.0),
+    (630, 1.0, 150.0, 15.0, 0.0),
+    (750, 1.0, 150.0, 40.0, 0.0),
+    (900, 0.0, 0.0, 0.0, 0.0),
+];
+
+const SCRATCH: &[Key] = &[
+    (0, 0.0, 0.0, 0.0, 0.0),
+    (200, 1.0, 140.0, 45.0, 0.0),
+    (320, 1.0, 140.0, 57.0, 0.0),
+    (440, 1.0, 140.0, 33.0, 0.0),
+    (560, 1.0, 140.0, 57.0, 0.0),
+    (680, 1.0, 140.0, 33.0, 0.0),
+    (800, 1.0, 140.0, 45.0, 0.0),
+    (1100, 0.0, 0.0, 0.0, 0.0),
+];
+
+/// The elbow bends back so the hand lands on the torso side.
+const HANDS_ON_HIPS: &[Key] = &[
+    (0, 0.0, 0.0, 0.0, 0.0),
+    (200, 1.0, 45.0, -105.0, 0.0),
+    (1000, 1.0, 45.0, -105.0, 0.0),
+    (1200, 0.0, 0.0, 0.0, 0.0),
+];
+
+const COVER_FACE: &[Key] = &[
+    (0, 0.0, 0.0, 0.0, 0.0),
+    (250, 1.0, 175.0, 75.0, 0.0),
+    (750, 1.0, 175.0, 75.0, 0.0),
+    (1000, 0.0, 0.0, 0.0, 0.0),
+];
+
+const THUMP: &[Key] = &[
+    (0, 0.0, 0.0, 0.0, 0.0),
+    (60, 1.0, -40.0, -50.0, 0.5),
+    (130, 1.0, -80.0, -10.0, 0.5),
+    (190, 1.0, -40.0, -50.0, 0.5),
+    (250, 1.0, -80.0, -10.0, 0.5),
+    (330, 1.0, -40.0, -50.0, 0.5),
+    (500, 0.0, 0.0, 0.0, 0.0),
+];
+
+const STRETCH: &[Key] = &[
+    (0, 0.0, 0.0, 0.0, 0.0),
+    (250, 1.0, 175.0, 0.0, 0.0),
+    (650, 1.0, 175.0, 0.0, 0.0),
+    (900, 0.0, 0.0, 0.0, 0.0),
+];
+
+const RUB: &[Key] = &[
+    (0, 0.0, 0.0, 0.0, 0.0),
+    (150, 1.0, -85.0, 0.0, 0.0),
+    (300, 1.0, -30.0, -60.0, 0.0),
+    (450, 1.0, -85.0, 0.0, 0.0),
+    (600, 1.0, -30.0, -60.0, 0.0),
+    (750, 1.0, -85.0, 0.0, 0.0),
+    (1000, 0.0, 0.0, 0.0, 0.0),
+];
+
 impl Move {
+    /// Every move, for tests and previews.
+    #[cfg(test)]
+    pub const ALL: [Move; 13] = [
+        Move::Tap,
+        Move::Press,
+        Move::Wave,
+        Move::Point,
+        Move::Salute,
+        Move::Hold,
+        Move::Wipe,
+        Move::Scratch,
+        Move::HandsOnHips,
+        Move::CoverFace,
+        Move::Thump,
+        Move::Stretch,
+        Move::Rub,
+    ];
+
     const fn keys(self) -> &'static [Key] {
         match self {
             Move::Tap => TAP,
@@ -118,6 +247,14 @@ impl Move {
             Move::Wave => WAVE,
             Move::Point => POINT,
             Move::Salute => SALUTE,
+            Move::Hold => HOLD,
+            Move::Wipe => WIPE,
+            Move::Scratch => SCRATCH,
+            Move::HandsOnHips => HANDS_ON_HIPS,
+            Move::CoverFace => COVER_FACE,
+            Move::Thump => THUMP,
+            Move::Stretch => STRETCH,
+            Move::Rub => RUB,
         }
     }
 
@@ -245,13 +382,7 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
-    const ALL: [Move; 5] = [
-        Move::Tap,
-        Move::Press,
-        Move::Wave,
-        Move::Point,
-        Move::Salute,
-    ];
+    const ALL: [Move; 13] = Move::ALL;
 
     fn samples(m: Move) -> impl Iterator<Item = Duration> {
         (0..=m.length().as_millis() as u64)
@@ -270,6 +401,32 @@ mod tests {
             let last = pose_at(m, Side::Left, m.length() - Duration::from_millis(1)).unwrap();
             assert!(last.out < 0.05, "{m:?}: {}", last.out);
             assert!(pose_at(m, Side::Left, m.length()).is_none(), "{m:?}");
+        }
+    }
+
+    #[test]
+    fn every_move_starts_and_ends_tucked() {
+        for m in ALL {
+            let keys = m.keys();
+            assert_eq!(keys[0].0, 0, "{m:?}");
+            assert_eq!(keys[0].1, 0.0, "{m:?}");
+            assert_eq!(keys[keys.len() - 1].1, 0.0, "{m:?}");
+        }
+    }
+
+    #[test]
+    fn new_moves_run_for_their_lengths() {
+        for (m, ms) in [
+            (Move::Hold, 1500),
+            (Move::Wipe, 900),
+            (Move::Scratch, 1100),
+            (Move::HandsOnHips, 1200),
+            (Move::CoverFace, 1000),
+            (Move::Thump, 500),
+            (Move::Stretch, 900),
+            (Move::Rub, 1000),
+        ] {
+            assert_eq!(m.length(), Duration::from_millis(ms), "{m:?}");
         }
     }
 

@@ -65,9 +65,12 @@ pub struct FrameKey {
     mouth: i32,
     frame: u8,
     crackle: u8,
-    /// Side, out ×20, shoulder and elbow in whole degrees, grip ×10.
-    arm: Option<(Side, i32, i32, i32, i32)>,
+    /// Left then right arm.
+    arms: [Option<ArmKey>; 2],
 }
+
+/// Side, out ×20, shoulder and elbow in whole degrees, grip ×10.
+type ArmKey = (Side, i32, i32, i32, i32);
 
 /// Cross-fade steps drawn between two faces.
 const BLEND_STEPS: f32 = 8.0;
@@ -134,14 +137,16 @@ impl RobotRenderer {
             mouth: q(pose.mouth, 10.0),
             frame: pose.frame,
             crackle: pose.crackle,
-            arm: pose.arm.map(|a| {
-                (
-                    a.side,
-                    q(a.out, 20.0),
-                    q(a.shoulder, 1.0),
-                    q(a.elbow, 1.0),
-                    q(a.grip, 10.0),
-                )
+            arms: pose.arms.map(|arm| {
+                arm.map(|a| {
+                    (
+                        a.side,
+                        q(a.out, 20.0),
+                        q(a.shoulder, 1.0),
+                        q(a.elbow, 1.0),
+                        q(a.grip, 10.0),
+                    )
+                })
             }),
         }
     }
@@ -161,12 +166,14 @@ impl RobotRenderer {
             mouth: key.mouth as f32 / 10.0,
             frame: key.frame,
             crackle: key.crackle,
-            arm: key.arm.map(|(side, out, shoulder, elbow, grip)| ArmPose {
-                side,
-                out: out as f32 / 20.0,
-                shoulder: shoulder as f32,
-                elbow: elbow as f32,
-                grip: grip as f32 / 10.0,
+            arms: key.arms.map(|arm| {
+                arm.map(|(side, out, shoulder, elbow, grip)| ArmPose {
+                    side,
+                    out: out as f32 / 20.0,
+                    shoulder: shoulder as f32,
+                    elbow: elbow as f32,
+                    grip: grip as f32 / 10.0,
+                })
             }),
         }
     }
@@ -176,7 +183,7 @@ impl RobotRenderer {
         let key = self.key(pose);
         let scale = self.scale;
         let snapped = self.snapped(key);
-        if key.head_px != (0, 0) || key.arm.is_some() {
+        if key.head_px != (0, 0) || key.arms.iter().any(Option::is_some) {
             // Head mid-swing or arm moving: changes every frame, not worth caching.
             pm.fill(Color::TRANSPARENT);
             draw_shadow(pm, snapped.bob, scale, BlendMode::SourceOver);
@@ -253,7 +260,7 @@ fn draw_figure(pm: &mut Pixmap, pose: &Pose, ts: Transform) {
     draw_head(pm, head_ts);
     draw_face(pm, pose, head_ts);
     // In front of the head, so a salute or a reach past it shows.
-    if let Some(a) = &pose.arm {
+    for a in pose.arms.iter().flatten() {
         arm::draw_arm(pm, a, ts);
     }
 }
@@ -690,11 +697,11 @@ mod tests {
         assert_eq!(
             r.key(&Pose::rest()),
             r.key(&Pose {
-                arm: None,
+                arms: [None, None],
                 ..Pose::rest()
             })
         );
-        assert!(r.key(&Pose::rest()).arm.is_none());
+        assert!(r.key(&Pose::rest()).arms.iter().all(Option::is_none));
     }
 
     #[test]
@@ -708,7 +715,7 @@ mod tests {
         draw_robot(
             &mut b,
             &Pose {
-                arm,
+                arms: [arm, None],
                 ..Pose::rest()
             },
             2.0,
@@ -724,7 +731,7 @@ mod tests {
         r.render(
             &mut pm,
             &Pose {
-                arm,
+                arms: [arm, None],
                 head: (4.0, 1.0),
                 ..Pose::rest()
             },
@@ -733,7 +740,7 @@ mod tests {
         r.render(
             &mut pm,
             &Pose {
-                arm,
+                arms: [arm, None],
                 ..Pose::rest()
             },
         );
@@ -749,35 +756,35 @@ mod tests {
     #[ignore]
     fn arm_sheet() {
         let path = std::env::var("SKIPPER_PREVIEW").expect("set SKIPPER_PREVIEW");
-        let moves = [
-            Move::Tap,
-            Move::Press,
-            Move::Wave,
-            Move::Point,
-            Move::Salute,
-        ];
-        let cols = 6u32;
-        let mut sheet = Pixmap::new(320 * cols, 280 * moves.len() as u32).unwrap();
+        // Every move at a quarter, the midpoint on each side and on both at once,
+        // and three quarters.
+        let cols = 5u32;
+        let mut sheet = Pixmap::new(320 * cols, 280 * Move::ALL.len() as u32).unwrap();
         sheet.fill(Color::from_rgba8(0xd8, 0xdd, 0xe3, 255));
-        for (row, m) in moves.iter().enumerate() {
-            for col in 0..cols {
-                let t = m.length() * (col + 1) / (cols + 1);
-                let side = if *m == Move::Press {
-                    Side::Right
-                } else {
-                    Side::Left
-                };
+        for (row, m) in Move::ALL.iter().enumerate() {
+            let at = |num: u32| m.length() * num / 4;
+            let shots = [
+                [pose_at(*m, Side::Left, at(1)), None],
+                [pose_at(*m, Side::Left, at(2)), None],
+                [None, pose_at(*m, Side::Right, at(2))],
+                [
+                    pose_at(*m, Side::Left, at(2)),
+                    pose_at(*m, Side::Right, at(2)),
+                ],
+                [pose_at(*m, Side::Left, at(3)), None],
+            ];
+            for (col, arms) in shots.into_iter().enumerate() {
                 let mut pm = Pixmap::new(320, 280).unwrap();
                 draw_robot(
                     &mut pm,
                     &Pose {
-                        arm: pose_at(*m, side, t),
+                        arms,
                         ..Pose::rest()
                     },
                     2.0,
                 );
                 sheet.draw_pixmap(
-                    (col * 320) as i32,
+                    (col as u32 * 320) as i32,
                     (row * 280) as i32,
                     pm.as_ref(),
                     &Default::default(),
