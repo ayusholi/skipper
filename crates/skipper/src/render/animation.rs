@@ -579,27 +579,19 @@ impl Motion {
 
 #[cfg(test)]
 mod tests {
-
-    /// `BatteryLow` -> `battery_low`.
-    fn snake(debug: String) -> String {
-        let mut out = String::new();
-        for (i, c) in debug.chars().enumerate() {
-            if c.is_uppercase() && i > 0 {
-                out.push('_');
-            }
-            out.extend(c.to_lowercase());
-        }
-        out
-    }
+    use super::*;
+    use crate::testutil::snake_case;
 
     #[test]
     fn expression_round_trips_through_its_snake_case_name() {
         for v in Expression::ALL {
-            assert_eq!(Expression::from_name(&snake(format!("{v:?}"))), Some(v));
+            assert_eq!(
+                Expression::from_name(&snake_case(&format!("{v:?}"))),
+                Some(v)
+            );
         }
         assert_eq!(Expression::from_name("nonsense"), None);
     }
-    use super::*;
     use crate::render::arm::{Move, PRESS_HIT, Side};
 
     #[test]

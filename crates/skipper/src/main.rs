@@ -15,6 +15,9 @@ mod tray;
 mod watch;
 mod window;
 
+#[cfg(test)]
+mod testutil;
+
 use std::io::IsTerminal;
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};

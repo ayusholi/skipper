@@ -218,13 +218,43 @@ fn validate(steps: &[Step]) -> Result<(), String> {
                     return Err(format!("unknown sound {cue:?}"));
                 }
             }
-            Step::Repeat { steps, .. } => validate(steps)?,
+            Step::Repeat { steps, .. } => {
+                if steps.is_empty() {
+                    return Err("repeat has no steps".into());
+                }
+                validate(steps)?;
+            }
             Step::Random { of } => {
+                if of.is_empty() {
+                    return Err("random has no branches".into());
+                }
                 for branch in of {
+                    if branch.is_empty() {
+                        return Err("random has an empty branch".into());
+                    }
                     validate(branch)?;
                 }
             }
-            Step::Go { .. } | Step::Nudge { .. } | Step::Body { .. } | Step::Wait { .. } => {}
+            Step::Nudge { dx, dy, .. } => {
+                if !dx.is_finite() || !dy.is_finite() {
+                    return Err("nudge has a non-finite distance".into());
+                }
+            }
+            Step::Body {
+                head_tilt,
+                crouch,
+                lean,
+                hop,
+                spin,
+                lie,
+                ..
+            } => {
+                let all = [head_tilt, crouch, lean, hop, spin, lie];
+                if all.iter().any(|v| v.is_some_and(|v| !v.is_finite())) {
+                    return Err("body has a non-finite value".into());
+                }
+            }
+            Step::Go { .. } | Step::Wait { .. } => {}
         }
     }
     Ok(())
@@ -343,6 +373,31 @@ mod tests {
         };
         assert_eq!(of.len(), 2);
         assert_eq!(of[1][0].body_to().unwrap().lean, Some(0.3));
+    }
+
+    #[test]
+    fn empty_loops_and_non_finite_numbers_are_skipped() {
+        let c = Catalogue::parse(
+            r#"
+            [no_branches]
+            steps = [ { do = "random", of = [] } ]
+            [empty_branch]
+            steps = [ { do = "random", of = [ [ { do = "wait", ms = 1 } ], [] ] } ]
+            [empty_repeat]
+            steps = [ { do = "repeat", times = 3, steps = [] } ]
+            [nan_nudge]
+            steps = [ { do = "nudge", dx = nan, ms = 100 } ]
+            [inf_nudge]
+            steps = [ { do = "nudge", dx = 1.0, dy = inf, ms = 100 } ]
+            [nan_body]
+            steps = [ { do = "body", ms = 100, lean = nan } ]
+            [inf_body]
+            steps = [ { do = "body", ms = 100, hop = -inf } ]
+            [good]
+            steps = [ { do = "body", ms = 100, lean = 0.2 } ]
+            "#,
+        );
+        assert_eq!(c.ids().collect::<Vec<_>>(), ["good"]);
     }
 
     #[test]

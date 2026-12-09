@@ -313,27 +313,16 @@ fn add(out: &mut [f32], n: &Note) {
 
 #[cfg(test)]
 mod tests {
-
-    /// `BatteryLow` -> `battery_low`.
-    fn snake(debug: String) -> String {
-        let mut out = String::new();
-        for (i, c) in debug.chars().enumerate() {
-            if c.is_uppercase() && i > 0 {
-                out.push('_');
-            }
-            out.extend(c.to_lowercase());
-        }
-        out
-    }
+    use super::*;
+    use crate::testutil::snake_case;
 
     #[test]
     fn sound_round_trips_through_its_snake_case_name() {
         for v in Sound::ALL {
-            assert_eq!(Sound::from_name(&snake(format!("{v:?}"))), Some(v));
+            assert_eq!(Sound::from_name(&snake_case(&format!("{v:?}"))), Some(v));
         }
         assert_eq!(Sound::from_name("nonsense"), None);
     }
-    use super::*;
 
     #[test]
     fn every_sound_is_under_point_six_seconds() {
