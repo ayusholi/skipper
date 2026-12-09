@@ -10,7 +10,7 @@ use winit::platform::x11::WindowType;
 
 use crate::render::input::{self, Field};
 use crate::window::Overlay;
-use crate::window::geometry::place_bubble;
+use crate::window::geometry::{figure_rect, place_bubble};
 
 use super::{App, Error, robot_area};
 
@@ -44,7 +44,7 @@ impl App {
         let scale = robot.overlay.window.scale_factor() as f32;
         let (w, h) = input::size(scale);
         let at = place_bubble(
-            robot.overlay.rect(),
+            figure_rect(robot.overlay.rect(), scale),
             (w as i32, h as i32),
             robot_area(x11, robot),
         );

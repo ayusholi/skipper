@@ -13,7 +13,7 @@ use crate::open;
 use crate::render::arm::Move;
 use crate::render::badge::{self, CELL, POP};
 use crate::window::Overlay;
-use crate::window::geometry::{Rect, place_badges};
+use crate::window::geometry::{Rect, figure_rect, place_badges};
 
 use super::{App, robot_area, side_toward};
 
@@ -80,11 +80,14 @@ impl App {
         let scale = robot.overlay.window.scale_factor() as f32;
         let cell = ((CELL.0 * scale) as i32, (CELL.1 * scale) as i32);
         let size = robot.overlay.window.inner_size();
-        let body = Rect::new(
-            robot.at.0,
-            robot.at.1,
-            size.width as i32,
-            size.height as i32,
+        let body = figure_rect(
+            Rect::new(
+                robot.at.0,
+                robot.at.1,
+                size.width as i32,
+                size.height as i32,
+            ),
+            scale,
         );
         let places = place_badges(body, cell, self.badges.len(), robot_area(x11, robot));
         let mut wake = None;
@@ -141,7 +144,9 @@ impl App {
 
     /// The robot, widened to take in the badges, so the bubble doesn't cover them.
     pub(super) fn bubble_anchor(&self) -> Option<Rect> {
-        let robot = self.robot.as_ref()?.overlay.rect();
+        let robot = self.robot.as_ref()?;
+        let scale = robot.overlay.window.scale_factor() as f32;
+        let robot = figure_rect(robot.overlay.rect(), scale);
         let shown = self.badges.iter().filter(|b| b.overlay.is_some());
         Some(shown.fold(robot, |all, b| {
             let width = b.overlay.as_ref().map_or(0, |o| o.rect().w);

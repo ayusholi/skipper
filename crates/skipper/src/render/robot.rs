@@ -19,6 +19,8 @@ use crate::render::animation::{Expression, Pose};
 
 /// The window, logical px.
 pub const BOX: (f32, f32) = (160.0, 140.0);
+/// The figure's own box, logical px.
+pub const FIGURE: (f32, f32) = (120.0, 120.0);
 /// Where the 120×120 figure box sits inside [`BOX`], logical px. Every renderer
 /// draws in figure coordinates under this offset.
 pub const INSET: (f32, f32) = (20.0, 20.0);

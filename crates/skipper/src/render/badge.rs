@@ -53,7 +53,7 @@ pub fn draw(pm: &mut Pixmap, kind: IconKind, scale: f32, since: Duration) {
 
 /// A small grey dot on the robot: no brain.
 pub fn offline_dot(pm: &mut Pixmap, scale: f32) {
-    let ts = Transform::from_scale(scale, scale);
+    let ts = super::robot::figure_ts(scale);
     // On the top right corner of the head.
     let Some(dot) = PathBuilder::from_circle(100.0, 32.0, 4.0) else {
         return;

@@ -1,5 +1,7 @@
 //! Pure screen geometry: rectangles, work-area selection, placement.
 
+use crate::render::robot::{FIGURE, INSET};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rect {
     pub x: i32,
@@ -109,6 +111,21 @@ pub struct BubblePlacement {
     pub tail_right: bool,
 }
 
+/// The figure's own 120x120 box inside the robot `window` (the window has a
+/// transparent margin). Bubbles, badges and the like anchor to this, not the window.
+pub fn figure_rect(window: Rect, scale: f32) -> Rect {
+    let (w, h) = (
+        (FIGURE.0 * scale).round() as i32,
+        (FIGURE.1 * scale).round() as i32,
+    );
+    Rect::new(
+        window.x + (INSET.0 * scale).round() as i32,
+        window.y + (INSET.1 * scale).round() as i32,
+        w,
+        h,
+    )
+}
+
 /// Put a `bubble`-sized window beside the robot's face: on the left if it fits,
 /// else on the right, else on whichever side has more space. Clamped inside `area`.
 pub fn place_bubble(robot: Rect, bubble: (i32, i32), area: Rect) -> BubblePlacement {
@@ -177,6 +194,24 @@ pub fn place_badges(robot: Rect, cell: (i32, i32), count: usize, area: Rect) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render::robot::BOX;
+
+    #[test]
+    fn bubble_hugs_the_figure_not_the_window() {
+        let area = Rect::new(0, 0, 1920, 1080);
+        for scale in [1.0f32, 2.0] {
+            let s = |v: f32| (v * scale) as i32;
+            // The figure at the same spot as the old 120 window was.
+            let old = Rect::new(1500, 600, s(120.0), s(120.0));
+            let window = Rect::new(1500 - s(INSET.0), 600 - s(INSET.1), s(BOX.0), s(BOX.1));
+            assert_eq!(figure_rect(window, scale), old);
+            let bubble = (s(200.0), s(60.0));
+            assert_eq!(
+                place_bubble(figure_rect(window, scale), bubble, area),
+                place_bubble(old, bubble, area)
+            );
+        }
+    }
 
     #[test]
     fn area_without_work_areas_uses_the_robots_monitor() {
