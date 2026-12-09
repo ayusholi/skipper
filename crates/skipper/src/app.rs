@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
-use skipper_protocol::BodyEvent;
+use skipper_protocol::{BodyEvent, Outcome};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, MouseButton, WindowEvent};
@@ -12,6 +12,7 @@ use winit::keyboard::ModifiersState;
 use winit::platform::x11::WindowType;
 use winit::window::WindowId;
 
+use crate::act::script::Catalogue;
 use crate::config::{self, Config};
 use crate::link::{Link, LinkEvent};
 use crate::quiet;
@@ -43,6 +44,7 @@ mod brain;
 mod clicks;
 mod input;
 mod nudge;
+mod perform;
 #[path = "app/tray.rs"]
 mod tray_menu;
 mod wake;
@@ -191,6 +193,12 @@ pub struct App {
     said_awake: bool,
     /// The focused app's name, from the latest scan.
     front_app: Option<String>,
+    /// Every activity he knows.
+    catalogue: Catalogue,
+    /// The activity under way.
+    running: Option<perform::Running>,
+    /// `SKIPPER_PERFORM`, until it has run.
+    hook: Option<perform::Hook>,
 }
 
 impl App {
@@ -236,6 +244,9 @@ impl App {
             started: Instant::now(),
             said_awake: false,
             front_app: None,
+            catalogue: Catalogue::builtin(),
+            running: None,
+            hook: perform::Hook::from_env(),
         }
     }
 
@@ -328,6 +339,7 @@ impl App {
             // From here `about_to_wait` follows the pointer.
             self.press = None;
             self.clicks.cancel();
+            self.stop_activity(Outcome::Interrupted);
             self.drag = Some((start.0.round() as i32, start.1.round() as i32));
             self.beep(Cue::Dragged);
         }
@@ -392,6 +404,7 @@ impl App {
         self.hidden = hidden;
         if hidden {
             log!("hiding");
+            self.stop_activity(Outcome::Interrupted);
             self.end_drag();
             self.press = None;
             self.menu = None;
@@ -414,6 +427,7 @@ impl App {
         if self.menu.take().is_some() {
             return;
         }
+        self.stop_activity(Outcome::Interrupted);
         if let Err(e) = self.open_menu(event_loop) {
             log!("couldn't open menu: {e}");
         }
@@ -851,6 +865,8 @@ impl ApplicationHandler<UserEvent> for App {
         self.sync_tray();
         let trip_wake = self.advance_trip(now);
         let visit_wake = self.advance_visit(event_loop, now);
+        let hook_wake = self.check_hook(now);
+        let act_wake = self.advance_activity(event_loop, now);
         let closing_wake = self.check_closing(event_loop, now);
         if self.hidden {
             // Hidden while switching off: nothing left to show.
@@ -888,10 +904,15 @@ impl ApplicationHandler<UserEvent> for App {
             _ => None,
         };
         let bubble_wake = self.type_bubble(now);
+        let acting = self.running.as_ref().map(|r| r.body);
         let Some(robot) = self.robot.as_mut() else {
             return;
         };
-        if now >= robot.next_frame || self.trip.is_some() || self.visit.is_some() {
+        if now >= robot.next_frame
+            || self.trip.is_some()
+            || self.visit.is_some()
+            || acting.is_some()
+        {
             if !App::step_power(robot, now) {
                 log!("asleep");
                 return event_loop.exit();
@@ -903,6 +924,7 @@ impl ApplicationHandler<UserEvent> for App {
                 bob: base.bob + robot.look.bob,
                 head: (base.head.0 + lag.0, base.head.1 + lag.1),
                 tread: robot.motion.tread(),
+                body: acting.unwrap_or(base.body),
                 ..base
             };
             if robot.drawn_key != Some(robot.renderer.key(&robot.pose)) {
@@ -921,6 +943,8 @@ impl ApplicationHandler<UserEvent> for App {
             visit_wake,
             closing_wake,
             badge_wake,
+            hook_wake,
+            act_wake,
         ]
         .into_iter()
         .flatten()

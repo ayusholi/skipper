@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use skipper_protocol::{Action, BodyEvent, BrainCommand, Mood, SoundName};
+use skipper_protocol::{Action, BodyEvent, BrainCommand, Mood, Outcome, SoundName};
 use winit::event::MouseButton;
 use winit::event_loop::ActiveEventLoop;
 
@@ -268,10 +268,10 @@ impl App {
             }
             BrainCommand::RunAction { request_id, action } => self.run_action(request_id, action),
             BrainCommand::Perform {
-                activity, place, ..
-            } => {
-                log!("perform {activity} ({place:?})");
-            }
+                activity,
+                place,
+                line,
+            } => self.start_activity(activity, place, line.map(|l| clip(&l, MAX_TEXT)), true),
         }
     }
 
@@ -427,6 +427,9 @@ impl App {
     }
 
     fn show_item(&mut self, event_loop: &ActiveEventLoop, item: Item) {
+        if item.kind() != Kind::Remark {
+            self.stop_activity(Outcome::Interrupted);
+        }
         match &item {
             Item::Say { text, .. } => self.say(event_loop, text, true),
             Item::Confirm { text, yes, no, .. } => {

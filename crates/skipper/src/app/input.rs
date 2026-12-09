@@ -35,6 +35,7 @@ impl App {
     }
 
     fn create_input(&mut self, event_loop: &ActiveEventLoop) -> Result<(), Error> {
+        self.stop_activity(skipper_protocol::Outcome::Interrupted);
         self.menu = None;
         self.close_bubble();
         let (Some(x11), Some(robot), Some(text)) = (&self.x11, &self.robot, &self.text) else {

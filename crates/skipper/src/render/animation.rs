@@ -264,6 +264,8 @@ pub struct Animator {
     reaction: Option<(Expression, Instant, Instant)>,
     /// The lasting mood underneath talking and reactions, and when it was set.
     mood: (Expression, Instant),
+    /// The face an activity holds: over the mood, under talking and reactions.
+    activity: Option<Expression>,
     /// Face on screen, the one it replaced, and when that happened.
     shown: Expression,
     from: Expression,
@@ -286,6 +288,7 @@ impl Animator {
             flicker: (start, 1),
             reaction: None,
             mood: (Expression::Idle, start),
+            activity: None,
             shown: Expression::Idle,
             from: Expression::Idle,
             changed: start,
@@ -310,7 +313,7 @@ impl Animator {
 
         let t = now.saturating_duration_since(self.start).as_secs_f32();
         let bob = BOB_PX * (std::f32::consts::TAU * t / BOB_PERIOD_S).sin();
-        // Priority: talking > timed reaction > mood.
+        // Priority: talking > timed reaction > activity face > mood.
         let reaction = self.reaction.filter(|(_, _, until)| now < *until);
         let (expression, mouth) = match (self.talking, reaction) {
             (Some((from, until)), _) if now < until => {
@@ -320,7 +323,7 @@ impl Animator {
                 (Expression::Talking, flap)
             }
             (_, Some((e, _, _))) => (e, 0.0),
-            _ => (self.mood.0, 0.0),
+            _ => (self.activity.unwrap_or(self.mood.0), 0.0),
         };
         let crackle = self.crackle(now);
         if expression != self.shown {
@@ -439,6 +442,11 @@ impl Animator {
         if mood != self.mood.0 {
             self.mood = (mood, now);
         }
+    }
+
+    /// The face an activity wants held (`None`: back to the mood).
+    pub fn set_activity_face(&mut self, face: Option<Expression>) {
+        self.activity = face;
     }
 
     /// Flap the mouth for `duration` from `now`.
@@ -837,6 +845,23 @@ mod talk_tests {
             a.pose(t0 + Duration::from_millis(1100)).expression,
             Expression::Idle
         );
+    }
+
+    #[test]
+    fn activity_face_sits_between_the_mood_and_reactions() {
+        let t0 = Instant::now();
+        let mut a = Animator::new(t0, 1);
+        a.set_mood(t0, Expression::Pleased);
+        a.set_activity_face(Some(Expression::Alert));
+        assert_eq!(a.pose(t0).expression, Expression::Alert);
+        a.react(t0, Expression::Unplugged, Duration::from_secs(1));
+        assert_eq!(a.pose(t0).expression, Expression::Unplugged);
+        a.talk(t0, Duration::from_secs(1));
+        assert_eq!(a.pose(t0).expression, Expression::Talking);
+        let later = t0 + Duration::from_secs(2);
+        assert_eq!(a.pose(later).expression, Expression::Alert);
+        a.set_activity_face(None);
+        assert_eq!(a.pose(later).expression, Expression::Pleased);
     }
 
     #[test]

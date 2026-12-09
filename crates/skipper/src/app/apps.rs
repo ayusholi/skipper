@@ -5,7 +5,7 @@
 
 use std::time::{Duration, Instant};
 
-use skipper_protocol::BodyEvent;
+use skipper_protocol::{BodyEvent, Outcome};
 use winit::event_loop::ActiveEventLoop;
 
 use crate::lines;
@@ -107,14 +107,16 @@ impl App {
         let size = (size.width as i32, size.height as i32);
         let scale = robot.overlay.window.scale_factor() as f32;
         // Perched so the hand lands on the window's close corner.
-        let target = x11.frame_rect(offer.window).map_or(robot.at, |f| {
+        let at = robot.at;
+        let target = x11.frame_rect(offer.window).map_or(at, |f| {
             perch_on_screen((f.x + f.w, f.y), size, scale, &x11.monitors())
         });
+        self.stop_activity(Outcome::Interrupted);
         self.menu = None;
         self.press = None;
         self.clicks.cancel();
         self.trip = Some(Trip {
-            flight: Flight::new(Instant::now(), robot.at, target),
+            flight: Flight::new(Instant::now(), at, target),
             phase: Phase::Out,
             sent: false,
             offer,

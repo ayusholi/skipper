@@ -15,7 +15,13 @@ cargo run --release -p skipper
 cargo run --release -p skipper -- --demo
 # or, to hear every sound once, by name:
 cargo run --release -p skipper -- --demo-sounds
+# or, to run one activity 3 s after he wakes (id, then an optional place; default `here`):
+SKIPPER_PERFORM=look_around cargo run --release -p skipper
+SKIPPER_PERFORM=look_around:bottom cargo run --release -p skipper
 ```
+
+The places are `here`, `anywhere`, `edge`, `corner`, `home`, `near_pointer`, `near_work` and
+`bottom`. The hook is read once at start.
 
 Building needs the ALSA headers: `sudo apt install libasound2-dev`.
 

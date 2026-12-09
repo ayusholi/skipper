@@ -147,6 +147,9 @@ impl Step {
 pub struct Script {
     #[serde(skip)]
     pub id: String,
+    /// May run in quiet hours and under stand down.
+    #[serde(default)]
+    pub quiet_ok: bool,
     pub steps: Vec<Step>,
 }
 
@@ -195,6 +198,7 @@ impl Catalogue {
         self.scripts.get(id)
     }
 
+    #[cfg(test)]
     pub fn ids(&self) -> impl Iterator<Item = &str> {
         self.scripts.keys().map(String::as_str)
     }
@@ -270,6 +274,15 @@ fn check_move(name: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quiet_ok_defaults_to_false_and_can_be_set() {
+        let c = Catalogue::parse(
+            "[a]\nsteps = [{ do = \"wait\", ms = 1 }]\n[b]\nquiet_ok = true\nsteps = [{ do = \"wait\", ms = 1 }]\n",
+        );
+        assert!(!c.get("a").unwrap().quiet_ok);
+        assert!(c.get("b").unwrap().quiet_ok);
+    }
 
     #[test]
     fn builtin_parses() {

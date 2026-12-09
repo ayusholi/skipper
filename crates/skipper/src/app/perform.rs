@@ -1,0 +1,561 @@
+//! Doing what the brain says: playing an activity script on the robot window.
+
+use std::time::{Duration, Instant};
+
+use skipper_protocol::{BodyEvent, Outcome, Place};
+use winit::event_loop::ActiveEventLoop;
+
+use crate::act::place::{Route, Stage, resolve, route};
+use crate::act::player::{Player, Travel};
+use crate::render::animation::{Body, Facing};
+use crate::sound::Cue;
+use crate::window::flight::Flight;
+use crate::window::geometry::{Rect, clamp_to_screen};
+use crate::window::start_position;
+
+use super::{App, robot_area, seed};
+
+/// Frame length while performing (about 30 fps).
+const STEP: Duration = Duration::from_millis(33);
+/// The dev hook runs its activity this long after he's up.
+const HOOK_DELAY: Duration = Duration::from_secs(3);
+
+/// An activity under way.
+pub(super) struct Running {
+    id: String,
+    player: Player,
+    from_brain: bool,
+    /// The spot `Go` steps head for, chosen once at the start.
+    target: Option<(i32, i32)>,
+    travel: Option<Moving>,
+    /// The current travel is a `Go` (as against a `Nudge`).
+    to_place: bool,
+    /// The travel just finished: the player hears of it on the next frame.
+    arrived: bool,
+    gait: crate::act::script::Gait,
+    /// Sign of the travel along x.
+    dir: i32,
+    facing: Facing,
+    /// The body pose for the frame.
+    pub(super) body: Body,
+    /// Said when the first face or arm step fires.
+    line: Option<String>,
+}
+
+/// How the window is being moved.
+enum Moving {
+    /// Straight at `px_per_s` (physical).
+    Drive {
+        from: (i32, i32),
+        to: (i32, i32),
+        started: Instant,
+        px_per_s: f32,
+    },
+    Fly(Flight),
+}
+
+/// A dev hook: `SKIPPER_PERFORM=<id>[:<place>]`.
+pub(super) struct Hook {
+    id: String,
+    place: Place,
+    due: Option<Instant>,
+}
+
+impl Hook {
+    pub(super) fn from_env() -> Option<Hook> {
+        let text = std::env::var("SKIPPER_PERFORM").ok()?;
+        let (id, place) = match text.split_once(':') {
+            Some((id, place)) => (
+                id,
+                place_named(place).or_else(|| {
+                    log!("SKIPPER_PERFORM: unknown place {place}, using here");
+                    None
+                }),
+            ),
+            None => (text.as_str(), None),
+        };
+        Some(Hook {
+            id: id.to_string(),
+            place: place.unwrap_or(Place::Here),
+            due: None,
+        })
+    }
+}
+
+fn place_named(name: &str) -> Option<Place> {
+    Some(match name {
+        "here" => Place::Here,
+        "anywhere" => Place::Anywhere,
+        "edge" => Place::Edge,
+        "corner" => Place::Corner,
+        "home" => Place::Home,
+        "near_pointer" => Place::NearPointer,
+        "near_work" => Place::NearWork,
+        "bottom" => Place::Bottom,
+        _ => return None,
+    })
+}
+
+/// Why an activity can't start right now, if it can't.
+#[allow(clippy::too_many_arguments)]
+fn perform_skipped(
+    hidden: bool,
+    silenced_and_not_quiet_ok: bool,
+    busy_flying: bool,
+    dragging: bool,
+    menu_or_input: bool,
+    showing_question_or_sticky: bool,
+    waking_or_sleeping: bool,
+    already_running: bool,
+) -> Option<&'static str> {
+    [
+        (hidden, "he's hidden"),
+        (silenced_and_not_quiet_ok, "he's quiet"),
+        (busy_flying, "he's out on a trip"),
+        (dragging, "he's being dragged"),
+        (menu_or_input, "the menu or input box is open"),
+        (showing_question_or_sticky, "something is on show"),
+        (waking_or_sleeping, "he's switching on or off"),
+        (already_running, "he's already at it"),
+    ]
+    .into_iter()
+    .find_map(|(yes, why)| yes.then_some(why))
+}
+
+/// Where a straight drive from `from` to `to` has got to after `now - started`, and whether it
+/// has arrived. Physical px.
+fn drive_at(
+    from: (i32, i32),
+    to: (i32, i32),
+    started: Instant,
+    now: Instant,
+    px_per_s: f32,
+) -> ((i32, i32), bool) {
+    let (dx, dy) = ((to.0 - from.0) as f32, (to.1 - from.1) as f32);
+    let dist = dx.hypot(dy);
+    let walked = now.saturating_duration_since(started).as_secs_f32() * px_per_s;
+    if dist <= 0.0 || walked >= dist {
+        return (to, true);
+    }
+    let t = walked / dist;
+    (
+        (
+            from.0 + (dx * t).round() as i32,
+            from.1 + (dy * t).round() as i32,
+        ),
+        false,
+    )
+}
+
+/// Which way he faces while travelling by `gait` towards `dir` (sign of the x travel).
+fn facing_for(gait: crate::act::script::Gait, dir: i32, now: Facing) -> Facing {
+    use crate::act::script::Gait;
+    let towards = match dir.signum() {
+        1 => Facing::Right,
+        -1 => Facing::Left,
+        _ => return now,
+    };
+    match gait {
+        Gait::Forward => towards,
+        Gait::Side => now,
+        Gait::Backward if towards == Facing::Right => Facing::Left,
+        Gait::Backward => Facing::Right,
+    }
+}
+
+impl App {
+    /// The frame of the active window, widened, while the user is at work: he stays out of it.
+    /// Not known yet.
+    pub(super) fn work_zone(&self) -> Option<Rect> {
+        None
+    }
+
+    /// Run activity `id` at `place`. `from_brain`: the brain asked, so it is told how it ended.
+    pub(super) fn start_activity(
+        &mut self,
+        id: String,
+        place: Place,
+        line: Option<String>,
+        from_brain: bool,
+    ) {
+        let now = Instant::now();
+        let skip = |app: &App, why: &str| {
+            log!("not performing {id}: {why}");
+            if from_brain && app.brain.online() {
+                app.brain.send(BodyEvent::ActivityEnded {
+                    activity: id.clone(),
+                    outcome: Outcome::Skipped,
+                });
+            }
+        };
+        let Some(script) = self.catalogue.get(&id) else {
+            return skip(self, "unknown activity");
+        };
+        let quiet_ok = script.quiet_ok;
+        if let Some(why) = perform_skipped(
+            self.hidden,
+            self.silenced() && !quiet_ok,
+            self.flying(),
+            self.drag.is_some(),
+            self.menu.is_some() || self.input.is_some(),
+            self.showing_question() || self.showing_sticky(),
+            self.waking(now) || self.sleeping(),
+            self.running.is_some(),
+        ) {
+            return skip(self, why);
+        }
+        let (Some(x11), Some(robot)) = (&self.x11, &self.robot) else {
+            return skip(self, "the robot isn't up");
+        };
+        let player = Player::new(script, now, seed());
+        let size = robot.overlay.window.inner_size();
+        let size = (size.width as i32, size.height as i32);
+        let scale = robot.overlay.window.scale_factor();
+        // The idle readings are 15 s apart: look again now.
+        self.pointer.saw(now, x11.pointer().map(|(p, _)| p));
+        let areas = x11.work_areas();
+        let home = self
+            .config
+            .position
+            .or_else(|| start_position(x11, None, size, scale))
+            .unwrap_or(robot.at);
+        let stage = Stage {
+            areas: &areas,
+            zone: self.work_zone(),
+            pointer: self.pointer.known(now, self.last_idle),
+            home,
+            at: robot.at,
+            size,
+        };
+        let target = resolve(place, &stage, &mut fastrand::Rng::with_seed(seed()));
+        if target.is_none() {
+            log!("{id}: no spot for {place:?}");
+        }
+        log!("performing {id} ({place:?})");
+        self.running = Some(Running {
+            id,
+            player,
+            from_brain,
+            target,
+            travel: None,
+            to_place: false,
+            arrived: false,
+            gait: Default::default(),
+            dir: 0,
+            facing: Facing::Right,
+            body: Body::NEUTRAL,
+            line,
+        });
+        if let Some(robot) = self.robot.as_mut() {
+            robot.next_frame = now;
+        }
+    }
+
+    /// End the activity, if one is running, and tell the brain how it went.
+    pub(super) fn stop_activity(&mut self, outcome: Outcome) {
+        let Some(run) = self.running.take() else {
+            return;
+        };
+        log!("{} ended: {outcome:?}", run.id);
+        if let Some(robot) = self.robot.as_mut() {
+            robot.animator.set_activity_face(None);
+            if robot.tilt != 0.0 {
+                robot.tilt = 0.0;
+                robot.drawn_key = None;
+            }
+            robot.next_frame = Instant::now();
+        }
+        if run.from_brain && self.brain.online() {
+            self.brain.send(BodyEvent::ActivityEnded {
+                activity: run.id,
+                outcome,
+            });
+        }
+    }
+
+    /// Play one frame of the activity. Returns when it next needs attention.
+    pub(super) fn advance_activity(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        now: Instant,
+    ) -> Option<Instant> {
+        let mut run = self.running.take()?;
+        let beat = run.player.step(now, std::mem::take(&mut run.arrived));
+
+        if let Some(robot) = self.robot.as_mut() {
+            robot.animator.set_activity_face(beat.face);
+            for &(side, m) in &beat.gestures {
+                robot.animator.gesture(now, m, side);
+            }
+        }
+        for &sound in &beat.sounds {
+            self.beep(Cue::Own(sound));
+        }
+        if (beat.face.is_some() || !beat.gestures.is_empty())
+            && let Some(line) = run.line.take()
+        {
+            self.say(event_loop, &line, true);
+        }
+
+        let mut skipped = false;
+        match beat.travel {
+            Some(Travel::ToPlace { speed, gait }) if !(run.travel.is_some() && run.to_place) => {
+                match run.target {
+                    Some(target) => self.begin_travel(
+                        &mut run,
+                        now,
+                        target,
+                        speed.px_per_sec() * self.scale(),
+                        gait,
+                        true,
+                    ),
+                    None => skipped = true,
+                }
+            }
+            Some(Travel::By { dx, dy, ms, gait }) => {
+                let scale = self.scale();
+                if let (Some(x11), Some(robot)) = (&self.x11, &self.robot) {
+                    let size = robot.overlay.window.inner_size();
+                    let size = (size.width as i32, size.height as i32);
+                    let want = (
+                        robot.at.0 + (dx * scale).round() as i32,
+                        robot.at.1 + (dy * scale).round() as i32,
+                    );
+                    let to = clamp_to_screen(want, size, &[robot_area(x11, robot)]);
+                    let dist = ((to.0 - robot.at.0) as f32).hypot((to.1 - robot.at.1) as f32);
+                    let px_per_s = dist / (ms.max(1) as f32 / 1000.0);
+                    self.begin_travel(&mut run, now, to, px_per_s, gait, false);
+                }
+            }
+            None if run.to_place && run.travel.is_some() => {
+                // The player gave up on the `Go`: stop where he is.
+                run.travel = None;
+                run.to_place = false;
+                self.set_tilt(0.0);
+            }
+            _ => {}
+        }
+        if skipped {
+            self.running = Some(run);
+            self.stop_activity(Outcome::Skipped);
+            return None;
+        }
+
+        self.advance_moving(&mut run, now);
+        run.facing = if run.travel.is_some() {
+            facing_for(run.gait, run.dir, run.facing)
+        } else {
+            run.facing
+        };
+        run.body = Body {
+            facing: run.facing,
+            ..beat.body.unwrap_or(Body::NEUTRAL)
+        };
+
+        let done = run.player.done();
+        self.running = Some(run);
+        if done {
+            self.stop_activity(Outcome::Done);
+            return None;
+        }
+        Some(now + STEP)
+    }
+
+    fn scale(&self) -> f32 {
+        self.robot
+            .as_ref()
+            .map_or(1.0, |r| r.overlay.window.scale_factor() as f32)
+    }
+
+    fn set_tilt(&mut self, tilt: f32) {
+        if let Some(robot) = self.robot.as_mut()
+            && robot.tilt != tilt
+        {
+            robot.tilt = tilt;
+            robot.drawn_key = None;
+        }
+    }
+
+    /// Start moving to `to`: drive if the route says so, else fly.
+    fn begin_travel(
+        &mut self,
+        run: &mut Running,
+        now: Instant,
+        to: (i32, i32),
+        px_per_s: f32,
+        gait: crate::act::script::Gait,
+        to_place: bool,
+    ) {
+        let (Some(x11), Some(robot)) = (&self.x11, &self.robot) else {
+            run.arrived = true;
+            return;
+        };
+        let at = robot.at;
+        let route = if to_place {
+            let size = robot.overlay.window.inner_size();
+            let areas = x11.work_areas();
+            let stage = Stage {
+                areas: &areas,
+                zone: self.work_zone(),
+                pointer: None,
+                home: at,
+                at,
+                size: (size.width as i32, size.height as i32),
+            };
+            route(at, to, &stage)
+        } else if to == at {
+            Route::Stay
+        } else {
+            Route::Drive { to }
+        };
+        run.gait = gait;
+        run.to_place = to_place;
+        run.dir = (to.0 - at.0).signum();
+        run.travel = match route {
+            Route::Stay => {
+                run.arrived = true;
+                None
+            }
+            Route::Drive { to } => Some(Moving::Drive {
+                from: at,
+                to,
+                started: now,
+                px_per_s,
+            }),
+            Route::Fly { to } => {
+                self.beep(Cue::Flying);
+                Some(Moving::Fly(Flight::staying(now, at, to, Duration::ZERO)))
+            }
+        };
+    }
+
+    /// Move the window along the current travel.
+    fn advance_moving(&mut self, run: &mut Running, now: Instant) {
+        let (at, tilt, done) = match &run.travel {
+            None => return,
+            Some(Moving::Drive {
+                from,
+                to,
+                started,
+                px_per_s,
+            }) => {
+                let (at, done) = drive_at(*from, *to, *started, now, *px_per_s);
+                (at, 0.0, done)
+            }
+            Some(Moving::Fly(flight)) => {
+                let frame = flight.frame(now);
+                // No stay: past the outward leg he has arrived.
+                if frame.phase == crate::window::flight::Phase::Out {
+                    (frame.at, frame.tilt, false)
+                } else {
+                    (flight.target, 0.0, true)
+                }
+            }
+        };
+        if let Some(robot) = self.robot.as_mut()
+            && at != robot.at
+        {
+            robot.at = at;
+            robot.overlay.move_to(at.0, at.1);
+        }
+        self.set_tilt(tilt);
+        if done {
+            run.travel = None;
+            run.arrived = true;
+        }
+    }
+
+    /// The dev hook: run its activity a few seconds after he's up.
+    pub(super) fn check_hook(&mut self, now: Instant) -> Option<Instant> {
+        let up = !self.waking(now) && !self.sleeping();
+        let hook = self.hook.as_mut()?;
+        if !up {
+            return None;
+        }
+        let due = *hook.due.get_or_insert(now + HOOK_DELAY);
+        if now < due {
+            return Some(due);
+        }
+        let hook = self.hook.take()?;
+        self.start_activity(hook.id, hook.place, None, false);
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::act::script::Gait;
+
+    #[test]
+    fn none_when_clear() {
+        assert_eq!(
+            perform_skipped(false, false, false, false, false, false, false, false),
+            None
+        );
+    }
+
+    #[test]
+    fn each_reason_skips_the_activity() {
+        for i in 0..8 {
+            let f = |n| i == n;
+            let skip = perform_skipped(f(0), f(1), f(2), f(3), f(4), f(5), f(6), f(7));
+            assert!(skip.is_some(), "{i}");
+        }
+    }
+
+    #[test]
+    fn drive_reaches_the_end() {
+        let t0 = Instant::now();
+        let (at, arrived) = drive_at(
+            (0, 900),
+            (500, 900),
+            t0,
+            t0 + Duration::from_secs(10),
+            100.0,
+        );
+        assert_eq!((at, arrived), ((500, 900), true));
+        let (at, arrived) = drive_at((0, 0), (0, 0), t0, t0, 100.0);
+        assert_eq!((at, arrived), ((0, 0), true), "nowhere to go");
+    }
+
+    #[test]
+    fn drive_speed_matches() {
+        let t0 = Instant::now();
+        let (at, arrived) = drive_at(
+            (100, 900),
+            (1100, 900),
+            t0,
+            t0 + Duration::from_secs(2),
+            120.0,
+        );
+        assert_eq!((at, arrived), ((340, 900), false));
+        // Leftwards too.
+        let (at, _) = drive_at(
+            (1100, 900),
+            (100, 900),
+            t0,
+            t0 + Duration::from_secs(1),
+            60.0,
+        );
+        assert_eq!(at, (1040, 900));
+    }
+
+    #[test]
+    fn facing_follows_the_gait() {
+        use Facing::*;
+        assert_eq!(facing_for(Gait::Forward, 1, Left), Right);
+        assert_eq!(facing_for(Gait::Forward, -1, Right), Left);
+        assert_eq!(facing_for(Gait::Backward, 1, Right), Left);
+        assert_eq!(facing_for(Gait::Backward, -1, Left), Right);
+        assert_eq!(facing_for(Gait::Side, -1, Right), Right, "side keeps it");
+        assert_eq!(facing_for(Gait::Forward, 0, Left), Left, "still: keep it");
+    }
+
+    #[test]
+    fn places_are_named_in_snake_case() {
+        assert_eq!(place_named("near_pointer"), Some(Place::NearPointer));
+        assert_eq!(place_named("bottom"), Some(Place::Bottom));
+        assert_eq!(place_named("nowhere"), None);
+    }
+}

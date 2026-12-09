@@ -2,6 +2,7 @@
 
 use std::time::{Duration, Instant};
 
+use skipper_protocol::Outcome;
 use winit::event_loop::ActiveEventLoop;
 
 use crate::render::arm::{Move, Side, tap_point};
@@ -79,6 +80,7 @@ impl App {
         let now = Instant::now();
         // The idle readings are 15 s apart: look again now.
         self.pointer.saw(now, x11.pointer().map(|(p, _)| p));
+        let at = robot.at;
         let size = robot.overlay.window.inner_size();
         let size = (size.width as i32, size.height as i32);
         let scale = robot.overlay.window.scale_factor() as f32;
@@ -93,11 +95,12 @@ impl App {
             robot_area(x11, robot),
             &x11.monitors(),
         );
+        self.stop_activity(Outcome::Interrupted);
         self.menu = None;
         self.press = None;
         self.clicks.cancel();
         self.visit = Some(Visit {
-            flight: Flight::staying(now, robot.at, target, STAY),
+            flight: Flight::staying(now, at, target, STAY),
             phase: Phase::Out,
             side,
             text,

@@ -353,6 +353,7 @@ mod tests {
     fn script(steps: Vec<Step>) -> Script {
         Script {
             id: "t".into(),
+            quiet_ok: false,
             steps,
         }
     }
