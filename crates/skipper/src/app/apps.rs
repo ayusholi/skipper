@@ -10,10 +10,11 @@ use winit::event_loop::ActiveEventLoop;
 
 use crate::lines;
 use crate::render::arm::{Move, Side, press_hit_point};
+use crate::render::robot::INSET;
 use crate::sound::{Cue, Sound};
 use crate::watch::apps::{Offer, Scan};
 use crate::window::flight::{Flight, Phase};
-use crate::window::geometry::clamp_to_screen;
+use crate::window::geometry::{Rect, clamp_to_screen};
 
 use super::App;
 
@@ -107,7 +108,7 @@ impl App {
         let scale = robot.overlay.window.scale_factor() as f32;
         // Perched so the hand lands on the window's close corner.
         let target = x11.frame_rect(offer.window).map_or(robot.at, |f| {
-            clamp_to_screen(perch((f.x + f.w, f.y), scale), size, &x11.monitors())
+            perch_on_screen((f.x + f.w, f.y), size, scale, &x11.monitors())
         });
         self.menu = None;
         self.press = None;
@@ -239,6 +240,24 @@ pub(super) fn perch(corner: (i32, i32), scale: f32) -> (i32, i32) {
     (x.round() as i32, y.round() as i32)
 }
 
+/// [`perch`], kept on screen. Only the figure has to be visible: the transparent
+/// margin around it may hang off the edge, so he can still reach a top corner.
+pub(super) fn perch_on_screen(
+    corner: (i32, i32),
+    window: (i32, i32),
+    scale: f32,
+    monitors: &[Rect],
+) -> (i32, i32) {
+    let (ix, iy) = (
+        (INSET.0 * scale).round() as i32,
+        (INSET.1 * scale).round() as i32,
+    );
+    let at = perch(corner, scale);
+    let figure = (window.0 - 2 * ix, window.1 - 2 * iy);
+    let (x, y) = clamp_to_screen((at.0 + ix, at.1 + iy), figure, monitors);
+    (x - ix, y - iy)
+}
+
 /// Time to send the close request: the hand has hit, and it hasn't gone yet.
 fn due_to_send(sent: bool, at: Instant, hit: Instant) -> bool {
     !sent && at >= hit
@@ -257,6 +276,7 @@ fn order(phase: Phase) -> u8 {
 mod tests {
     use super::*;
     use crate::render::arm::press_hit_point;
+    use crate::render::robot::BOX;
 
     #[test]
     fn perch_puts_the_hand_on_the_corner_at_scale_2() {
@@ -271,14 +291,14 @@ mod tests {
     /// above it: the hand must still land in its header bar (46 logical px).
     #[test]
     fn press_lands_in_a_maximized_windows_header_bar() {
-        use crate::window::geometry::{Rect, clamp_to_screen};
+        use crate::window::geometry::Rect;
         for scale in [1.0f32, 2.0] {
             let s = |v: f32| (v * scale) as i32;
             let monitor = Rect::new(0, 0, s(1920.0), s(1080.0));
             let top = s(32.0);
             let corner = (monitor.w, top);
-            let size = (s(120.0), s(120.0));
-            let target = clamp_to_screen(perch(corner, scale), size, &[monitor]);
+            let size = (s(BOX.0), s(BOX.1));
+            let target = perch_on_screen(corner, size, scale, &[monitor]);
             let t0 = Instant::now();
             let f = Flight::new(t0, (0, s(900.0)), target);
             let body_y = f.frame(f.hit()).at.1;

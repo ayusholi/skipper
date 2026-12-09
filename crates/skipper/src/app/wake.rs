@@ -10,11 +10,12 @@ use winit::event_loop::ActiveEventLoop;
 use crate::lines;
 use crate::render::animation::Expression;
 use crate::render::power::{self, CENTRE, Look, Phase, Power};
+use crate::render::robot::{BOX, INSET};
 use crate::sound::{Cue, Sound};
 use crate::watch::apps::{Scan, pretty_name};
 use crate::watch::work;
 
-use super::{App, ROBOT_SIZE, Robot};
+use super::{App, Robot};
 
 /// After waking, how long to give the brain before he speaks for himself.
 const OFFLINE_GRACE: Duration = Duration::from_secs(4);
@@ -173,7 +174,7 @@ pub(super) fn render_shaped(robot: &mut Robot) {
     {
         robot.renderer.render(&mut upright, &robot.pose);
         let (cx, cy) = (target.width() as f32 / 2.0, target.height() as f32 / 2.0);
-        let (gx, gy) = (CENTRE.0 * scale, CENTRE.1 * scale);
+        let (gx, gy) = ((CENTRE.0 + INSET.0) * scale, (CENTRE.1 + INSET.1) * scale);
         let shape = Transform::from_rotate_at(robot.tilt.to_degrees(), cx, cy)
             .pre_translate(gx, gy)
             .pre_scale(sx, sy)
@@ -184,7 +185,7 @@ pub(super) fn render_shaped(robot: &mut Robot) {
         };
         target.draw_pixmap(0, 0, upright.as_ref(), &paint, shape, None);
     }
-    power::draw_glow(target, &look, ROBOT_SIZE as f32, scale);
+    power::draw_glow(target, &look, BOX.0 - 2.0 * INSET.0, scale);
 }
 
 #[cfg(test)]

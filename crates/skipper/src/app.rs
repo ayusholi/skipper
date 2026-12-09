@@ -78,7 +78,8 @@ pub enum UserEvent {
 }
 
 /// Robot window size in logical px.
-const ROBOT_SIZE: f64 = 120.0;
+const ROBOT_W: f64 = 160.0;
+const ROBOT_H: f64 = 140.0;
 /// How often the window catches up with the pointer during a drag. Motion events
 /// alone won't do: moving the window under the pointer can swallow the next one.
 const DRAG_STEP: Duration = Duration::from_millis(16);
@@ -237,7 +238,7 @@ impl App {
 
     fn create_robot(&mut self, event_loop: &ActiveEventLoop) -> Result<(), Error> {
         let x11 = X11::connect()?;
-        let size = LogicalSize::new(ROBOT_SIZE, ROBOT_SIZE).into();
+        let size = LogicalSize::new(ROBOT_W, ROBOT_H).into();
         let overlay = Overlay::create(event_loop, &x11, "Skipper", size, WindowType::Utility)?;
 
         let scale = overlay.window.scale_factor();

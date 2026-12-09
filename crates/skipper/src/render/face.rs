@@ -392,7 +392,7 @@ mod tests {
     #[test]
     fn each_mood_changes_the_antenna() {
         // Everything above the head is antenna.
-        let top = |e| face(e).data()[..240 * 4 * 50].to_vec();
+        let top = |e| face(e).data()[..320 * 4 * 90].to_vec();
         let tops: Vec<_> = Expression::MOODS.iter().map(|&e| top(e)).collect();
         for (i, a) in tops.iter().enumerate() {
             for b in &tops[i + 1..] {
@@ -403,7 +403,7 @@ mod tests {
 
     #[test]
     fn half_blended_face_is_neither_end() {
-        let mut pm = Pixmap::new(240, 240).unwrap();
+        let mut pm = Pixmap::new(320, 280).unwrap();
         let half = Pose {
             from: Expression::Idle,
             blend: 0.5,
@@ -431,7 +431,7 @@ mod tests {
     }
 
     fn face(expression: Expression) -> Pixmap {
-        let mut pm = Pixmap::new(240, 240).unwrap();
+        let mut pm = Pixmap::new(320, 280).unwrap();
         draw_robot(&mut pm, &pose(expression, 8), 2.0);
         pm
     }
@@ -454,10 +454,10 @@ mod tests {
         let path = std::env::var("SKIPPER_PREVIEW").expect("set SKIPPER_PREVIEW");
         let cols = 5;
         let rows = Expression::ALL.len().div_ceil(cols) as u32;
-        let mut sheet = Pixmap::new(240 * cols as u32, 240 * rows).unwrap();
+        let mut sheet = Pixmap::new(320 * cols as u32, 280 * rows).unwrap();
         sheet.fill(tiny_skia::Color::from_rgba8(0xd8, 0xdd, 0xe3, 255));
         for (i, &e) in Expression::ALL.iter().enumerate() {
-            let (x, y) = ((i % cols) as i32 * 240, (i / cols) as i32 * 240);
+            let (x, y) = ((i % cols) as i32 * 320, (i / cols) as i32 * 280);
             let f = face(e);
             sheet.draw_pixmap(
                 x,

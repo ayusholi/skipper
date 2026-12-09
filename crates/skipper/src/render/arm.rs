@@ -10,6 +10,7 @@ use std::time::Duration;
 use tiny_skia::{Color, LineCap, LineJoin, Paint, Path, PathBuilder, Pixmap, Stroke, Transform};
 
 use super::paint::{AMBER, OUTLINE, STEEL_DARK, STEEL_LIGHT, fill, solid, stroke};
+use super::robot::INSET;
 
 /// Where each arm comes out of the torso, logical px.
 pub(crate) const PORT_LEFT: (f32, f32) = (28.0, 96.0);
@@ -228,13 +229,15 @@ fn thick(pm: &mut Pixmap, path: &Path, color: Color, width: f32, ts: Transform) 
 /// Where the left hand reaches at the far end of a tap's poke.
 pub fn tap_point() -> (f32, f32) {
     let p = pose_at(Move::Tap, Side::Left, Duration::from_millis(200)).expect("inside the tap");
-    joints(&p)[2]
+    let (x, y) = joints(&p)[2];
+    (x + INSET.0, y + INSET.1)
 }
 
 /// Where the right hand closes its grip in a press.
 pub fn press_hit_point() -> (f32, f32) {
     let p = pose_at(Move::Press, Side::Right, PRESS_HIT).expect("the hit is inside the press");
-    joints(&p)[2]
+    let (x, y) = joints(&p)[2];
+    (x + INSET.0, y + INSET.1)
 }
 
 #[cfg(test)]
@@ -295,6 +298,15 @@ mod tests {
     }
 
     #[test]
+    fn tap_point_is_inside_the_bigger_box() {
+        let p = pose_at(Move::Tap, Side::Left, Duration::from_millis(200)).unwrap();
+        let old = joints(&p)[2];
+        let new = tap_point();
+        assert!((new.0 - (old.0 + INSET.0)).abs() < 0.01, "{new:?} {old:?}");
+        assert!((new.1 - (old.1 + INSET.1)).abs() < 0.01, "{new:?} {old:?}");
+    }
+
+    #[test]
     fn right_is_the_mirror_of_left() {
         for m in ALL {
             for t in samples(m).take_while(|t| *t < m.length()) {
@@ -326,7 +338,10 @@ mod tests {
         assert!(pose_at(Move::Press, Side::Right, before).unwrap().grip < 0.5);
         assert!(PRESS_HIT < Move::Press.length());
         let (x, y) = press_hit_point();
-        assert!(x > 92.0 && y < 80.0, "reaches up and out: {x},{y}");
+        assert!(
+            x - INSET.0 > 92.0 && y - INSET.1 < 80.0,
+            "reaches up and out: {x},{y}"
+        );
     }
 
     #[test]

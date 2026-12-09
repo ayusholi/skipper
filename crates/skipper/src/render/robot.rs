@@ -1,4 +1,5 @@
-//! Skipper himself, drawn with vector shapes in a 120×120 logical box.
+//! Skipper himself, drawn with vector shapes in a 120×120 logical box, set inside a
+//! roomier window (see [`BOX`] and [`INSET`]).
 
 //!
 //! Personality lives in the asymmetry: one eye half-lidded, the other eyebrow
@@ -16,6 +17,12 @@ use super::face::draw_face;
 use super::paint::*;
 use crate::render::animation::{Expression, Pose};
 
+/// The window, logical px.
+pub const BOX: (f32, f32) = (160.0, 140.0);
+/// Where the 120×120 figure box sits inside [`BOX`], logical px. Every renderer
+/// draws in figure coordinates under this offset.
+pub const INSET: (f32, f32) = (20.0, 20.0);
+
 /// Distance between tread cleats, logical px. The tread pattern repeats every cleat.
 pub const TREAD_SPACING: f32 = 6.0;
 const TREAD_LEFT: f32 = 27.0;
@@ -30,7 +37,7 @@ const SPRITE_CACHE_MAX: usize = 32;
 pub fn draw_robot(pm: &mut Pixmap, pose: &Pose, scale: f32) {
     pm.fill(Color::TRANSPARENT);
     draw_shadow(pm, pose.bob, scale, BlendMode::SourceOver);
-    let ts = Transform::from_scale(scale, scale).pre_translate(0.0, pose.bob);
+    let ts = figure_ts(scale).pre_translate(0.0, pose.bob);
     draw_figure(pm, pose, ts);
 }
 
@@ -152,7 +159,7 @@ impl RobotRenderer {
             // Head mid-swing or arm moving: changes every frame, not worth caching.
             pm.fill(Color::TRANSPARENT);
             draw_shadow(pm, snapped.bob, scale, BlendMode::SourceOver);
-            let ts = Transform::from_scale(scale, scale).pre_translate(0.0, snapped.bob);
+            let ts = figure_ts(scale).pre_translate(0.0, snapped.bob);
             draw_figure(pm, &snapped, ts);
             return;
         }
@@ -165,7 +172,7 @@ impl RobotRenderer {
                 bob: 0.0,
                 ..snapped
             };
-            draw_figure(&mut sp, &unbobbed, Transform::from_scale(scale, scale));
+            draw_figure(&mut sp, &unbobbed, figure_ts(scale));
             sp
         });
         shift_rows(sprite, pm, key.bob_px);
@@ -191,14 +198,13 @@ fn draw_shadow(pm: &mut Pixmap, bob: f32, scale: f32, blend_mode: BlendMode) {
             blend_mode,
             ..Paint::default()
         };
-        pm.fill_path(
-            &p,
-            &paint,
-            FillRule::Winding,
-            Transform::from_scale(scale, scale),
-            None,
-        );
+        pm.fill_path(&p, &paint, FillRule::Winding, figure_ts(scale), None);
     }
+}
+
+/// Figure coordinates (the 120 box) to physical px inside the window.
+pub fn figure_ts(scale: f32) -> Transform {
+    Transform::from_scale(scale, scale).pre_translate(INSET.0, INSET.1)
 }
 
 /// Copy `src` into `dst` moved down by `dy` rows (up if negative); uncovered rows are cleared.
@@ -479,8 +485,8 @@ mod tests {
     fn arm_changes_the_frame() {
         let arm = pose_at(Move::Wave, Side::Left, Duration::from_millis(400));
         let (mut a, mut b) = (
-            Pixmap::new(240, 240).unwrap(),
-            Pixmap::new(240, 240).unwrap(),
+            Pixmap::new(320, 280).unwrap(),
+            Pixmap::new(320, 280).unwrap(),
         );
         draw_robot(&mut a, &Pose::rest(), 2.0);
         draw_robot(
@@ -497,7 +503,7 @@ mod tests {
     #[test]
     fn renders_with_arm_and_head_offset() {
         let mut r = RobotRenderer::new(2.0);
-        let mut pm = Pixmap::new(240, 240).unwrap();
+        let mut pm = Pixmap::new(320, 280).unwrap();
         let arm = pose_at(Move::Tap, Side::Left, Duration::from_millis(300));
         r.render(
             &mut pm,
@@ -517,7 +523,7 @@ mod tests {
         );
         assert_ne!(with_lag, pm.data());
         // The arm is drawn even on the cached path's turf.
-        let mut plain = Pixmap::new(240, 240).unwrap();
+        let mut plain = Pixmap::new(320, 280).unwrap();
         r.render(&mut plain, &Pose::rest());
         assert_ne!(plain.data(), pm.data());
     }
@@ -535,7 +541,7 @@ mod tests {
             Move::Salute,
         ];
         let cols = 6u32;
-        let mut sheet = Pixmap::new(240 * cols, 240 * moves.len() as u32).unwrap();
+        let mut sheet = Pixmap::new(320 * cols, 280 * moves.len() as u32).unwrap();
         sheet.fill(Color::from_rgba8(0xd8, 0xdd, 0xe3, 255));
         for (row, m) in moves.iter().enumerate() {
             for col in 0..cols {
@@ -545,7 +551,7 @@ mod tests {
                 } else {
                     Side::Left
                 };
-                let mut pm = Pixmap::new(240, 240).unwrap();
+                let mut pm = Pixmap::new(320, 280).unwrap();
                 draw_robot(
                     &mut pm,
                     &Pose {
@@ -555,8 +561,8 @@ mod tests {
                     2.0,
                 );
                 sheet.draw_pixmap(
-                    (col * 240) as i32,
-                    (row * 240) as i32,
+                    (col * 320) as i32,
+                    (row * 280) as i32,
                     pm.as_ref(),
                     &Default::default(),
                     Default::default(),
@@ -572,13 +578,25 @@ mod tests {
     }
 
     #[test]
+    fn figure_is_centred_horizontally() {
+        let mut pm = Pixmap::new(BOX.0 as u32, BOX.1 as u32).unwrap();
+        draw_robot(&mut pm, &Pose::rest(), 1.0);
+        let cols: Vec<u32> = (0..pm.width())
+            .filter(|&x| (0..pm.height()).any(|y| alpha(&pm, x, y) > 0))
+            .collect();
+        let (first, last) = (*cols.first().unwrap(), *cols.last().unwrap());
+        assert!(first >= 15, "left edge at {first}");
+        assert!(pm.width() - 1 - last >= 15, "right edge at {last}");
+    }
+
+    #[test]
     fn robot_corners_transparent_center_opaque() {
-        let mut pm = Pixmap::new(240, 240).unwrap();
+        let mut pm = Pixmap::new(320, 280).unwrap();
         draw_robot(&mut pm, &Pose::rest(), 2.0);
-        for (x, y) in [(0, 0), (239, 0), (0, 239), (239, 239)] {
+        for (x, y) in [(0, 0), (319, 0), (0, 279), (319, 279)] {
             assert_eq!(alpha(&pm, x, y), 0, "corner ({x},{y}) should be clear");
         }
-        assert_eq!(alpha(&pm, 120, 120), 255, "face should be opaque");
+        assert_eq!(alpha(&pm, 160, 140), 255, "face should be opaque");
     }
 
     /// Dev aid: `SKIPPER_PREVIEW=/tmp/x.png cargo test preview -- --ignored`
@@ -586,7 +604,7 @@ mod tests {
     #[ignore]
     fn preview_png() {
         let path = std::env::var("SKIPPER_PREVIEW").expect("set SKIPPER_PREVIEW");
-        let mut pm = Pixmap::new(480, 480).unwrap();
+        let mut pm = Pixmap::new(640, 560).unwrap();
         draw_robot(&mut pm, &Pose::rest(), 4.0);
         pm.save_png(&path).unwrap();
         let swing = Pose {
@@ -631,9 +649,9 @@ mod tests {
                 tread: px(pose.tread),
                 ..pose
             };
-            let mut direct = Pixmap::new(240, 240).unwrap();
+            let mut direct = Pixmap::new(320, 280).unwrap();
             draw_robot(&mut direct, &snapped, 2.0);
-            let mut cached = Pixmap::new(240, 240).unwrap();
+            let mut cached = Pixmap::new(320, 280).unwrap();
             r.render(&mut cached, &pose);
             let worst = direct
                 .data()
@@ -647,7 +665,7 @@ mod tests {
     }
 
     fn render(pose: Pose) -> Pixmap {
-        let mut pm = Pixmap::new(240, 240).unwrap();
+        let mut pm = Pixmap::new(320, 280).unwrap();
         draw_robot(&mut pm, &pose, 2.0);
         pm
     }
@@ -660,8 +678,8 @@ mod tests {
             ..Pose::rest()
         });
         assert_ne!(rest.data(), moved.data(), "head should move");
-        // Torso pixel (logical 34,98) is untouched.
-        assert_eq!(rest.pixel(68, 196), moved.pixel(68, 196));
+        // Torso pixel (logical 54,118 in the window) is untouched.
+        assert_eq!(rest.pixel(108, 236), moved.pixel(108, 236));
     }
 
     #[test]
@@ -711,7 +729,7 @@ mod tests {
     #[test]
     fn closed_eyes_draw_less_glow() {
         let lit = |eye_open| {
-            let mut pm = Pixmap::new(240, 240).unwrap();
+            let mut pm = Pixmap::new(320, 280).unwrap();
             draw_robot(
                 &mut pm,
                 &Pose {
@@ -739,7 +757,7 @@ mod bench {
     #[test]
     #[ignore]
     fn bench_draw() {
-        let mut pm = Pixmap::new(240, 240).unwrap();
+        let mut pm = Pixmap::new(320, 280).unwrap();
         let t = std::time::Instant::now();
         for _ in 0..200 {
             draw_robot(&mut pm, &Pose::rest(), 2.0);

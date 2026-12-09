@@ -267,31 +267,36 @@ mod tests {
     #[test]
     fn spot_is_beside_the_pointer() {
         let m = Rect::new(0, 0, 1920, 1080);
-        let ((x, y), side) = nudge_spot(Some((800, 500)), (120, 120), 1.0, m, &[m]);
+        let ((x, y), side) = nudge_spot(Some((800, 500)), (160, 140), 1.0, m, &[m]);
         assert_eq!(side, Side::Left);
-        assert!(x > 800 && x < 820 && (380..=420).contains(&y), "{x},{y}");
+        // The hand, not the window's transparent margin, lands beside the pointer.
+        let (hx, hy) = tap_point();
+        let hand = (x as f32 + hx, y as f32 + hy);
+        assert!(hand.0 > 800.0 && hand.0 < 820.0, "{hand:?}");
+        assert!((hand.1 - 500.0).abs() < 1.0, "{hand:?}");
     }
 
     #[test]
     fn spot_flips_at_the_right_edge() {
         let m = Rect::new(0, 0, 1920, 1080);
-        let ((x, _), side) = nudge_spot(Some((1900, 500)), (120, 120), 1.0, m, &[m]);
+        let ((x, _), side) = nudge_spot(Some((1900, 500)), (160, 140), 1.0, m, &[m]);
         assert_eq!(side, Side::Right);
-        assert!(x + 120 <= 1900, "{x}");
+        let hand_x = x as f32 + 160.0 - tap_point().0;
+        assert!(hand_x <= 1900.0, "{hand_x}");
     }
 
     #[test]
     fn spot_stays_on_the_pointers_monitor() {
         let (a, b) = (Rect::new(0, 0, 1920, 1080), Rect::new(1920, 0, 2560, 1440));
-        let ((x, y), _) = nudge_spot(Some((2000, 20)), (240, 240), 2.0, a, &[a, b]);
-        assert!(b.x <= x && x + 240 <= b.x + b.w && y >= 0, "{x},{y}");
+        let ((x, y), _) = nudge_spot(Some((2000, 20)), (320, 280), 2.0, a, &[a, b]);
+        assert!(b.x <= x && x + 320 <= b.x + b.w && y >= 0, "{x},{y}");
     }
 
     #[test]
     fn no_pointer_means_bottom_middle() {
         let area = Rect::new(0, 32, 1920, 1048);
         let screen = Rect::new(0, 0, 1920, 1080);
-        let ((x, y), side) = nudge_spot(None, (120, 120), 1.0, area, &[screen]);
-        assert_eq!((x, y, side), (900, 960, Side::Left));
+        let ((x, y), side) = nudge_spot(None, (160, 140), 1.0, area, &[screen]);
+        assert_eq!((x, y, side), (880, 940, Side::Left));
     }
 }

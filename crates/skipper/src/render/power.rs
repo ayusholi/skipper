@@ -5,9 +5,10 @@
 use std::f32::consts::PI;
 use std::time::{Duration, Instant};
 
-use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Transform};
+use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap};
 
 use super::paint::{GLOW, rgb, with_alpha};
+use super::robot::figure_ts;
 
 /// How long switching on takes, dot to hop.
 pub const WAKE: Duration = Duration::from_millis(1500);
@@ -22,7 +23,8 @@ const LINE: f32 = 0.03;
 const DOT: f32 = 3.5;
 /// The glow is a thin line at most this tall (half height, logical px).
 const LINE_HALF: f32 = 2.5;
-/// Where he grows from and shrinks to, logical px in the 120×120 box.
+/// Where he grows from and shrinks to, logical px in the 120×120 figure box (add
+/// the inset for the window).
 pub const CENTRE: (f32, f32) = (60.0, 62.0);
 /// How far he nods off, logical px.
 const SINK: f32 = 3.0;
@@ -190,7 +192,7 @@ fn sleeping(t: f32) -> Look {
 }
 
 /// The glowing dot or line, over whatever is drawn of him. `size` is the
-/// box in logical px (120), `scale` physical px per logical px.
+/// figure box in logical px (120), `scale` physical px per logical px.
 pub fn draw_glow(pm: &mut Pixmap, look: &Look, size: f32, scale: f32) {
     if look.glow <= 0.0 {
         return;
@@ -201,7 +203,7 @@ pub fn draw_glow(pm: &mut Pixmap, look: &Look, size: f32, scale: f32) {
     // A dot is round; a line is flat.
     let half_h = if sx <= 0.0 { DOT } else { half_h };
     let (cx, cy) = CENTRE;
-    let ts = Transform::from_scale(scale, scale);
+    let ts = figure_ts(scale);
     // A soft halo, then a hot core. A blip brighter than 1 grows the halo.
     let layers = [
         (2.6 * look.glow.max(1.0), GLOW, 0.25),
@@ -279,7 +281,7 @@ mod tests {
 
     #[test]
     fn glow_draws_something_only_when_lit() {
-        let mut pm = Pixmap::new(120, 120).unwrap();
+        let mut pm = Pixmap::new(160, 140).unwrap();
         draw_glow(&mut pm, &Look::NORMAL, 120.0, 1.0);
         assert!(pm.pixels().iter().all(|p| p.alpha() == 0));
         let dot = Look {
@@ -288,7 +290,7 @@ mod tests {
             bob: 0.0,
         };
         draw_glow(&mut pm, &dot, 120.0, 1.0);
-        let centre = pm.pixel(60, 62).unwrap();
+        let centre = pm.pixel(80, 82).unwrap();
         assert!(centre.alpha() > 200, "{centre:?}");
         assert_eq!(pm.pixel(5, 5).unwrap().alpha(), 0);
     }
