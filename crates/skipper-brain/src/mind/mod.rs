@@ -9,8 +9,10 @@ use std::time::{Duration, SystemTime};
 use jiff::{Timestamp, ZonedDateTime};
 use rusqlite::Connection;
 use skipper_protocol::command::{self, Command, EXAMPLES, short_duration};
-use skipper_protocol::{Action, BodyEvent, BrainCommand, Mood, Outcome, SoundName, Work};
-use tracing::{info, warn};
+use skipper_protocol::{
+    Action, BodyEvent, BrainCommand, Mood, Outcome, ReflexKind, SoundName, Work,
+};
+use tracing::{debug, info, warn};
 
 use crate::breaks::Breaks;
 use crate::clock::Clock;
@@ -40,6 +42,8 @@ const REAL_BREAK: Duration = Duration::from_secs(5 * 60);
 /// An unanswered question is forgotten after this.
 const ASK_LASTS: i64 = 10 * 60;
 /// Wait this long after connecting, and after holding back, before an activity.
+/// Irritation above this and a rough drop makes him huff.
+const HUFF_ABOVE: f32 = 0.6;
 const ACTIVITY_WAIT: i64 = 30;
 /// An activity whose end never gets reported is given up on after this.
 const ACTIVITY_LASTS: i64 = 120;
@@ -392,7 +396,8 @@ impl Mind {
             BodyEvent::ActivityEnded { activity, outcome } => {
                 self.activity_ended(body, &activity, outcome)
             }
-            BodyEvent::Hello { .. } | BodyEvent::AppClosed { .. } | BodyEvent::Reflex { .. } => {}
+            BodyEvent::Reflex { kind } => self.reflex(body, kind),
+            BodyEvent::Hello { .. } | BodyEvent::AppClosed { .. } => {}
         }
         self.faces(&mut out);
         out
@@ -412,6 +417,27 @@ impl Mind {
         }
         self.faces(&mut out);
         out
+    }
+
+    // ---- reflexes -------------------------------------------------------------
+
+    /// Something the body did by itself, on the spot.
+    fn reflex(&mut self, body: &str, kind: ReflexKind) {
+        let now = self.now();
+        match kind {
+            ReflexKind::Dragged => self.persona.appraise(Appraisal::Manhandled, now),
+            ReflexKind::WavedHello => self.persona.appraise(Appraisal::Welcomed, now),
+            ReflexKind::Dropped => {
+                // A rough drop makes him huff, through the usual filters.
+                let irritated = self.persona.mood(now).irritation > HUFF_ABOVE;
+                if irritated && self.device(body).performing.is_none() {
+                    self.device(body).follow_up = Some("confused".into());
+                    let wait = self.routine.brief();
+                    self.schedule(body, wait);
+                }
+            }
+            other => debug!("{body}: reflex {other:?}"),
+        }
     }
 
     // ---- the routine ----------------------------------------------------------

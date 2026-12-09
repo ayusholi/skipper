@@ -1180,3 +1180,108 @@ fn nothing_is_sent_to_a_disconnected_body() {
     assert!(performed(&r.secs(29)).is_empty());
     assert_eq!(performed(&r.secs(2)).len(), 1);
 }
+
+const HUFFY: &str = r#"
+[[activity]]
+id = "confused"
+category = "emotion"
+energy = 0
+place = "here"
+cooldown_min = 0
+weight = 0.0
+
+[[activity]]
+id = "look_around"
+category = "idle"
+energy = 0
+quiet_ok = true
+place = "here"
+cooldown_min = 0
+weight = 0.0
+"#;
+
+fn reflex(r: &mut Rig, kind: skipper_protocol::ReflexKind) -> Vec<BrainCommand> {
+    r.send(BodyEvent::Reflex { kind })
+}
+
+fn levels(r: &Rig) -> crate::persona::mood::Levels {
+    r.mind.persona.mood(r.clock.now().timestamp())
+}
+
+#[test]
+fn drag_irritates() {
+    let mut r = rig(10, 0);
+    let before = levels(&r);
+    reflex(&mut r, skipper_protocol::ReflexKind::Dragged);
+    let after = levels(&r);
+    assert!((after.irritation - before.irritation - 0.15).abs() < 1e-4);
+    assert!((after.energy - before.energy - 0.05).abs() < 1e-4);
+}
+
+#[test]
+fn hello_cheers_him_up() {
+    let mut r = rig(10, 0);
+    let before = levels(&r);
+    reflex(&mut r, skipper_protocol::ReflexKind::WavedHello);
+    let after = levels(&r);
+    assert!((after.energy - before.energy - 0.15).abs() < 1e-4);
+    assert!((after.pride - before.pride - 0.05).abs() < 1e-4);
+    assert_eq!(after.irritation, before.irritation);
+}
+
+#[test]
+fn rough_drop_schedules_confused() {
+    let mut r = routine_rig(10, HUFFY);
+    // A calm drop does nothing.
+    reflex(&mut r, skipper_protocol::ReflexKind::Dropped);
+    assert!(performed(&r.secs(4)).is_empty());
+    for _ in 0..4 {
+        reflex(&mut r, skipper_protocol::ReflexKind::Dragged);
+    }
+    assert!(levels(&r).irritation > 0.6);
+    reflex(&mut r, skipper_protocol::ReflexKind::Dropped);
+    let got = performed(&r.secs(4));
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0].0, "confused");
+}
+
+#[test]
+fn rough_drop_waits_while_performing() {
+    let mut r = routine_rig(10, HUFFY);
+    r.mind.device(BODY).performing = Some(("look_around".into(), r.clock.now().timestamp()));
+    for _ in 0..4 {
+        reflex(&mut r, skipper_protocol::ReflexKind::Dragged);
+    }
+    reflex(&mut r, skipper_protocol::ReflexKind::Dropped);
+    assert!(r.mind.device(BODY).follow_up.is_none());
+}
+
+#[test]
+fn rough_drop_stays_quiet_in_quiet_hours() {
+    let mut r = routine_rig(23, HUFFY);
+    for _ in 0..4 {
+        reflex(&mut r, skipper_protocol::ReflexKind::Dragged);
+    }
+    reflex(&mut r, skipper_protocol::ReflexKind::Dropped);
+    assert!(performed(&r.secs(4)).is_empty());
+}
+
+#[test]
+fn other_reflexes_change_nothing() {
+    use skipper_protocol::ReflexKind::*;
+    let mut r = routine_rig(10, HUFFY);
+    for _ in 0..4 {
+        reflex(&mut r, Dragged);
+    }
+    let mood = levels(&r);
+    let (next, follow) = {
+        let d = r.mind.device(BODY);
+        (d.next_activity, d.follow_up.clone())
+    };
+    for kind in [Poked, Fled, Followed, WavedGoodbye, Flinched] {
+        assert!(reflex(&mut r, kind).is_empty());
+    }
+    assert_eq!(levels(&r), mood);
+    let d = r.mind.device(BODY);
+    assert_eq!((d.next_activity, d.follow_up.clone()), (next, follow));
+}

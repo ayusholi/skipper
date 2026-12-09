@@ -259,6 +259,11 @@ impl Routine {
         Duration::from_secs_f32(self.rng.f32() * 5.0)
     }
 
+    /// A very short pause, up to 3 s, for a reaction.
+    pub fn brief(&mut self) -> Duration {
+        Duration::from_secs_f32(self.rng.f32() * 3.0)
+    }
+
     /// How long to wait before the next activity.
     pub fn gap(&mut self, s: &Situation) -> Duration {
         let (lo, hi) = match s.user {
