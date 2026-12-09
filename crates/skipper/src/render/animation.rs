@@ -58,6 +58,8 @@ pub struct Body {
     pub spin: f32,
     /// 0..=1: rotate up to 90 degrees onto his side about the tread's left end.
     pub lie: f32,
+    /// Logical px sideways, the whole figure, clamped to +-6.
+    pub jolt: f32,
     /// Multiplier on tread scroll, may be negative.
     pub tread_speed: f32,
 }
@@ -71,6 +73,7 @@ impl Body {
         hop: 0.0,
         spin: 0.0,
         lie: 0.0,
+        jolt: 0.0,
         tread_speed: 1.0,
     };
 
@@ -85,12 +88,13 @@ impl Body {
             lean: self.lean.clamp(-25.0, 25.0).round(),
             spin: pct(self.spin),
             lie: pct(self.lie),
+            jolt: self.jolt.clamp(-6.0, 6.0).round(),
             ..self
         }
     }
 
     /// Standing as drawn: no tilt, crouch, lean, spin or lie once snapped. Facing,
-    /// hop and tread speed don't count (a mirror, a lift and a scroll rate).
+    /// hop, jolt and tread speed don't count (a mirror, a lift, a shift and a scroll rate).
     pub fn is_upright(&self) -> bool {
         let s = self.snapped();
         s.head_tilt == 0.0 && s.crouch == 0.0 && s.lean == 0.0 && s.spin == 0.0 && s.lie == 0.0
@@ -721,6 +725,17 @@ mod tests {
         assert_eq!(Expression::from_name("nonsense"), None);
     }
     use crate::render::arm::{Move, PRESS_HIT, Side};
+
+    #[test]
+    fn jolt_is_clamped() {
+        let b = |jolt| Body {
+            jolt,
+            ..Body::NEUTRAL
+        };
+        assert_eq!(b(10.0).snapped().jolt, 6.0);
+        assert_eq!(b(-10.0).snapped().jolt, -6.0);
+        assert!(b(4.0).is_upright());
+    }
 
     #[test]
     fn gesture_puts_an_arm_in_the_pose_then_takes_it_away() {

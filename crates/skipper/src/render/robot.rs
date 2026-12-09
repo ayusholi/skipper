@@ -70,8 +70,8 @@ pub struct FrameKey {
     body: BodyKey,
 }
 
-/// Facing, then head tilt, lean (whole degrees), crouch, lie and spin (5% steps).
-type BodyKey = (Facing, i32, i32, i32, i32, i32);
+/// Facing, then head tilt, lean (whole degrees), crouch, lie and spin (5% steps), jolt (whole px).
+type BodyKey = (Facing, i32, i32, i32, i32, i32, i32);
 
 /// Side, out ×20, shoulder and elbow in whole degrees, grip ×10.
 type ArmKey = (Side, i32, i32, i32, i32);
@@ -163,6 +163,7 @@ impl RobotRenderer {
                 q(body.crouch, 20.0),
                 q(body.lie, 20.0),
                 q(body.spin, 20.0),
+                body.jolt as i32,
             ),
         }
     }
@@ -198,6 +199,7 @@ impl RobotRenderer {
                 crouch: key.body.3 as f32 / 20.0,
                 lie: key.body.4 as f32 / 20.0,
                 spin: key.body.5 as f32 / 20.0,
+                jolt: key.body.6 as f32,
                 // Already folded into bob and tread.
                 ..Body::NEUTRAL
             },
@@ -213,7 +215,8 @@ impl RobotRenderer {
             && key.body.2 == 0
             && key.body.3 == 0
             && key.body.4 == 0
-            && key.body.5 == 0;
+            && key.body.5 == 0
+            && key.body.6 == 0;
         if key.head_px != (0, 0) || key.arms.iter().any(Option::is_some) || !upright {
             // Head mid-swing, arm moving or body posed: changes every frame, not worth caching.
             pm.fill(Color::TRANSPARENT);
@@ -295,7 +298,7 @@ const CROUCH_TORSO: f32 = 0.85;
 const LIE_SHIFT: (f32, f32) = (88.0, -15.0);
 
 /// The whole-body transform: figure coords to figure coords, then under `ts`.
-/// Mirror and spin are outermost, then lean, then lying down.
+/// A jolt shifts it all sideways; mirror and spin come next, then lean, then lying down.
 pub fn body_ts(b: &Body, ts: Transform) -> Transform {
     let flip = if b.facing == Facing::Left { -1.0 } else { 1.0 };
     let turn = (b.spin.clamp(0.0, 1.0) * std::f32::consts::PI).cos();
@@ -306,7 +309,8 @@ pub fn body_ts(b: &Body, ts: Transform) -> Transform {
     // lift by what it sinks: he tips over the end of the tread that stays down.
     let lean = b.lean.clamp(-25.0, 25.0);
     let lift = (TREAD_RIGHT - TREAD_LEFT) / 2.0 * lean.abs().to_radians().sin();
-    ts.pre_translate(PIVOT.0, 0.0)
+    ts.pre_translate(b.jolt.clamp(-6.0, 6.0), 0.0)
+        .pre_translate(PIVOT.0, 0.0)
         .pre_scale(sx, 1.0)
         .pre_translate(-PIVOT.0, 0.0)
         .pre_translate(0.0, -lift)

@@ -56,6 +56,12 @@ pub enum Step {
         hop: Option<f32>,
         spin: Option<f32>,
         lie: Option<f32>,
+        /// Sideways shake in logical px.
+        jolt: Option<f32>,
+    },
+    /// A one-shot screen effect, on entering the step.
+    Effect {
+        name: String,
     },
     Sound {
         cue: String,
@@ -121,6 +127,25 @@ pub struct BodyTo {
     pub hop: Option<f32>,
     pub spin: Option<f32>,
     pub lie: Option<f32>,
+    pub jolt: Option<f32>,
+}
+
+/// A one-shot effect drawn over the figure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Effect {
+    Spark,
+    Bolt,
+}
+
+impl Effect {
+    /// The effect called `name` in snake_case (as written in activity scripts).
+    pub fn from_name(name: &str) -> Option<Effect> {
+        match name {
+            "spark" => Some(Effect::Spark),
+            "bolt" => Some(Effect::Bolt),
+            _ => None,
+        }
+    }
 }
 
 impl Step {
@@ -134,6 +159,7 @@ impl Step {
                 hop,
                 spin,
                 lie,
+                jolt,
                 ..
             } => Some(BodyTo {
                 head_tilt,
@@ -142,6 +168,7 @@ impl Step {
                 hop,
                 spin,
                 lie,
+                jolt,
             }),
             _ => None,
         }
@@ -242,6 +269,11 @@ fn validate(steps: &[Step]) -> Result<(), String> {
                     return Err(format!("unknown sound {cue:?}"));
                 }
             }
+            Step::Effect { name } => {
+                if Effect::from_name(name).is_none() {
+                    return Err(format!("unknown effect {name:?}"));
+                }
+            }
             Step::Repeat { steps, .. } => {
                 if steps.is_empty() {
                     return Err("repeat has no steps".into());
@@ -271,9 +303,10 @@ fn validate(steps: &[Step]) -> Result<(), String> {
                 hop,
                 spin,
                 lie,
+                jolt,
                 ..
             } => {
-                let all = [head_tilt, crouch, lean, hop, spin, lie];
+                let all = [head_tilt, crouch, lean, hop, spin, lie, jolt];
                 if all.iter().any(|v| v.is_some_and(|v| !v.is_finite())) {
                     return Err("body has a non-finite value".into());
                 }
@@ -508,6 +541,22 @@ steps = [{ do = "random", of = [[{ do = "wait", ms = 1 }], [{ do = "go" }]] }]
         ] {
             assert!(cat.get(id).is_some(), "{id} is missing or was skipped");
         }
+    }
+
+    #[test]
+    fn effect_names_parse_and_unknown_ones_are_skipped() {
+        assert_eq!(Effect::from_name("spark"), Some(Effect::Spark));
+        assert_eq!(Effect::from_name("bolt"), Some(Effect::Bolt));
+        assert_eq!(Effect::from_name("confetti"), None);
+        let c = Catalogue::parse(
+            r#"
+            [ok]
+            steps = [ { do = "effect", name = "bolt" } ]
+            [bad]
+            steps = [ { do = "effect", name = "confetti" } ]
+            "#,
+        );
+        assert_eq!(c.ids().collect::<Vec<_>>(), ["ok"]);
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use super::script::{BodyTo, Gait, Script, SideName, Speed, Step};
+use super::script::{BodyTo, Effect, Gait, Script, SideName, Speed, Step};
 use crate::render::animation::{Body, Expression};
 use crate::render::arm::{Move, Side};
 use crate::sound::Sound;
@@ -24,6 +24,8 @@ pub struct Beat {
     pub gestures: Vec<(Side, Move)>,
     /// Cues to play this frame (each fires once).
     pub sounds: Vec<Sound>,
+    /// Effects to start this frame (each fires once).
+    pub effects: Vec<Effect>,
     /// Window movement wanted now.
     pub travel: Option<Travel>,
     /// Flip which way he faces (fires once).
@@ -65,6 +67,7 @@ enum Item {
     },
     Gestures(Vec<(Side, Move)>),
     Sound(Sound),
+    Effect(Effect),
     Body {
         ms: u32,
         to: BodyTo,
@@ -119,6 +122,7 @@ impl Tween {
             hop: mix(self.from.hop, self.to.hop),
             spin: mix(self.from.spin, self.to.spin),
             lie: mix(self.from.lie, self.to.lie),
+            jolt: mix(self.from.jolt, self.to.jolt),
             tread_speed: mix(self.from.tread_speed, self.to.tread_speed),
         }
     }
@@ -179,7 +183,7 @@ impl Player {
                 }
                 Item::Nudge { ms, .. } | Item::Face { ms, .. } | Item::Body { ms, .. } => *ms,
                 Item::Wait { ms } => *ms,
-                Item::Gestures(_) | Item::Sound(_) | Item::Turn => {
+                Item::Gestures(_) | Item::Sound(_) | Item::Effect(_) | Item::Turn => {
                     self.advance();
                     continue;
                 }
@@ -254,6 +258,7 @@ impl Player {
             Item::Face { expression, .. } => self.face = *expression,
             Item::Gestures(list) => beat.gestures.extend(list.iter().copied()),
             Item::Sound(s) => beat.sounds.push(*s),
+            Item::Effect(e) => beat.effects.push(*e),
             Item::Body { ms, to } => {
                 let from = self.tween.to;
                 self.tween = Tween {
@@ -266,6 +271,7 @@ impl Player {
                         hop: to.hop.unwrap_or(from.hop),
                         spin: to.spin.unwrap_or(from.spin),
                         lie: to.lie.unwrap_or(from.lie),
+                        jolt: to.jolt.unwrap_or(from.jolt),
                         tread_speed: from.tread_speed,
                     },
                     start: self.at,
@@ -344,6 +350,10 @@ fn flatten(steps: &[Step], rng: &mut fastrand::Rng, out: &mut Vec<Item>) {
                 Some(s) => out.push(Item::Sound(s)),
                 None => log!("activity script: unknown sound {cue}, skipped"),
             },
+            Step::Effect { name } => match Effect::from_name(name) {
+                Some(e) => out.push(Item::Effect(e)),
+                None => log!("activity script: unknown effect {name}, skipped"),
+            },
             Step::Wait { ms } => out.push(Item::Wait { ms: *ms }),
             Step::Turn => out.push(Item::Turn),
             Step::Repeat { times, steps } => {
@@ -395,6 +405,7 @@ mod tests {
             hop: None,
             spin: None,
             lie: None,
+            jolt: None,
         }
     }
 
@@ -532,6 +543,7 @@ mod tests {
                     hop: None,
                     spin: None,
                     lie: None,
+                    jolt: None,
                 },
             ]),
             t0,
@@ -647,6 +659,60 @@ mod tests {
             1,
         );
         assert_eq!(p.step(t0, false), Beat::default());
+        assert!(p.done());
+    }
+
+    #[test]
+    fn effect_fires_once() {
+        let t0 = Instant::now();
+        let mut p = Player::new(
+            &script(vec![
+                Step::Effect {
+                    name: "bolt".into(),
+                },
+                Step::Wait { ms: 100 },
+            ]),
+            t0,
+            1,
+        );
+        assert_eq!(p.step(t0, false).effects, vec![Effect::Bolt]);
+        assert!(p.step(t0 + ms(50), false).effects.is_empty());
+        assert!(p.step(t0 + ms(150), false).effects.is_empty());
+    }
+
+    #[test]
+    fn unknown_effect_is_skipped() {
+        let t0 = Instant::now();
+        let mut p = Player::new(
+            &script(vec![Step::Effect {
+                name: "confetti".into(),
+            }]),
+            t0,
+            1,
+        );
+        assert_eq!(p.step(t0, false), Beat::default());
+        assert!(p.done());
+    }
+
+    #[test]
+    fn jolt_tweens_and_settles() {
+        let t0 = Instant::now();
+        let step = Step::Body {
+            ms: 100,
+            head_tilt: None,
+            crouch: None,
+            lean: None,
+            hop: None,
+            spin: None,
+            lie: None,
+            jolt: Some(4.0),
+        };
+        let mut p = Player::new(&script(vec![step]), t0, 1);
+        p.step(t0, false);
+        let mid = p.step(t0 + ms(50), false).body.unwrap().jolt;
+        assert!((mid - 2.0).abs() < 1e-5, "{mid}");
+        assert_eq!(p.step(t0 + ms(100), false).body.unwrap().jolt, 4.0);
+        assert_eq!(p.step(t0 + ms(400), false).body.unwrap().jolt, 0.0);
         assert!(p.done());
     }
 

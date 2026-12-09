@@ -27,6 +27,8 @@ pub enum Sound {
     Static,
     /// A pitch-bent blip, for jumps.
     Boing,
+    /// A soft, low knock, like something heavy landing.
+    Thud,
 }
 
 impl Sound {
@@ -44,11 +46,12 @@ impl Sound {
             "whoosh" => Sound::Whoosh,
             "static" => Sound::Static,
             "boing" => Sound::Boing,
+            "thud" => Sound::Thud,
             _ => return None,
         })
     }
 
-    pub const ALL: [Sound; 10] = [
+    pub const ALL: [Sound; 11] = [
         Sound::Chirp,
         Sound::Rise,
         Sound::Fall,
@@ -59,6 +62,7 @@ impl Sound {
         Sound::Whoosh,
         Sound::Static,
         Sound::Boing,
+        Sound::Thud,
     ];
 }
 
@@ -176,6 +180,8 @@ fn notes(sound: Sound) -> Vec<Note> {
         }],
         // Not made of notes: see `whoosh`.
         Sound::Whoosh | Sound::Static => Vec::new(),
+        // A low tone dropping a little, gone almost at once.
+        Sound::Thud => vec![note(0.0, 0.15, 110.0, 70.0, Sine, 0.95)],
         // Springs out low, bends up, then sags.
         Sound::Boing => vec![
             Note {
@@ -342,6 +348,17 @@ mod tests {
             let peak = samples.iter().fold(0.0f32, |m, x| m.max(x.abs()));
             assert!(peak > 0.0 && peak <= 0.5, "{s:?}: {peak}");
         }
+    }
+
+    #[test]
+    fn thud_renders_short_and_low() {
+        let samples = render(Sound::Thud, 1.0);
+        let secs = samples.len() as f32 / SAMPLE_RATE as f32;
+        assert!(secs > 0.1 && secs < 0.2, "{secs}");
+        assert!(samples.iter().any(|s| s.abs() > 0.3));
+        // Low: a 70-110 Hz tone crosses zero about 2 * 110 * 0.15 = 33 times at most.
+        let crossings = samples.windows(2).filter(|w| w[0] * w[1] < 0.0).count();
+        assert!(crossings <= 40, "{crossings}");
     }
 
     #[test]
