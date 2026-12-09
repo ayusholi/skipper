@@ -10,6 +10,12 @@ pub(crate) const OUTLINE: Color = rgb(0x1b, 0x24, 0x30);
 pub(crate) const STEEL_LIGHT: Color = rgb(0xa9, 0xbc, 0xcf);
 pub(crate) const STEEL_DARK: Color = rgb(0x62, 0x77, 0x8e);
 pub(crate) const STEEL_SHADOW: Color = rgb(0x3c, 0x4a, 0x5a);
+/// Worn work-bot paint: yellow over ochre, rubbed through to bare steel, with rust.
+pub(crate) const PAINT: Color = rgb(0xd9, 0xa5, 0x31);
+pub(crate) const PAINT_SHADE: Color = rgb(0xa8, 0x74, 0x1f);
+pub(crate) const BARE: Color = rgb(0x8c, 0x92, 0x98);
+pub(crate) const RUST: Color = rgb(0x8a, 0x4a, 0x24);
+pub(crate) const RUST_DARK: Color = rgb(0x5c, 0x2e, 0x17);
 pub(crate) const SCREEN_TOP: Color = rgb(0x18, 0x25, 0x30);
 pub(crate) const SCREEN_BOTTOM: Color = rgb(0x0a, 0x10, 0x16);
 pub(crate) const GLOW: Color = rgb(0x72, 0xf5, 0xd6);
@@ -91,4 +97,11 @@ pub(crate) fn rrect(x: f32, y: f32, w: f32, h: f32, r: f32) -> Path {
     pb.cubic_to(x, y + r - k, x + r - k, y, x + r, y);
     pb.close();
     pb.finish().expect("rounded rect with positive size")
+}
+
+/// Filled circle, for rivets and hubs.
+pub(crate) fn dot(pm: &mut Pixmap, x: f32, y: f32, r: f32, color: Color, ts: Transform) {
+    if let Some(p) = PathBuilder::from_circle(x, y, r) {
+        fill(pm, &p, solid(color), ts);
+    }
 }
