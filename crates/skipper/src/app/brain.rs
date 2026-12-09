@@ -69,7 +69,10 @@ impl Item {
 pub(super) struct Brain {
     link: Option<Link>,
     online: bool,
-    waiting: VecDeque<(Item, Instant)>,
+    /// Each with when it joined (its age) and the earliest it may be tried again.
+    waiting: VecDeque<(Item, Instant, Option<Instant>)>,
+    /// When a failure to open a bubble was last logged.
+    failure_logged: Option<Instant>,
     /// The request the user last said yes to.
     approved: Option<(String, Instant)>,
     /// The request whose window is being closed now.
@@ -83,6 +86,7 @@ impl Brain {
             link,
             online: false,
             waiting: VecDeque::new(),
+            failure_logged: None,
             approved: None,
             closing_for: None,
             typed_at: None,
@@ -104,7 +108,7 @@ impl Brain {
 
     /// A line that must be read is waiting its turn.
     pub(super) fn waiting_to_ring(&self) -> bool {
-        self.waiting.iter().any(|(i, _)| i.kind() == Kind::Sticky)
+        self.waiting.iter().any(|(i, ..)| i.kind() == Kind::Sticky)
     }
 
     /// Dropped if there's no brain to hear it (only typed text is kept).
@@ -133,19 +137,49 @@ impl Brain {
         // A line sent again replaces the copy still waiting.
         if let Item::Say { id: Some(new), .. } = &item {
             self.waiting
-                .retain(|(i, _)| !matches!(i, Item::Say { id: Some(old), .. } if old == new));
+                .retain(|(i, ..)| !matches!(i, Item::Say { id: Some(old), .. } if old == new));
         }
         if self.waiting.len() >= WAITING {
             self.waiting.pop_front();
         }
-        self.waiting.push_back((item, Instant::now()));
+        self.waiting.push_back((item, Instant::now(), None));
     }
 
     /// Its bubble was taken for something else. Remarks aren't worth repeating.
     pub(super) fn put_back(&mut self, item: Item) {
         if item.kind() != Kind::Remark && (self.online || item.kind() == Kind::Sticky) {
-            self.waiting.push_front((item, Instant::now()));
+            self.waiting.push_front((item, Instant::now(), None));
         }
+    }
+
+    /// Its bubble would not open: back in the queue, but not to be tried before `RETRY`
+    /// has passed. Lines that stay are kept, never dropped.
+    pub(super) fn put_back_later(&mut self, item: Item, now: Instant) {
+        let sticky = item.kind() == Kind::Sticky;
+        if item.kind() != Kind::Remark && (self.online || sticky) {
+            self.waiting.push_front((item, now, Some(now + RETRY)));
+        }
+    }
+
+    /// Whether to log a failure now: once a minute at most.
+    fn log_failure_now(&mut self, now: Instant) -> bool {
+        let yes = self
+            .failure_logged
+            .is_none_or(|t| now.saturating_duration_since(t) >= FAILURE_LOG);
+        if yes {
+            self.failure_logged = Some(now);
+        }
+        yes
+    }
+
+    /// The earliest retry time still ahead among the waiting items (one already due
+    /// must not become a wake in the past).
+    pub(super) fn next_retry(&self, now: Instant) -> Option<Instant> {
+        self.waiting
+            .iter()
+            .filter_map(|(_, _, r)| *r)
+            .filter(|t| *t > now)
+            .min()
     }
 
     fn replying(&self) -> bool {
@@ -157,7 +191,7 @@ impl Brain {
             || self
                 .waiting
                 .iter()
-                .any(|(i, _)| matches!(i, Item::Close { .. }))
+                .any(|(i, ..)| matches!(i, Item::Close { .. }))
     }
 }
 
@@ -178,7 +212,7 @@ impl App {
                 self.brain.approved = None;
                 self.brain
                     .waiting
-                    .retain(|(i, _)| i.kind() != Kind::Question);
+                    .retain(|(i, ..)| i.kind() != Kind::Question);
                 if self.showing_question() {
                     self.close_bubble();
                 }
@@ -422,7 +456,12 @@ impl App {
         let silenced = self.silenced();
         let replying = self.brain.replying();
         let mut index = 0;
-        while let Some((item, since)) = self.brain.waiting.get(index) {
+        let now = Instant::now();
+        while let Some((item, since, retry)) = self.brain.waiting.get(index) {
+            if !retry_due(*retry, now) {
+                index += 1;
+                continue;
+            }
             let moment = Moment {
                 silenced,
                 replying,
@@ -435,7 +474,7 @@ impl App {
                     self.brain.waiting.remove(index);
                 }
                 Verdict::Show => {
-                    if let Some((item, _)) = self.brain.waiting.remove(index) {
+                    if let Some((item, ..)) = self.brain.waiting.remove(index) {
                         self.show_item(event_loop, item);
                     }
                     return;
@@ -480,9 +519,12 @@ impl App {
             }
         }
         let Some(bubble) = self.bubble.as_mut() else {
-            // A line that stays is not lost: it goes back to be shown later.
-            self.brain.put_back(item);
-            return log!("couldn't show what the brain sent");
+            // A line that stays is not lost: it goes back, to be tried again calmly.
+            let now = Instant::now();
+            if self.brain.log_failure_now(now) {
+                log!("couldn't show what the brain sent: trying again in a few seconds");
+            }
+            return self.brain.put_back_later(item, now);
         };
         match item.kind() {
             Kind::Sticky => bubble.life.pin(),
@@ -758,6 +800,16 @@ fn clip(text: &str, max: usize) -> String {
         .collect()
 }
 
+/// Wait this long before trying a bubble that would not open again.
+const RETRY: Duration = Duration::from_secs(3);
+/// Log a failing bubble at most this often.
+const FAILURE_LOG: Duration = Duration::from_secs(60);
+
+/// Whether a queued item may be tried now.
+fn retry_due(not_before: Option<Instant>, now: Instant) -> bool {
+    not_before.is_none_or(|t| now >= t)
+}
+
 /// What to do with a line held while he stepped aside.
 #[derive(Debug, PartialEq, Eq)]
 enum Release {
@@ -777,6 +829,16 @@ fn release_after_move(can_show: bool) -> Release {
 #[cfg(test)]
 mod release_tests {
     use super::*;
+
+    #[test]
+    fn a_failed_item_waits_then_shows() {
+        let now = Instant::now();
+        assert!(retry_due(None, now));
+        let later = now + RETRY;
+        assert!(!retry_due(Some(later), now));
+        assert!(!retry_due(Some(later), later - Duration::from_millis(1)));
+        assert!(retry_due(Some(later), later));
+    }
 
     #[test]
     fn a_held_line_is_presented_only_when_a_bubble_can_open() {

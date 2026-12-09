@@ -1030,6 +1030,7 @@ impl ApplicationHandler<UserEvent> for App {
             fallback_wake,
             poll_wake,
             move_wake,
+            self.brain.next_retry(now),
         ]
         .into_iter()
         .flatten()
