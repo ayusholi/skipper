@@ -48,3 +48,17 @@ fn quiet_ok_matches_between_body_and_brain() {
         assert_eq!(body.get(&id), Some(&quiet), "quiet_ok differs for {id}");
     }
 }
+
+#[test]
+fn quiet_activities_stay_where_he_is_or_go_home() {
+    let table: toml::Table = BRAIN.parse().expect("activities.toml parses");
+    for a in table["activity"].as_array().expect("[[activity]] entries") {
+        let quiet = a.get("quiet_ok").and_then(|q| q.as_bool()).unwrap_or(false);
+        let place = a.get("place").and_then(|p| p.as_str()).unwrap_or("here");
+        assert!(
+            !quiet || place == "here" || place == "home",
+            "{} is quiet_ok but roams to {place}",
+            a["id"]
+        );
+    }
+}

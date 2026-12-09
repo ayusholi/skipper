@@ -52,7 +52,6 @@ id = "tiptoe"
 category = "locomotion"
 energy = 1
 mood = { energy = 0.3 }
-quiet_ok = true
 place = "anywhere"
 cooldown_min = 15
 weight = 0.8
@@ -147,7 +146,6 @@ id = "lean_edge"
 category = "idle"
 energy = 1
 mood = { energy = -0.3 }
-quiet_ok = true
 place = "edge"
 cooldown_min = 20
 weight = 0.7
