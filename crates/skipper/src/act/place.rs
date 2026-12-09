@@ -96,7 +96,10 @@ pub fn resolve(place: Place, stage: &Stage, rng: &mut fastrand::Rng) -> Option<(
             let p = stage.accept(area, stage.at)?;
             (on_monitor && p == stage.at).then_some(p)
         }
-        Place::Home => stage.accept(area, stage.home),
+        Place::Home => {
+            let home_area = monitor_of(stage.areas, stage.rect_at(stage.home).centre())?;
+            stage.accept(home_area, stage.home)
+        }
         Place::Bottom => {
             (0..TRIES).find_map(|_| stage.accept(area, (between(rng, left, right), bottom)))
         }
@@ -127,9 +130,13 @@ pub fn resolve(place: Place, stage: &Stage, rng: &mut fastrand::Rng) -> Option<(
             } else {
                 (left_side, right_side)
             };
-            stage
-                .accept(area, first)
-                .or_else(|| stage.accept(area, second))
+            // Clamping at a screen edge can slide the window over the pointer; skip such spots.
+            let beside = |p| {
+                stage
+                    .accept(area, p)
+                    .filter(|&q| !stage.rect_at(q).contains_point((px, py)))
+            };
+            beside(first).or_else(|| beside(second))
         }
         Place::NearWork => {
             let z = stage.zone?;
@@ -138,11 +145,7 @@ pub fn resolve(place: Place, stage: &Stage, rng: &mut fastrand::Rng) -> Option<(
             } else {
                 [z.x + z.w, z.x - w]
             };
-            let centred = z.y + z.h / 2 - h / 2;
-            sides
-                .iter()
-                .find_map(|&x| stage.accept(area, (x, bottom)))
-                .or_else(|| sides.iter().find_map(|&x| stage.accept(area, (x, centred))))
+            sides.iter().find_map(|&x| stage.accept(area, (x, bottom)))
         }
     }
 }
@@ -196,12 +199,15 @@ mod tests {
         let zone = Rect::new(0, 0, 1152, 1080);
         let st = stage(&areas, Some(zone));
         let mut rng = fastrand::Rng::with_seed(7);
+        let mut found = 0;
         for _ in 0..1000 {
             if let Some(p) = resolve(Place::Anywhere, &st, &mut rng) {
+                found += 1;
                 assert!(!zone.intersects(&rect(p)), "{p:?}");
                 assert!(SCREEN.contains_rect(&rect(p)));
             }
         }
+        assert!(found > 900, "only {found} of 1000 resolved");
     }
 
     #[test]
@@ -216,11 +222,12 @@ mod tests {
             assert!(p.0 + SIZE.0 == zone.x || p.0 == zone.x + zone.w, "{p:?}");
             assert_eq!(p.1, 1080 - SIZE.1, "bottom row fits");
         }
-        // Zone reaching the bottom: still beside, centred vertically.
+        // Zone reaching the bottom: still beside it.
         let tall = Rect::new(500, 0, 800, 1080);
         let st = stage(&areas, Some(tall));
         let p = resolve(Place::NearWork, &st, &mut rng).unwrap();
         assert!(!tall.intersects(&rect(p)));
+        assert!(p.0 + SIZE.0 == tall.x || p.0 == tall.x + tall.w, "{p:?}");
         // No zone, no NearWork.
         assert_eq!(
             resolve(Place::NearWork, &stage(&areas, None), &mut rng),
@@ -266,6 +273,35 @@ mod tests {
                 assert!(areas[1].contains_rect(&rect(p)), "{place:?} {p:?}");
             }
         }
+    }
+
+    #[test]
+    fn home_resolves_on_its_own_monitor() {
+        let areas = [Rect::new(0, 0, 1920, 1080), Rect::new(1920, 0, 1280, 1024)];
+        let mut st = stage(&areas, None);
+        st.home = (3000, 860); // second monitor, bottom right
+        st.at = (100, 100); // currently on the first
+        let mut rng = fastrand::Rng::with_seed(1);
+        assert_eq!(resolve(Place::Home, &st, &mut rng), Some((3000, 860)));
+    }
+
+    #[test]
+    fn near_pointer_never_covers_the_pointer_at_a_screen_edge() {
+        let areas = [SCREEN];
+        let mut st = stage(&areas, None);
+        // Pointer 10 px from the right edge: the right side clamps back over the pointer.
+        st.pointer = Some((1910, 500));
+        let mut rng = fastrand::Rng::with_seed(6);
+        for _ in 0..20 {
+            let p = resolve(Place::NearPointer, &st, &mut rng).unwrap();
+            assert!(!rect(p).contains_point((1910, 500)), "{p:?}");
+        }
+        // Screen narrower than window+gap: both sides cover the pointer.
+        let narrow = [Rect::new(0, 0, 200, 600)];
+        let mut st = stage(&narrow, None);
+        st.at = (0, 0);
+        st.pointer = Some((100, 300));
+        assert_eq!(resolve(Place::NearPointer, &st, &mut rng), None);
     }
 
     #[test]

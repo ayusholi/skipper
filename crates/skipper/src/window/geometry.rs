@@ -227,6 +227,29 @@ mod tests {
     use crate::render::robot::BOX;
 
     #[test]
+    fn rect_helpers() {
+        let a = Rect::new(0, 0, 100, 50);
+        // Touching edges don't intersect; overlap does.
+        assert!(!a.intersects(&Rect::new(100, 0, 10, 10)));
+        assert!(!a.intersects(&Rect::new(0, 50, 10, 10)));
+        assert!(a.intersects(&Rect::new(99, 49, 10, 10)));
+        // Left/top inclusive, right/bottom exclusive.
+        assert!(a.contains_point((0, 0)));
+        assert!(a.contains_point((99, 49)));
+        assert!(!a.contains_point((100, 25)));
+        assert!(!a.contains_point((50, 50)));
+        assert!(!a.contains_point((-1, 0)));
+        assert_eq!(a.centre(), (50, 25));
+        assert_eq!(Rect::new(-100, -40, 60, 20).centre(), (-70, -30));
+        // Union, including negative coordinates.
+        assert_eq!(
+            a.union(&Rect::new(-30, -10, 20, 20)),
+            Rect::new(-30, -10, 130, 60)
+        );
+        assert_eq!(a.union(&Rect::new(10, 10, 5, 5)), a);
+    }
+
+    #[test]
     fn bubble_hugs_the_figure_not_the_window() {
         let area = Rect::new(0, 0, 1920, 1080);
         for scale in [1.0f32, 2.0] {
