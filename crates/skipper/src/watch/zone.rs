@@ -12,7 +12,6 @@ const BUSY: Duration = Duration::from_secs(5);
 /// Nudges and `NearPointer` trust a still pointer this long while input is happening.
 pub const NUDGE_STALE: Duration = Duration::from_secs(30);
 /// Reflexes, which need the pointer where it is now, trust it this long.
-#[allow(dead_code)] // used by the reflexes in a later task
 pub const REFLEX_STALE: Duration = Duration::from_secs(3);
 /// Samples kept for the speed.
 const SAMPLES: usize = 3;
@@ -104,7 +103,6 @@ impl PointerFeed {
     }
 
     /// Px per second along x and y, over the last few readings.
-    #[allow(dead_code)] // read by the reflexes in a later task
     pub fn velocity(&self) -> (f32, f32) {
         let (Some(&(t0, a)), Some(&(t1, b))) = (self.samples.front(), self.samples.back()) else {
             return (0.0, 0.0);
@@ -117,7 +115,6 @@ impl PointerFeed {
     }
 
     /// Where a button went down since the last call, once.
-    #[allow(dead_code)] // read by the reflexes in a later task
     pub fn clicked(&mut self) -> Option<(i32, i32)> {
         self.click.take()
     }

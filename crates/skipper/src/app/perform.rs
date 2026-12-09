@@ -7,6 +7,7 @@ use winit::event_loop::ActiveEventLoop;
 
 use crate::act::place::{Route, Stage, resolve, route};
 use crate::act::player::{Player, Travel};
+use crate::act::reflex::presence_edge;
 use crate::act::script::Gait;
 use crate::render::animation::{Body, Facing};
 use crate::sound::Cue;
@@ -22,7 +23,7 @@ const STEP: Duration = Duration::from_millis(33);
 /// The user counts as at work if there was input this recently.
 const ACTIVE: Duration = Duration::from_secs(120);
 /// The pointer isn't followed once the user has been away this long.
-const POLL_IDLE: Duration = Duration::from_secs(30);
+pub(super) const POLL_IDLE: Duration = Duration::from_secs(30);
 /// Pointer reading gaps: 10 Hz, and 30 Hz with the pointer near him.
 const POLL_SLOW: Duration = Duration::from_millis(100);
 const POLL_FAST: Duration = Duration::from_millis(33);
@@ -62,7 +63,7 @@ pub(super) struct Running {
 }
 
 /// How the window is being moved.
-enum Moving {
+pub(super) enum Moving {
     /// Straight at `px_per_s` (physical).
     Drive {
         from: (i32, i32),
@@ -160,7 +161,7 @@ fn perform_skipped(
 
 /// Where a straight drive from `from` to `to` has got to after `now - started`, and whether it
 /// has arrived. Physical px.
-fn drive_at(
+pub(super) fn drive_at(
     from: (i32, i32),
     to: (i32, i32),
     started: Instant,
@@ -181,6 +182,30 @@ fn drive_at(
         ),
         false,
     )
+}
+
+/// Where a travel has got to at `now` (physical px), how far the lean is, and whether it is over.
+pub(super) fn travel_at(moving: &Moving, now: Instant) -> ((i32, i32), f32, bool) {
+    match moving {
+        Moving::Drive {
+            from,
+            to,
+            started,
+            px_per_s,
+        } => {
+            let (at, done) = drive_at(*from, *to, *started, now, *px_per_s);
+            (at, 0.0, done)
+        }
+        Moving::Fly(flight) => {
+            let frame = flight.frame(now);
+            // No stay: past the outward leg he has arrived.
+            if frame.phase == crate::window::flight::Phase::Out {
+                (frame.at, frame.tilt, false)
+            } else {
+                (flight.target, 0.0, true)
+            }
+        }
+    }
 }
 
 /// Which way he faces while travelling by `gait` towards `dir` (sign of the x travel).
@@ -236,6 +261,10 @@ impl App {
 
     /// The user just did something: the idle clock starts again.
     pub(super) fn note_input(&mut self) {
+        // Coming back after a long absence is noticed here, before the clock restarts.
+        if presence_edge(self.last_idle, Duration::ZERO) == Some(true) {
+            self.pending_presence = Some(true);
+        }
         self.last_idle = Duration::ZERO;
         self.pointer.set_input_idle(Duration::ZERO);
     }
@@ -284,6 +313,7 @@ impl App {
         if self.pointer.saw(now, reading) {
             self.note_input();
         }
+        self.sense_due = true;
         let next = now + if near { POLL_FAST } else { POLL_SLOW };
         self.next_poll = Some(next);
         Some(next)
@@ -364,7 +394,7 @@ impl App {
         if let Some(why) = perform_skipped(
             self.hidden,
             self.silenced() && !quiet_ok,
-            self.flying(),
+            self.flying() || self.reflex_move.is_some(),
             self.drag.is_some(),
             self.menu.is_some() || self.input.is_some(),
             self.showing_question() || self.showing_sticky(),
@@ -577,13 +607,13 @@ impl App {
         Some(now + STEP)
     }
 
-    fn scale(&self) -> f32 {
+    pub(super) fn scale(&self) -> f32 {
         self.robot
             .as_ref()
             .map_or(1.0, |r| r.overlay.window.scale_factor() as f32)
     }
 
-    fn set_tilt(&mut self, tilt: f32) {
+    pub(super) fn set_tilt(&mut self, tilt: f32) {
         if let Some(robot) = self.robot.as_mut()
             && robot.tilt != tilt
         {
@@ -647,27 +677,10 @@ impl App {
 
     /// Move the window along the current travel.
     fn advance_moving(&mut self, run: &mut Running, now: Instant) {
-        let (at, tilt, done) = match &run.travel {
-            None => return,
-            Some(Moving::Drive {
-                from,
-                to,
-                started,
-                px_per_s,
-            }) => {
-                let (at, done) = drive_at(*from, *to, *started, now, *px_per_s);
-                (at, 0.0, done)
-            }
-            Some(Moving::Fly(flight)) => {
-                let frame = flight.frame(now);
-                // No stay: past the outward leg he has arrived.
-                if frame.phase == crate::window::flight::Phase::Out {
-                    (frame.at, frame.tilt, false)
-                } else {
-                    (flight.target, 0.0, true)
-                }
-            }
+        let Some(moving) = &run.travel else {
+            return;
         };
+        let (at, tilt, done) = travel_at(moving, now);
         if let Some(robot) = self.robot.as_mut()
             && at != robot.at
         {

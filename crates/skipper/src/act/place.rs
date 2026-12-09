@@ -84,6 +84,32 @@ fn between(rng: &mut fastrand::Rng, lo: i32, hi: i32) -> i32 {
     if hi <= lo { lo } else { rng.i32(lo..=hi) }
 }
 
+/// A spot about `dist` px directly away from `from`, for running off. The straight line
+/// first, then fanned out 40 and 80 degrees either way; each clamped on screen and kept
+/// out of the zone. None if every one is blocked or no better than staying.
+pub fn away_spot(stage: &Stage, from: (i32, i32), dist: i32) -> Option<(i32, i32)> {
+    let area = stage.monitor()?;
+    let me = stage.rect_at(stage.at).centre();
+    let (dx, dy) = ((me.0 - from.0) as f32, (me.1 - from.1) as f32);
+    let len = dx.hypot(dy);
+    let (ux, uy) = if len < 1.0 {
+        (1.0, 0.0)
+    } else {
+        (dx / len, dy / len)
+    };
+    [0.0f32, 40.0, -40.0, 80.0, -80.0]
+        .into_iter()
+        .find_map(|deg| {
+            let (s, c) = deg.to_radians().sin_cos();
+            let (vx, vy) = (ux * c - uy * s, ux * s + uy * c);
+            let want = (
+                stage.at.0 + (vx * dist as f32).round() as i32,
+                stage.at.1 + (vy * dist as f32).round() as i32,
+            );
+            stage.accept(area, want).filter(|&p| p != stage.at)
+        })
+}
+
 /// Top-left where the window should end up, or None if no allowed spot exists.
 pub fn resolve(place: Place, stage: &Stage, rng: &mut fastrand::Rng) -> Option<(i32, i32)> {
     let area = stage.monitor()?;
@@ -190,6 +216,37 @@ mod tests {
 
     fn rect(p: (i32, i32)) -> Rect {
         Rect::new(p.0, p.1, SIZE.0, SIZE.1)
+    }
+
+    #[test]
+    fn away_spot_runs_directly_away() {
+        let areas = [SCREEN];
+        let st = stage(&areas, None);
+        // Window centre is (1840, 1010); the threat is to its left.
+        let to = away_spot(&st, (1700, 1010), 250).unwrap();
+        // No room straight on at the corner: it fans out and goes up the edge.
+        assert!(to.0 == 1760 && to.1 < 940, "{to:?}");
+        let mut st = stage(&areas, None);
+        st.at = (900, 500);
+        let to = away_spot(&st, (800, 570), 250).unwrap();
+        assert!(to.0 > 900 + 200, "{to:?}");
+    }
+
+    #[test]
+    fn away_spot_keeps_out_of_the_zone() {
+        let areas = [SCREEN];
+        let mut st = stage(&areas, Some(Rect::new(1100, 300, 500, 400)));
+        st.at = (900, 500);
+        // Straight away is right, into the zone: it turns aside.
+        let to = away_spot(&st, (800, 570), 250).unwrap();
+        assert!(
+            !Rect::new(1100, 300, 500, 400).intersects(&rect(to)),
+            "{to:?}"
+        );
+        // Everything blocked: nothing.
+        let mut st = stage(&areas, Some(Rect::new(0, 0, 1920, 1080)));
+        st.at = (900, 500);
+        assert_eq!(away_spot(&st, (800, 570), 250), None);
     }
 
     #[test]

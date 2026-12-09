@@ -272,6 +272,48 @@ pub struct Animator {
     changed: Instant,
     /// Each arm's move and when it started, left then right.
     gestures: [Option<(Move, Instant)>; 2],
+    /// Eyes held somewhere, until the instant.
+    gaze: Option<((f32, f32), Instant)>,
+    /// A short bodily reflex and when it started.
+    shake: Option<(Shake, Instant)>,
+}
+
+/// A reflex of the whole body.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Shake {
+    /// A startled hop.
+    Flinch,
+    /// Swaying after being put down.
+    Wobble,
+}
+
+const FLINCH_S: f32 = 0.3;
+const FLINCH_HOP: f32 = 5.0;
+const WOBBLE_S: f32 = 0.6;
+const WOBBLE_LEAN: f32 = 8.0;
+
+impl Shake {
+    fn length(self) -> f32 {
+        match self {
+            Shake::Flinch => FLINCH_S,
+            Shake::Wobble => WOBBLE_S,
+        }
+    }
+
+    /// The body `t` seconds in.
+    fn body(self, t: f32) -> Body {
+        match self {
+            Shake::Flinch => Body {
+                hop: FLINCH_HOP * (std::f32::consts::PI * t / FLINCH_S).sin(),
+                ..Body::NEUTRAL
+            },
+            // Two swings to each side over the whole time.
+            Shake::Wobble => Body {
+                lean: WOBBLE_LEAN * (std::f32::consts::TAU * 2.0 * t / WOBBLE_S).sin(),
+                ..Body::NEUTRAL
+            },
+        }
+    }
 }
 
 impl Animator {
@@ -293,6 +335,8 @@ impl Animator {
             from: Expression::Idle,
             changed: start,
             gestures: [None, None],
+            gaze: None,
+            shake: None,
         }
     }
 
@@ -358,9 +402,27 @@ impl Animator {
                 head.0 = SHAKE_PX * (std::f32::consts::TAU * SHAKE_HZ * t).sin();
             }
         }
+        let look = self
+            .gaze
+            .filter(|&(_, until)| now < until)
+            .map_or((0.0, 0.0), |(l, _)| l);
+        let body = match self.shake {
+            Some((shake, from)) => {
+                let t = now.saturating_duration_since(from).as_secs_f32();
+                if t < shake.length() {
+                    shake.body(t)
+                } else {
+                    self.shake = None;
+                    Body::NEUTRAL
+                }
+            }
+            None => Body::NEUTRAL,
+        };
         Pose {
             eye_open: self.eye_open(now),
             bob,
+            look,
+            body,
             head,
             expression,
             from: if blend < 1.0 { self.from } else { expression },
@@ -421,8 +483,22 @@ impl Animator {
         self.gestures[side.index()] = Some((m, now));
     }
 
+    /// Hold the eyes at `look` (each axis -1..=1) for `duration`, over the usual look.
+    pub fn look_at(&mut self, now: Instant, look: (f32, f32), duration: Duration) {
+        self.gaze = Some((look, now + duration));
+    }
+
+    /// A startled hop.
+    pub fn flinch(&mut self, now: Instant) {
+        self.shake = Some((Shake::Flinch, now));
+    }
+
+    /// Sway for a moment, as after being put down.
+    pub fn wobble(&mut self, now: Instant) {
+        self.shake = Some((Shake::Wobble, now));
+    }
+
     /// Start a move on each arm.
-    #[allow(dead_code)] // the activity engine plays two-armed moves
     pub fn both(&mut self, now: Instant, left: Move, right: Move) {
         self.gesture(now, left, Side::Left);
         self.gesture(now, right, Side::Right);
@@ -617,6 +693,48 @@ mod tests {
                 .iter()
                 .all(Option::is_none)
         );
+    }
+
+    #[test]
+    fn look_at_overrides_the_look_for_its_duration() {
+        let t0 = Instant::now();
+        let mut a = Animator::new(t0, 1);
+        assert_eq!(a.pose(t0).look, (0.0, 0.0));
+        a.look_at(t0, (0.6, -0.4), Duration::from_millis(1500));
+        assert_eq!(a.pose(t0 + Duration::from_millis(1000)).look, (0.6, -0.4));
+        assert_eq!(a.pose(t0 + Duration::from_millis(1500)).look, (0.0, 0.0));
+        // A new one replaces it.
+        a.look_at(t0, (1.0, 0.0), Duration::from_secs(2));
+        a.look_at(t0, (0.0, 1.0), Duration::from_secs(2));
+        assert_eq!(a.pose(t0 + Duration::from_secs(1)).look, (0.0, 1.0));
+    }
+
+    #[test]
+    fn flinch_hops_and_lands() {
+        let t0 = Instant::now();
+        let mut a = Animator::new(t0, 1);
+        a.flinch(t0);
+        let top = a.pose(t0 + Duration::from_millis(150)).body;
+        assert!((top.hop - 5.0).abs() < 0.01, "{}", top.hop);
+        assert_eq!(a.pose(t0 + Duration::from_millis(300)).body, Body::NEUTRAL);
+    }
+
+    #[test]
+    fn wobble_sways_both_ways_twice_then_stops() {
+        let t0 = Instant::now();
+        let mut a = Animator::new(t0, 1);
+        a.wobble(t0);
+        let lean_at = |a: &mut Animator, ms| a.pose(t0 + Duration::from_millis(ms)).body.lean;
+        // Quarter periods of a 300 ms swing: right, left, right, left.
+        let swings = [75, 225, 375, 525].map(|ms| lean_at(&mut a, ms));
+        assert!(
+            swings
+                .iter()
+                .zip([1.0, -1.0, 1.0, -1.0])
+                .all(|(l, sign)| (l - 8.0 * sign).abs() < 0.01),
+            "{swings:?}"
+        );
+        assert_eq!(lean_at(&mut a, 600), 0.0);
     }
 
     #[test]

@@ -73,7 +73,6 @@ pub enum Move {
     #[allow(dead_code)]
     Thump,
     /// Straight up.
-    #[allow(dead_code)]
     Stretch,
     /// Hand across the torso front, back and forth.
     #[allow(dead_code)]

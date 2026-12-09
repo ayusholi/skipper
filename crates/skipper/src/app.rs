@@ -12,6 +12,7 @@ use winit::keyboard::ModifiersState;
 use winit::platform::x11::WindowType;
 use winit::window::WindowId;
 
+use crate::act::reflex::presence_edge;
 use crate::act::script::Catalogue;
 use crate::config::{self, Config};
 use crate::link::{Link, LinkEvent};
@@ -45,6 +46,7 @@ mod clicks;
 mod input;
 mod nudge;
 mod perform;
+mod reflexes;
 #[path = "app/tray.rs"]
 mod tray_menu;
 mod wake;
@@ -189,6 +191,16 @@ pub struct App {
     next_zone_check: Instant,
     /// When to read the pointer next; None while it isn't followed.
     next_poll: Option<Instant>,
+    /// Quick reactions to the pointer, clicks and the user's comings and goings.
+    reflexes: crate::act::reflex::Reflexes,
+    /// Running away from or towards the pointer.
+    reflex_move: Option<reflexes::ReflexMove>,
+    /// Something to sense: a pointer reading, an idle reading or a new active window.
+    sense_due: bool,
+    /// The user came back (true) or went away (false), not yet reacted to.
+    pending_presence: Option<bool>,
+    /// The active window changed to this frame, not yet looked at.
+    pending_look: Option<Rect>,
     closing: Option<Closing>,
     brain: Brain,
     /// Icons showing beside the robot.
@@ -249,6 +261,11 @@ impl App {
             active_rect: None,
             next_zone_check: Instant::now(),
             next_poll: None,
+            reflexes: crate::act::reflex::Reflexes::new(seed()),
+            reflex_move: None,
+            sense_due: false,
+            pending_presence: None,
+            pending_look: None,
             closing: None,
             brain: Brain::new(link),
             badges: Vec::new(),
@@ -353,6 +370,7 @@ impl App {
             self.clicks.cancel();
             self.stop_activity(Outcome::Interrupted);
             self.drag = Some((start.0.round() as i32, start.1.round() as i32));
+            self.reflex_picked_up(Instant::now());
             self.beep(Cue::Dragged);
         }
     }
@@ -377,6 +395,9 @@ impl App {
     fn end_drag(&mut self) {
         if self.drag.take().is_none() {
             return;
+        }
+        if !self.hidden {
+            self.reflex_put_down(Instant::now());
         }
         let (Some(x11), Some(robot)) = (&self.x11, &mut self.robot) else {
             return;
@@ -417,6 +438,7 @@ impl App {
         if hidden {
             log!("hiding");
             self.stop_activity(Outcome::Interrupted);
+            self.cancel_reflex_move();
             self.end_drag();
             self.press = None;
             self.menu = None;
@@ -795,6 +817,10 @@ impl ApplicationHandler<UserEvent> for App {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         match event {
             UserEvent::Idle(idle) => {
+                if let Some(back) = presence_edge(self.last_idle, idle) {
+                    self.pending_presence = Some(back);
+                }
+                self.sense_due = true;
                 self.last_idle = idle;
                 self.pointer.set_input_idle(idle);
                 let pointer = self.x11.as_ref().and_then(|x| x.pointer());
@@ -806,7 +832,12 @@ impl ApplicationHandler<UserEvent> for App {
                 let now = Instant::now();
                 self.tracker.focus(now, window);
                 self.note_input();
+                let before = self.active_rect;
                 self.refresh_active();
+                if self.active_rect != before && self.active_rect.is_some() {
+                    self.pending_look = self.active_rect;
+                }
+                self.sense_due = true;
                 // A running activity looks at the new zone on its next frame.
                 self.next_zone_check = now;
             }
@@ -887,6 +918,10 @@ impl ApplicationHandler<UserEvent> for App {
         let visit_wake = self.advance_visit(event_loop, now);
         let hook_wake = self.check_hook(now);
         let poll_wake = self.poll_pointer(now);
+        if std::mem::take(&mut self.sense_due) {
+            self.sense_reflexes(now);
+        }
+        let move_wake = self.advance_reflex_move(now);
         let act_wake = self.advance_activity(event_loop, now);
         let fallback_wake = self.check_fallback(now);
         let closing_wake = self.check_closing(event_loop, now);
@@ -926,7 +961,11 @@ impl ApplicationHandler<UserEvent> for App {
             _ => None,
         };
         let bubble_wake = self.type_bubble(now);
-        let acting = self.running.as_ref().map(|r| r.body);
+        let acting = self
+            .running
+            .as_ref()
+            .map(|r| r.body)
+            .or_else(|| self.reflex_move.as_ref().map(|m| m.body()));
         let Some(robot) = self.robot.as_mut() else {
             return;
         };
@@ -969,6 +1008,7 @@ impl ApplicationHandler<UserEvent> for App {
             act_wake,
             fallback_wake,
             poll_wake,
+            move_wake,
         ]
         .into_iter()
         .flatten()
