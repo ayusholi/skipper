@@ -8,7 +8,7 @@ use winit::event_loop::ActiveEventLoop;
 use crate::act::place::{Route, Stage, resolve, route};
 use crate::act::player::{Player, Travel};
 use crate::act::reflex::presence_edge;
-use crate::act::script::Gait;
+use crate::act::script::{Effect, Gait};
 use crate::render::animation::{Body, Facing};
 use crate::sound::Cue;
 use crate::watch::zone::{self, NUDGE_STALE};
@@ -72,6 +72,13 @@ pub(super) enum Moving {
         px_per_s: f32,
     },
     Fly(Flight),
+}
+
+impl Running {
+    /// Whether the travel under way is a flight.
+    pub(super) fn flies(&self) -> bool {
+        matches!(self.travel, Some(Moving::Fly(_)))
+    }
 }
 
 /// A dev hook: `SKIPPER_PERFORM=<id>[:<place>]`.
@@ -551,6 +558,12 @@ impl App {
             robot.animator.set_activity_face(beat.face);
             for &(side, m) in &beat.gestures {
                 robot.animator.gesture(now, m, side);
+            }
+            for &effect in &beat.effects {
+                match effect {
+                    Effect::Spark => robot.animator.spark(now),
+                    Effect::Bolt => robot.animator.drop_bolt(now),
+                }
             }
         }
         for &sound in &beat.sounds {

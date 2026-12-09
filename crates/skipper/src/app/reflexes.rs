@@ -52,6 +52,11 @@ impl ReflexMove {
     pub(super) fn body(&self) -> Body {
         self.body
     }
+
+    /// Whether this move is a flight.
+    pub(super) fn flies(&self) -> bool {
+        matches!(self.moving, Moving::Fly(_))
+    }
 }
 
 /// The user counts as idle (for Follow and the look at him) after this long without input.

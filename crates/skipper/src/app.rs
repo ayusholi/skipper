@@ -942,6 +942,20 @@ impl ApplicationHandler<UserEvent> for App {
         let act_wake = self.advance_activity(event_loop, now);
         let fallback_wake = self.check_fallback(now);
         let closing_wake = self.check_closing(event_loop, now);
+        // The thruster burns whenever any flight is on: an activity's, a reflex's, a
+        // nudge visit or a close trip. Worked out here each frame, so a flight that
+        // ends, is cut short or is hidden away needs no call of its own.
+        let flying = !self.hidden
+            && (self.running.as_ref().is_some_and(perform::Running::flies)
+                || self
+                    .reflex_move
+                    .as_ref()
+                    .is_some_and(reflexes::ReflexMove::flies)
+                || self.visit.is_some()
+                || self.trip.is_some());
+        if let Some(robot) = self.robot.as_mut() {
+            robot.animator.set_flying(flying);
+        }
         if self.hidden {
             // Hidden while switching off: nothing left to show.
             if self.sleeping() {

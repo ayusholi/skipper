@@ -31,6 +31,10 @@ pub struct Pose {
     pub arms: [Option<ArmPose>; 2],
     /// The broken voice box: 0 is a quiet grille, 1..=3 are spark frames.
     pub crackle: u8,
+    /// A bolt shaken loose and falling: 0..=1 progress, `None` when there is none.
+    pub bolt: Option<f32>,
+    /// The thruster under the treads: 0 off, 1..=2 flicker frames.
+    pub thruster: u8,
     /// Whole-body posture: turn, crouch, lean, lie.
     pub body: Body,
 }
@@ -232,6 +236,8 @@ impl Pose {
             frame: 0,
             arms: [None, None],
             crackle: 0,
+            bolt: None,
+            thruster: 0,
             body: Body::NEUTRAL,
         }
     }
@@ -273,6 +279,10 @@ const SPARK_STEP_MS: u128 = 90;
 /// After that it flickers once in a while, for `FLICKER_MS` at a time.
 const FLICKER_GAP_MS: std::ops::RangeInclusive<u64> = 1100..=1700;
 const FLICKER_MS: u64 = 60;
+/// A dropped bolt takes this long to fall, bounce and fade.
+const BOLT_MS: u64 = 1200;
+/// The thruster flame swaps frames this often.
+const THRUSTER_STEP_MS: u128 = 80;
 
 /// Idle animation clock: breathing bob plus randomised blinking.
 pub struct Animator {
@@ -286,6 +296,12 @@ pub struct Animator {
     talking: Option<(Instant, Instant)>,
     /// The next one-frame spark while talking, and the spark frame to show then.
     flicker: (Instant, u8),
+    /// A burst of sparks that doesn't need talking, and when it began.
+    spark: Option<Instant>,
+    /// A bolt falling, and when it came loose.
+    bolt: Option<Instant>,
+    /// In the air: the thruster burns.
+    flying: bool,
     /// A timed reaction: expression, start, end.
     reaction: Option<(Expression, Instant, Instant)>,
     /// The lasting mood underneath talking and reactions, and when it was set.
@@ -354,6 +370,9 @@ impl Animator {
             double_pending: false,
             talking: None,
             flicker: (start, 1),
+            spark: None,
+            bolt: None,
+            flying: false,
             reaction: None,
             mood: (Expression::Idle, start),
             activity: None,
@@ -396,6 +415,8 @@ impl Animator {
             _ => (self.activity.unwrap_or(self.mood.0), 0.0),
         };
         let crackle = self.crackle(now);
+        let bolt = self.bolt_progress(now);
+        let thruster = self.thruster(now);
         if expression != self.shown {
             self.from = self.shown;
             self.shown = expression;
@@ -462,6 +483,8 @@ impl Animator {
             frame,
             arms: self.arms(now),
             crackle,
+            bolt,
+            thruster,
             ..Pose::rest()
         }
     }
@@ -469,6 +492,13 @@ impl Animator {
     /// The voice box: sparks for the first moments of a talk, then a one-frame
     /// flicker every second or so. Quiet when not talking.
     fn crackle(&mut self, now: Instant) -> u8 {
+        if let Some(from) = self.spark {
+            let ms = now.saturating_duration_since(from).as_millis();
+            if ms < SPARK_FOR_MS {
+                return 1 + (ms / SPARK_STEP_MS % 3) as u8;
+            }
+            self.spark = None;
+        }
         let Some((from, until)) = self.talking.filter(|(_, until)| now < *until) else {
             return 0;
         };
@@ -488,6 +518,25 @@ impl Animator {
         let gap = self.rng.u64(FLICKER_GAP_MS);
         self.flicker = (now + Duration::from_millis(gap), 1 + self.rng.u8(0..3));
         0
+    }
+
+    /// How far the bolt has fallen (0..=1), forgotten once it is gone.
+    fn bolt_progress(&mut self, now: Instant) -> Option<f32> {
+        let t = now.saturating_duration_since(self.bolt?);
+        if t >= Duration::from_millis(BOLT_MS) {
+            self.bolt = None;
+            return None;
+        }
+        Some(t.as_secs_f32() / (BOLT_MS as f32 / 1000.0))
+    }
+
+    /// The thruster's flame frame: 0 on the ground, else 1 and 2 by turns.
+    fn thruster(&self, now: Instant) -> u8 {
+        if !self.flying {
+            return 0;
+        }
+        let ms = now.saturating_duration_since(self.start).as_millis();
+        1 + (ms / THRUSTER_STEP_MS % 2) as u8
     }
 
     /// The running moves' arms; forgets a move once it's over.
@@ -587,6 +636,21 @@ impl Animator {
         );
     }
 
+    /// Spark the voice box for a moment, talking or not.
+    pub fn spark(&mut self, now: Instant) {
+        self.spark = Some(now);
+    }
+
+    /// Shake a bolt loose: it falls, bounces once and fades.
+    pub fn drop_bolt(&mut self, now: Instant) {
+        self.bolt = Some(now);
+    }
+
+    /// Light or douse the thruster: on while he is in the air.
+    pub fn set_flying(&mut self, on: bool) {
+        self.flying = on;
+    }
+
     /// Stop talking immediately.
     pub fn hush(&mut self) {
         self.talking = None;
@@ -619,6 +683,13 @@ impl Animator {
                 .any(|(m, started)| within(*started, m.length()))
             || self.gaze.is_some_and(|(_, until)| now < until)
             || self.shake.is_some()
+            || self
+                .spark
+                .is_some_and(|s| within(s, Duration::from_millis(SPARK_FOR_MS as u64)))
+            || self
+                .bolt
+                .is_some_and(|s| within(s, Duration::from_millis(BOLT_MS)))
+            || self.flying
             || within(self.changed, BLEND)
             || self.shown == Expression::Thinking
             || self.shown == Expression::Crying
@@ -1067,6 +1138,67 @@ mod motion_tests {
 #[cfg(test)]
 mod talk_tests {
     use super::*;
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    #[test]
+    fn spark_without_talking() {
+        let t0 = Instant::now();
+        let mut a = Animator::new(t0, 5);
+        assert_eq!(a.pose(t0).crackle, 0);
+        a.spark(t0);
+        assert!((1..=3).contains(&a.pose(t0 + ms(100)).crackle));
+        assert_eq!(a.pose(t0 + ms(700)).crackle, 0);
+    }
+
+    #[test]
+    fn bolt_falls_and_ends() {
+        let t0 = Instant::now();
+        let mut a = Animator::new(t0, 5);
+        assert_eq!(a.pose(t0).bolt, None);
+        a.drop_bolt(t0);
+        let seen: Vec<f32> = (0..12)
+            .map(|i| a.pose(t0 + ms(i * 100)).bolt.expect("falling"))
+            .collect();
+        assert!(seen.windows(2).all(|w| w[1] > w[0]), "{seen:?}");
+        assert!(seen.iter().all(|p| (0.0..=1.0).contains(p)));
+        assert_eq!(a.pose(t0 + ms(1300)).bolt, None);
+    }
+
+    #[test]
+    fn thruster_only_while_flying() {
+        let t0 = Instant::now();
+        let mut a = Animator::new(t0, 5);
+        assert_eq!(a.pose(t0).thruster, 0);
+        a.set_flying(true);
+        let frames: Vec<u8> = (0..3)
+            .map(|i| a.pose(t0 + ms(i * 80 + 1)).thruster)
+            .collect();
+        assert!(frames.iter().all(|f| (1..=2).contains(f)), "{frames:?}");
+        assert_ne!(frames[0], frames[1]);
+        assert_eq!(frames[0], frames[2]);
+        a.set_flying(false);
+        assert_eq!(a.pose(t0 + ms(300)).thruster, 0);
+    }
+
+    #[test]
+    fn idle_pose_needs_no_redraw() {
+        let t0 = Instant::now();
+        let mut a = Animator::new(t0, 5);
+        let now = t0 + ms(1000);
+        assert!(!a.moving(now));
+        assert!(a.next_frame(now) > now + FRAME);
+        a.spark(now);
+        a.drop_bolt(now);
+        a.set_flying(true);
+        assert!(a.moving(now + ms(10)));
+        assert_eq!(a.next_frame(now + ms(10)), now + ms(10) + FRAME);
+        // Spark and bolt over, no flight: back to rest.
+        a.set_flying(false);
+        assert!(!a.moving(now + ms(1500)));
+    }
 
     #[test]
     fn grille_crackles_when_talk_starts() {

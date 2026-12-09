@@ -65,6 +65,9 @@ pub struct FrameKey {
     mouth: i32,
     frame: u8,
     crackle: u8,
+    /// Bolt progress in 1/60ths, if one is falling.
+    bolt: Option<i32>,
+    thruster: u8,
     /// Left then right arm.
     arms: [Option<ArmKey>; 2],
     body: BodyKey,
@@ -145,6 +148,8 @@ impl RobotRenderer {
             mouth: q(pose.mouth, 10.0),
             frame: pose.frame,
             crackle: pose.crackle,
+            bolt: pose.bolt.map(|p| q(p.clamp(0.0, 1.0), 60.0)),
+            thruster: pose.thruster,
             arms: pose.arms.map(|arm| {
                 arm.map(|a| {
                     (
@@ -183,6 +188,8 @@ impl RobotRenderer {
             mouth: key.mouth as f32 / 10.0,
             frame: key.frame,
             crackle: key.crackle,
+            bolt: key.bolt.map(|b| b as f32 / 60.0),
+            thruster: key.thruster,
             arms: key.arms.map(|arm| {
                 arm.map(|(side, out, shoulder, elbow, grip)| ArmPose {
                     side,
@@ -217,7 +224,12 @@ impl RobotRenderer {
             && key.body.4 == 0
             && key.body.5 == 0
             && key.body.6 == 0;
-        if key.head_px != (0, 0) || key.arms.iter().any(Option::is_some) || !upright {
+        if key.head_px != (0, 0)
+            || key.bolt.is_some()
+            || key.thruster > 0
+            || key.arms.iter().any(Option::is_some)
+            || !upright
+        {
             // Head mid-swing, arm moving or body posed: changes every frame, not worth caching.
             pm.fill(Color::TRANSPARENT);
             draw_shadow(pm, snapped.bob, scale, BlendMode::SourceOver);
@@ -342,6 +354,9 @@ pub fn arm_ts(pose: &Pose, ts: Transform) -> Transform {
 fn draw_figure(pm: &mut Pixmap, pose: &Pose, ts: Transform) {
     let crouch = pose.body.crouch.clamp(0.0, 1.0);
     let ts = body_ts(&pose.body, ts);
+    if pose.thruster > 0 {
+        draw_thruster(pm, pose.thruster, ts);
+    }
     draw_body(pm, pose.tread, pose.crackle, crouch, ts);
     // Head, antenna and face hang on the springy neck, and tilt about it.
     let head_ts = head_ts(pose, ts);
@@ -353,6 +368,92 @@ fn draw_figure(pm: &mut Pixmap, pose: &Pose, ts: Transform) {
     let arm_ts = arm_ts(pose, ts);
     for a in pose.arms.iter().flatten() {
         arm::draw_arm(pm, a, arm_ts);
+    }
+    if let Some(p) = pose.bolt {
+        draw_bolt(pm, p, ts);
+    }
+}
+
+/// Where the bolt rests on the ground, figure coords (its centre).
+const BOLT_FLOOR: f32 = 114.5;
+/// Where it pops out, at the torso's right side.
+const BOLT_START: (f32, f32) = (90.0, 96.0);
+
+/// Where a bolt is at progress `p` (0..=1): centre, turn in degrees and opacity.
+/// It drops with a rising pace, bounces once and lies still, fading over the last quarter.
+fn bolt_at(p: f32) -> ((f32, f32), f32, f32) {
+    let p = p.clamp(0.0, 1.0);
+    let (fall, bounce) = (0.5, 0.75);
+    let y = if p < fall {
+        let u = p / fall;
+        BOLT_START.1 + (BOLT_FLOOR - BOLT_START.1) * u * u
+    } else if p < bounce {
+        let v = (p - fall) / (bounce - fall);
+        BOLT_FLOOR - 3.0 * 4.0 * v * (1.0 - v)
+    } else {
+        BOLT_FLOOR
+    };
+    let x = BOLT_START.0 + 9.0 * (p / bounce).min(1.0);
+    let alpha = if p < 0.75 { 1.0 } else { (1.0 - p) / 0.25 };
+    ((x, y), p * 300.0, alpha)
+}
+
+/// A small steel hex bolt, dropped from the torso.
+fn draw_bolt(pm: &mut Pixmap, p: f32, ts: Transform) {
+    let ((x, y), turn, alpha) = bolt_at(p);
+    let ts = ts.pre_translate(x, y).pre_rotate(turn);
+    let mut pb = PathBuilder::new();
+    for i in 0..6 {
+        let a = i as f32 * std::f32::consts::TAU / 6.0;
+        let (px, py) = (a.cos() * 2.6, a.sin() * 2.6);
+        if i == 0 {
+            pb.move_to(px, py);
+        } else {
+            pb.line_to(px, py);
+        }
+    }
+    pb.close();
+    if let Some(hex) = pb.finish() {
+        fill(
+            pm,
+            &hex,
+            vgrad(
+                -2.6,
+                2.6,
+                with_alpha(STEEL_LIGHT, alpha),
+                with_alpha(STEEL_DARK, alpha),
+            ),
+            ts,
+        );
+        stroke(pm, &hex, with_alpha(OUTLINE, alpha), 0.8, ts);
+    }
+    dot(pm, 0.0, 0.0, 0.9, with_alpha(STEEL_SHADOW, alpha), ts);
+}
+
+/// A small warm flame under each end of the tread; the two frames differ in length.
+fn draw_thruster(pm: &mut Pixmap, frame: u8, ts: Transform) {
+    let len = if frame == 1 { 5.0 } else { 3.5 };
+    for x in [TREAD_LEFT + 13.0, TREAD_RIGHT - 13.0] {
+        let top = 113.0;
+        let mut pb = PathBuilder::new();
+        pb.move_to(x - 2.6, top);
+        pb.quad_to(x - 2.0, top + len * 0.7, x, top + len);
+        pb.quad_to(x + 2.0, top + len * 0.7, x + 2.6, top);
+        pb.close();
+        if let Some(flame) = pb.finish() {
+            fill(
+                pm,
+                &flame,
+                vgrad(
+                    top,
+                    top + len,
+                    with_alpha(AMBER, 0.9),
+                    with_alpha(ALERT, 0.0),
+                ),
+                ts,
+            );
+        }
+        dot(pm, x, top + 0.8, 1.2, with_alpha(AMBER_HOT, 0.9), ts);
     }
 }
 
@@ -1326,6 +1427,35 @@ mod tests {
                 .unwrap();
             assert!(worst <= 3, "cached frame differs by {worst} for {pose:?}");
         }
+    }
+
+    #[test]
+    fn bolt_and_thruster_draw_and_leave_the_cache_alone() {
+        let rest = render(Pose::rest());
+        let bolt = render(Pose {
+            bolt: Some(0.3),
+            ..Pose::rest()
+        });
+        let fire = |thruster| {
+            render(Pose {
+                thruster,
+                ..Pose::rest()
+            })
+        };
+        assert_ne!(rest.data(), bolt.data());
+        assert_ne!(rest.data(), fire(1).data());
+        assert_ne!(fire(1).data(), fire(2).data());
+        // The cached renderer draws them too.
+        let mut r = RobotRenderer::new(2.0);
+        let mut pm = Pixmap::new(320, 280).unwrap();
+        r.render(
+            &mut pm,
+            &Pose {
+                thruster: 1,
+                ..Pose::rest()
+            },
+        );
+        assert_eq!(pm.data(), fire(1).data());
     }
 
     fn render(pose: Pose) -> Pixmap {
