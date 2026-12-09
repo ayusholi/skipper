@@ -30,6 +30,24 @@ pub enum Sound {
 }
 
 impl Sound {
+    /// The sound called `name` in snake_case (as written in activity scripts).
+    #[allow(dead_code)]
+    pub fn from_name(name: &str) -> Option<Sound> {
+        Some(match name {
+            "chirp" => Sound::Chirp,
+            "rise" => Sound::Rise,
+            "fall" => Sound::Fall,
+            "whirr" => Sound::Whirr,
+            "hmm" => Sound::Hmm,
+            "trill" => Sound::Trill,
+            "sleepy" => Sound::Sleepy,
+            "whoosh" => Sound::Whoosh,
+            "static" => Sound::Static,
+            "boing" => Sound::Boing,
+            _ => return None,
+        })
+    }
+
     pub const ALL: [Sound; 10] = [
         Sound::Chirp,
         Sound::Rise,
@@ -295,6 +313,26 @@ fn add(out: &mut [f32], n: &Note) {
 
 #[cfg(test)]
 mod tests {
+
+    /// `BatteryLow` -> `battery_low`.
+    fn snake(debug: String) -> String {
+        let mut out = String::new();
+        for (i, c) in debug.chars().enumerate() {
+            if c.is_uppercase() && i > 0 {
+                out.push('_');
+            }
+            out.extend(c.to_lowercase());
+        }
+        out
+    }
+
+    #[test]
+    fn sound_round_trips_through_its_snake_case_name() {
+        for v in Sound::ALL {
+            assert_eq!(Sound::from_name(&snake(format!("{v:?}"))), Some(v));
+        }
+        assert_eq!(Sound::from_name("nonsense"), None);
+    }
     use super::*;
 
     #[test]

@@ -1,0 +1,375 @@
+//! Activity scripts as data: the step language and the catalogue loaded from TOML.
+
+use std::collections::HashMap;
+
+use serde::Deserialize;
+
+use crate::render::animation::Expression;
+use crate::render::arm::Move;
+use crate::sound::Sound;
+
+/// One step of a script. Internally tagged by `do` in the TOML.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Step {
+    /// Walk to the resolved place.
+    Go {
+        #[serde(default)]
+        speed: Speed,
+        #[serde(default)]
+        facing: Gait,
+    },
+    /// A relative move in logical pixels.
+    Nudge {
+        dx: f32,
+        #[serde(default)]
+        dy: f32,
+        ms: u32,
+        #[serde(default)]
+        facing: Gait,
+    },
+    /// Change the face. `"keep"` leaves it alone.
+    Face {
+        expression: String,
+        ms: u32,
+    },
+    /// One arm move. `any` picks a side at random.
+    Arm {
+        side: SideName,
+        #[serde(rename = "move")]
+        r#move: String,
+    },
+    /// Both arms at once.
+    Arms {
+        left: String,
+        right: String,
+    },
+    /// Tween the named pose fields to these values over `ms`.
+    Body {
+        ms: u32,
+        head_tilt: Option<f32>,
+        crouch: Option<f32>,
+        lean: Option<f32>,
+        hop: Option<f32>,
+        spin: Option<f32>,
+        lie: Option<f32>,
+    },
+    Sound {
+        cue: String,
+    },
+    Wait {
+        ms: u32,
+    },
+    Repeat {
+        times: u32,
+        steps: Vec<Step>,
+    },
+    Random {
+        of: Vec<Vec<Step>>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Speed {
+    Creep,
+    #[default]
+    Walk,
+    Run,
+}
+
+impl Speed {
+    /// Logical pixels per second.
+    pub fn px_per_sec(self) -> f32 {
+        match self {
+            Speed::Creep => 25.0,
+            Speed::Walk => 60.0,
+            Speed::Run => 220.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Gait {
+    #[default]
+    Forward,
+    Backward,
+    Side,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SideName {
+    Left,
+    Right,
+    Any,
+}
+
+/// The pose fields a `Body` step tweens to. `None` leaves a field alone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BodyTo {
+    pub head_tilt: Option<f32>,
+    pub crouch: Option<f32>,
+    pub lean: Option<f32>,
+    pub hop: Option<f32>,
+    pub spin: Option<f32>,
+    pub lie: Option<f32>,
+}
+
+impl Step {
+    /// The pose targets of a `Body` step (`None` for any other step).
+    pub fn body_to(&self) -> Option<BodyTo> {
+        match *self {
+            Step::Body {
+                head_tilt,
+                crouch,
+                lean,
+                hop,
+                spin,
+                lie,
+                ..
+            } => Some(BodyTo {
+                head_tilt,
+                crouch,
+                lean,
+                hop,
+                spin,
+                lie,
+            }),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Script {
+    #[serde(skip)]
+    pub id: String,
+    pub steps: Vec<Step>,
+}
+
+pub struct Catalogue {
+    scripts: HashMap<String, Script>,
+}
+
+impl Catalogue {
+    pub fn builtin() -> Catalogue {
+        Catalogue::parse(include_str!("../../assets/choreography.toml"))
+    }
+
+    /// Parse a catalogue. Bad entries are logged and skipped.
+    pub fn parse(text: &str) -> Catalogue {
+        let mut scripts = HashMap::new();
+        let table: toml::Table = match text.parse() {
+            Ok(t) => t,
+            Err(e) => {
+                log!("activity scripts: unreadable, none loaded: {e}");
+                return Catalogue { scripts };
+            }
+        };
+        for (id, value) in table {
+            let mut script = match value.try_into::<Script>() {
+                Ok(s) => s,
+                Err(e) => {
+                    log!("activity script {id}: skipped: {e}");
+                    continue;
+                }
+            };
+            script.id = id.clone();
+            match validate(&script.steps) {
+                Ok(()) if script.steps.is_empty() => {
+                    log!("activity script {id}: skipped: no steps")
+                }
+                Ok(()) => {
+                    scripts.insert(id, script);
+                }
+                Err(why) => log!("activity script {id}: skipped: {why}"),
+            }
+        }
+        Catalogue { scripts }
+    }
+
+    pub fn get(&self, id: &str) -> Option<&Script> {
+        self.scripts.get(id)
+    }
+
+    pub fn ids(&self) -> impl Iterator<Item = &str> {
+        self.scripts.keys().map(String::as_str)
+    }
+}
+
+fn validate(steps: &[Step]) -> Result<(), String> {
+    for step in steps {
+        match step {
+            Step::Face { expression, .. } => {
+                if expression != "keep" && Expression::from_name(expression).is_none() {
+                    return Err(format!("unknown expression {expression:?}"));
+                }
+            }
+            Step::Arm { r#move, .. } => check_move(r#move)?,
+            Step::Arms { left, right } => {
+                check_move(left)?;
+                check_move(right)?;
+            }
+            Step::Sound { cue } => {
+                if Sound::from_name(cue).is_none() {
+                    return Err(format!("unknown sound {cue:?}"));
+                }
+            }
+            Step::Repeat { steps, .. } => validate(steps)?,
+            Step::Random { of } => {
+                for branch in of {
+                    validate(branch)?;
+                }
+            }
+            Step::Go { .. } | Step::Nudge { .. } | Step::Body { .. } | Step::Wait { .. } => {}
+        }
+    }
+    Ok(())
+}
+
+fn check_move(name: &str) -> Result<(), String> {
+    match Move::from_name(name) {
+        Some(_) => Ok(()),
+        None => Err(format!("unknown move {name:?}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builtin_parses() {
+        let c = Catalogue::builtin();
+        let s = c.get("look_around").expect("look_around");
+        assert_eq!(s.id, "look_around");
+        assert!(!s.steps.is_empty());
+        assert!(c.ids().any(|i| i == "look_around"));
+    }
+
+    #[test]
+    fn a_bad_entry_is_skipped_and_the_rest_load() {
+        let c = Catalogue::parse(
+            r#"
+            [good]
+            steps = [ { do = "face", expression = "alert", ms = 100 } ]
+            [bad]
+            steps = [ { do = "face", expression = "nonsense", ms = 100 } ]
+            "#,
+        );
+        assert!(c.get("good").is_some());
+        assert!(c.get("bad").is_none());
+    }
+
+    #[test]
+    fn unknown_step_kind_is_skipped() {
+        let c = Catalogue::parse(
+            r#"
+            [good]
+            steps = [ { do = "wait", ms = 10 } ]
+            [odd]
+            steps = [ { do = "moonwalk" } ]
+            "#,
+        );
+        assert!(c.get("good").is_some());
+        assert!(c.get("odd").is_none());
+    }
+
+    #[test]
+    fn unknown_fields_and_empty_scripts_are_skipped() {
+        let c = Catalogue::parse(
+            r#"
+            [typo]
+            steps = [ { do = "wait", ms = 10, mz = 3 } ]
+            [empty]
+            steps = []
+            [good]
+            steps = [ { do = "wait", ms = 10 } ]
+            "#,
+        );
+        assert_eq!(c.ids().collect::<Vec<_>>(), ["good"]);
+    }
+
+    #[test]
+    fn unknown_move_or_sound_is_skipped() {
+        let c = Catalogue::parse(
+            r#"
+            [m]
+            steps = [ { do = "arm", side = "left", move = "flap" } ]
+            [m2]
+            steps = [ { do = "arms", left = "wave", right = "flap" } ]
+            [s]
+            steps = [ { do = "sound", cue = "kazoo" } ]
+            [ok]
+            steps = [ { do = "arm", side = "any", move = "hands_on_hips" },
+                      { do = "sound", cue = "static" },
+                      { do = "face", expression = "keep", ms = 0 } ]
+            "#,
+        );
+        assert_eq!(c.ids().collect::<Vec<_>>(), ["ok"]);
+    }
+
+    #[test]
+    fn repeat_and_random_nest() {
+        let c = Catalogue::parse(
+            r#"
+            [nest]
+            steps = [
+                { do = "repeat", times = 2, steps = [
+                    { do = "random", of = [
+                        [ { do = "arm", side = "left", move = "wave" } ],
+                        [ { do = "body", ms = 200, lean = 0.3 }, { do = "wait", ms = 50 } ],
+                    ] },
+                ] },
+            ]
+            [nest_bad]
+            steps = [
+                { do = "repeat", times = 2, steps = [
+                    { do = "random", of = [ [ { do = "sound", cue = "kazoo" } ] ] },
+                ] },
+            ]
+            "#,
+        );
+        assert!(c.get("nest_bad").is_none());
+        let Step::Repeat { times, steps } = &c.get("nest").unwrap().steps[0] else {
+            panic!("not a repeat");
+        };
+        assert_eq!(*times, 2);
+        let Step::Random { of } = &steps[0] else {
+            panic!("not a random");
+        };
+        assert_eq!(of.len(), 2);
+        assert_eq!(of[1][0].body_to().unwrap().lean, Some(0.3));
+    }
+
+    #[test]
+    fn defaults_apply() {
+        let c = Catalogue::parse(
+            r#"
+            [g]
+            steps = [ { do = "go" }, { do = "nudge", dx = 5.0, ms = 100 } ]
+            "#,
+        );
+        let steps = &c.get("g").unwrap().steps;
+        assert_eq!(
+            steps[0],
+            Step::Go {
+                speed: Speed::Walk,
+                facing: Gait::Forward
+            }
+        );
+        assert_eq!(
+            steps[1],
+            Step::Nudge {
+                dx: 5.0,
+                dy: 0.0,
+                ms: 100,
+                facing: Gait::Forward
+            }
+        );
+        assert_eq!(Speed::Run.px_per_sec(), 220.0);
+    }
+}

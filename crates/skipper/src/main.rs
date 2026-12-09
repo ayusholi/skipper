@@ -1,6 +1,7 @@
 #[macro_use]
 mod logging;
 
+mod act;
 mod app;
 mod config;
 mod instance;

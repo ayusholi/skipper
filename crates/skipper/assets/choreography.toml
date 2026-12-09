@@ -1,0 +1,13 @@
+# Activity scripts, one table per activity id. Each has `steps`, run in order.
+# A bad entry is logged and skipped; the rest still load.
+
+[look_around]
+steps = [
+    { do = "face", expression = "alert", ms = 600 },
+    { do = "body", ms = 350, head_tilt = -0.5 },
+    { do = "wait", ms = 500 },
+    { do = "body", ms = 500, head_tilt = 0.5 },
+    { do = "wait", ms = 500 },
+    { do = "body", ms = 350, head_tilt = 0.0 },
+    { do = "face", expression = "idle", ms = 400 },
+]

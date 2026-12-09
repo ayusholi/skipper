@@ -222,6 +222,27 @@ const RUB: &[Key] = &[
 ];
 
 impl Move {
+    /// The move called `name` in snake_case (as written in activity scripts).
+    #[allow(dead_code)]
+    pub fn from_name(name: &str) -> Option<Move> {
+        Some(match name {
+            "tap" => Move::Tap,
+            "press" => Move::Press,
+            "wave" => Move::Wave,
+            "point" => Move::Point,
+            "salute" => Move::Salute,
+            "hold" => Move::Hold,
+            "wipe" => Move::Wipe,
+            "scratch" => Move::Scratch,
+            "hands_on_hips" => Move::HandsOnHips,
+            "cover_face" => Move::CoverFace,
+            "thump" => Move::Thump,
+            "stretch" => Move::Stretch,
+            "rub" => Move::Rub,
+            _ => return None,
+        })
+    }
+
     /// Every move, for tests and previews.
     #[cfg(test)]
     pub const ALL: [Move; 13] = [
@@ -379,6 +400,26 @@ pub fn press_hit_point() -> (f32, f32) {
 
 #[cfg(test)]
 mod tests {
+
+    /// `BatteryLow` -> `battery_low`.
+    fn snake(debug: String) -> String {
+        let mut out = String::new();
+        for (i, c) in debug.chars().enumerate() {
+            if c.is_uppercase() && i > 0 {
+                out.push('_');
+            }
+            out.extend(c.to_lowercase());
+        }
+        out
+    }
+
+    #[test]
+    fn move_round_trips_through_its_snake_case_name() {
+        for v in Move::ALL {
+            assert_eq!(Move::from_name(&snake(format!("{v:?}"))), Some(v));
+        }
+        assert_eq!(Move::from_name("nonsense"), None);
+    }
     use super::*;
     use std::time::Duration;
 

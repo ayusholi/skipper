@@ -147,6 +147,30 @@ impl Expression {
         Expression::Thinking,
     ];
 
+    /// The expression called `name` in snake_case (as written in activity scripts).
+    #[allow(dead_code)]
+    pub fn from_name(name: &str) -> Option<Expression> {
+        Some(match name {
+            "idle" => Expression::Idle,
+            "alert" => Expression::Alert,
+            "pleased" => Expression::Pleased,
+            "annoyed" => Expression::Annoyed,
+            "sleeping" => Expression::Sleeping,
+            "thinking" => Expression::Thinking,
+            "mail" => Expression::Mail,
+            "talking" => Expression::Talking,
+            "charging" => Expression::Charging,
+            "unplugged" => Expression::Unplugged,
+            "battery_low" => Expression::BatteryLow,
+            "battery_critical" => Expression::BatteryCritical,
+            "wifi_on" => Expression::WifiOn,
+            "wifi_off" => Expression::WifiOff,
+            "bluetooth_on" => Expression::BluetoothOn,
+            "bluetooth_off" => Expression::BluetoothOff,
+            _ => return None,
+        })
+    }
+
     /// Every expression (used by tests and the contact sheet).
     #[cfg(test)]
     pub const ALL: [Expression; 16] = [
@@ -555,6 +579,26 @@ impl Motion {
 
 #[cfg(test)]
 mod tests {
+
+    /// `BatteryLow` -> `battery_low`.
+    fn snake(debug: String) -> String {
+        let mut out = String::new();
+        for (i, c) in debug.chars().enumerate() {
+            if c.is_uppercase() && i > 0 {
+                out.push('_');
+            }
+            out.extend(c.to_lowercase());
+        }
+        out
+    }
+
+    #[test]
+    fn expression_round_trips_through_its_snake_case_name() {
+        for v in Expression::ALL {
+            assert_eq!(Expression::from_name(&snake(format!("{v:?}"))), Some(v));
+        }
+        assert_eq!(Expression::from_name("nonsense"), None);
+    }
     use super::*;
     use crate::render::arm::{Move, PRESS_HIT, Side};
 
