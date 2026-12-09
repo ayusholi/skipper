@@ -498,7 +498,28 @@ impl Animator {
         self.shake = Some((Shake::Wobble, now));
     }
 
+    /// Keep both arms stretched up, as if hanging from a hand: start it, and carry on
+    /// from its held part when it runs out. `release` ends it.
+    pub fn dangle(&mut self, now: Instant) {
+        const HELD: Duration = Duration::from_millis(250);
+        const REISSUE: Duration = Duration::from_millis(600);
+        for side in Side::BOTH {
+            let slot = &mut self.gestures[side.index()];
+            match *slot {
+                Some((Move::Stretch, at)) if now.saturating_duration_since(at) < REISSUE => {}
+                Some((Move::Stretch, _)) => *slot = Some((Move::Stretch, now - HELD)),
+                _ => *slot = Some((Move::Stretch, now)),
+            }
+        }
+    }
+
+    /// Arms down at once.
+    pub fn release(&mut self) {
+        self.gestures = [None, None];
+    }
+
     /// Start a move on each arm.
+    #[allow(dead_code)] // the activity engine plays two-armed moves
     pub fn both(&mut self, now: Instant, left: Move, right: Move) {
         self.gesture(now, left, Side::Left);
         self.gesture(now, right, Side::Right);
@@ -735,6 +756,29 @@ mod tests {
             "{swings:?}"
         );
         assert_eq!(lean_at(&mut a, 600), 0.0);
+    }
+
+    #[test]
+    fn dangle_holds_the_arms_up_until_released() {
+        let t0 = Instant::now();
+        let mut a = Animator::new(t0, 1);
+        a.dangle(t0);
+        for ms in (0..10_000).step_by(33) {
+            let now = t0 + Duration::from_millis(ms);
+            a.dangle(now);
+            let p = a.pose(now);
+            assert!(p.arms.iter().all(Option::is_some), "{ms}");
+            if ms > 300 {
+                assert_eq!(p.arms[0].unwrap().out, 1.0, "{ms}");
+            }
+        }
+        a.release();
+        assert!(
+            a.pose(t0 + Duration::from_secs(11))
+                .arms
+                .iter()
+                .all(Option::is_none)
+        );
     }
 
     #[test]

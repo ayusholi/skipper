@@ -139,6 +139,7 @@ fn perform_skipped(
     hidden: bool,
     silenced_and_not_quiet_ok: bool,
     busy_flying: bool,
+    running_to_the_pointer: bool,
     dragging: bool,
     menu_or_input: bool,
     showing_question_or_sticky: bool,
@@ -149,6 +150,7 @@ fn perform_skipped(
         (hidden, "he's hidden"),
         (silenced_and_not_quiet_ok, "he's quiet"),
         (busy_flying, "he's out on a trip"),
+        (running_to_the_pointer, "he's running"),
         (dragging, "he's being dragged"),
         (menu_or_input, "the menu or input box is open"),
         (showing_question_or_sticky, "something is on show"),
@@ -182,6 +184,26 @@ pub(super) fn drive_at(
         ),
         false,
     )
+}
+
+/// The travel a route means from `at`, started `now`; None for staying put. A drive goes at
+/// `px_per_s` (physical).
+pub(super) fn moving_for(
+    route: Route,
+    at: (i32, i32),
+    now: Instant,
+    px_per_s: f32,
+) -> Option<Moving> {
+    match route {
+        Route::Stay => None,
+        Route::Drive { to } => Some(Moving::Drive {
+            from: at,
+            to,
+            started: now,
+            px_per_s,
+        }),
+        Route::Fly { to } => Some(Moving::Fly(Flight::staying(now, at, to, Duration::ZERO))),
+    }
 }
 
 /// Where a travel has got to at `now` (physical px), how far the lean is, and whether it is over.
@@ -261,10 +283,6 @@ impl App {
 
     /// The user just did something: the idle clock starts again.
     pub(super) fn note_input(&mut self) {
-        // Coming back after a long absence is noticed here, before the clock restarts.
-        if presence_edge(self.last_idle, Duration::ZERO) == Some(true) {
-            self.pending_presence = Some(true);
-        }
         self.last_idle = Duration::ZERO;
         self.pointer.set_input_idle(Duration::ZERO);
     }
@@ -312,6 +330,15 @@ impl App {
         });
         if self.pointer.saw(now, reading) {
             self.note_input();
+            // The pointer moving after a long absence is the user back, if no idle
+            // reading has said so yet.
+            if self
+                .presence_idle
+                .is_some_and(|i| presence_edge(i, Duration::ZERO) == Some(true))
+            {
+                self.pending_presence = Some(true);
+                self.presence_idle = Some(Duration::ZERO);
+            }
         }
         self.sense_due = true;
         let next = now + if near { POLL_FAST } else { POLL_SLOW };
@@ -394,7 +421,8 @@ impl App {
         if let Some(why) = perform_skipped(
             self.hidden,
             self.silenced() && !quiet_ok,
-            self.flying() || self.reflex_move.is_some(),
+            self.flying(),
+            self.reflex_move.is_some(),
             self.drag.is_some(),
             self.menu.is_some() || self.input.is_some(),
             self.showing_question() || self.showing_sticky(),
@@ -657,22 +685,13 @@ impl App {
         run.gait = gait;
         run.to_place = to_place;
         run.dir = (to.0 - at.0).signum();
-        run.travel = match route {
-            Route::Stay => {
-                run.arrived = true;
-                None
-            }
-            Route::Drive { to } => Some(Moving::Drive {
-                from: at,
-                to,
-                started: now,
-                px_per_s,
-            }),
-            Route::Fly { to } => {
-                self.beep(Cue::Flying);
-                Some(Moving::Fly(Flight::staying(now, at, to, Duration::ZERO)))
-            }
-        };
+        run.travel = moving_for(route, at, now, px_per_s);
+        if run.travel.is_none() {
+            run.arrived = true;
+        }
+        if matches!(run.travel, Some(Moving::Fly(_))) {
+            self.beep(Cue::Flying);
+        }
     }
 
     /// Move the window along the current travel.
@@ -748,7 +767,9 @@ mod tests {
     #[test]
     fn none_when_clear() {
         assert_eq!(
-            perform_skipped(false, false, false, false, false, false, false, false),
+            perform_skipped(
+                false, false, false, false, false, false, false, false, false
+            ),
             None
         );
     }
@@ -759,6 +780,7 @@ mod tests {
             "he's hidden",
             "he's quiet",
             "he's out on a trip",
+            "he's running",
             "he's being dragged",
             "the menu or input box is open",
             "something is on show",
@@ -767,7 +789,7 @@ mod tests {
         ];
         for (i, want) in why.into_iter().enumerate() {
             let f = |n| i == n;
-            let skip = perform_skipped(f(0), f(1), f(2), f(3), f(4), f(5), f(6), f(7));
+            let skip = perform_skipped(f(0), f(1), f(2), f(3), f(4), f(5), f(6), f(7), f(8));
             assert_eq!(skip, Some(want), "{i}");
         }
     }

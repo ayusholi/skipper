@@ -51,7 +51,7 @@ pub struct Senses {
     /// The focused window changed to this frame.
     pub active_changed_to: Option<Rect>,
     pub quiet: bool,
-    /// The user hasn't touched anything for a while.
+    /// The user hasn't touched anything for a few seconds.
     pub user_idle: bool,
 }
 
@@ -170,7 +170,15 @@ impl Reflexes {
             return self.soft(now, s, dist);
         }
         if let (Some(p), Some(d)) = (s.pointer, dist) {
-            if d <= FLEE_RANGE && speed > FLEE_SPEED && self.ready("flee", now) {
+            // Coming at him to click or drag is not a threat: only a sweep past or away.
+            let (cx, cy) = s.me.centre();
+            let towards = s.velocity.0 * (cx - p.0) as f32 + s.velocity.1 * (cy - p.1) as f32 > 0.0;
+            if d > 0.0
+                && d <= FLEE_RANGE
+                && speed > FLEE_SPEED
+                && !towards
+                && self.ready("flee", now)
+            {
                 self.hold("flee", now, FLEE_GAP);
                 return Some(Reflex::Flee { from: p });
             }
@@ -198,6 +206,7 @@ impl Reflexes {
         if let (Some(p), Some(d)) = (s.pointer, dist)
             && (FOLLOW_MIN..=FOLLOW_MAX).contains(&d)
             && speed < SLOW
+            && s.user_idle
             && self.ready("follow", now)
             && self.ready("follow_roll", now)
         {
@@ -270,13 +279,57 @@ mod tests {
     fn flees_a_fast_pointer_close_by() {
         let mut r = Reflexes::new(1);
         let s = Senses {
-            velocity: (1500.0, 0.0),
+            velocity: (-1500.0, 0.0),
             ..at((930, 850))
         };
         assert_eq!(
             r.sense(Instant::now(), &s),
             Some(Reflex::Flee { from: (930, 850) })
         );
+    }
+
+    #[test]
+    fn follow_waits_for_the_user_to_be_idle() {
+        let t0 = Instant::now();
+        let mut r = Reflexes::new(7);
+        for i in 0..100 {
+            let got = r.sense(t0 + secs(10 * i), &at((750, 850)));
+            assert!(!matches!(got, Some(Reflex::Follow { .. })));
+        }
+    }
+
+    #[test]
+    fn a_pointer_heading_at_him_is_not_fled() {
+        let now = Instant::now();
+        // Fast, 70 px to his left, going right: at him.
+        let at_him = Senses {
+            velocity: (1500.0, 0.0),
+            ..at((930, 850))
+        };
+        assert!(!matches!(
+            Reflexes::new(1).sense(now, &at_him),
+            Some(Reflex::Flee { .. })
+        ));
+        // The same sweep going away, or past.
+        for v in [(-1500.0, 0.0), (0.0, 1500.0)] {
+            let s = Senses {
+                velocity: v,
+                ..at((930, 850))
+            };
+            assert!(matches!(
+                Reflexes::new(1).sense(now, &s),
+                Some(Reflex::Flee { .. })
+            ));
+        }
+        // On him: nothing to flee from.
+        let on = Senses {
+            velocity: (-1500.0, 0.0),
+            ..at((1050, 850))
+        };
+        assert!(!matches!(
+            Reflexes::new(1).sense(now, &on),
+            Some(Reflex::Flee { .. })
+        ));
     }
 
     #[test]
@@ -291,7 +344,7 @@ mod tests {
             Some(Reflex::Flee { .. })
         ));
         let far = Senses {
-            velocity: (1500.0, 0.0),
+            velocity: (-1500.0, 0.0),
             ..at((700, 850))
         };
         assert!(!matches!(
@@ -305,7 +358,10 @@ mod tests {
         let t0 = Instant::now();
         let mut r = Reflexes::new(7);
         // 250 px to the left of him.
-        let s = at((750, 850));
+        let s = Senses {
+            user_idle: true,
+            ..at((750, 850))
+        };
         let mut fired = 0;
         let mut rolls = 0;
         for i in 0..200 {
@@ -327,7 +383,10 @@ mod tests {
     fn follow_is_thrown_only_now_and_then() {
         let t0 = Instant::now();
         let mut r = Reflexes::new(3);
-        let s = at((750, 850));
+        let s = Senses {
+            user_idle: true,
+            ..at((750, 850))
+        };
         // Polled ten times a second for a second: at most one throw.
         let mut hits = 0;
         for i in 0..10 {
@@ -347,7 +406,11 @@ mod tests {
         for p in [(930, 850), (400, 850)] {
             let mut r = Reflexes::new(1);
             for i in 0..100 {
-                let got = r.sense(t0 + secs(10 * i), &at(p));
+                let s = Senses {
+                    user_idle: true,
+                    ..at(p)
+                };
+                let got = r.sense(t0 + secs(10 * i), &s);
                 assert!(!matches!(got, Some(Reflex::Follow { .. })), "{p:?}");
             }
         }
@@ -497,7 +560,7 @@ mod tests {
     #[test]
     fn priority_flinch_beats_flee() {
         let s = Senses {
-            velocity: (1500.0, 0.0),
+            velocity: (-1500.0, 0.0),
             clicked: Some((1150, 850)),
             ..at((1140, 850))
         };
@@ -511,7 +574,7 @@ mod tests {
     fn priority_flee_beats_waves_and_waves_beat_tracking() {
         let now = Instant::now();
         let s = Senses {
-            velocity: (1500.0, 0.0),
+            velocity: (-1500.0, 0.0),
             came_back: true,
             ..at((930, 850))
         };
@@ -531,7 +594,7 @@ mod tests {
         let t0 = Instant::now();
         let mut r = Reflexes::new(1);
         let flee = Senses {
-            velocity: (1500.0, 0.0),
+            velocity: (-1500.0, 0.0),
             ..at((930, 850))
         };
         assert!(matches!(r.sense(t0, &flee), Some(Reflex::Flee { .. })));
@@ -590,7 +653,7 @@ mod tests {
         let now = Instant::now();
         let quiet = |s: Senses| Senses { quiet: true, ..s };
         let flee = quiet(Senses {
-            velocity: (1500.0, 0.0),
+            velocity: (-1500.0, 0.0),
             ..at((930, 850))
         });
         assert!(matches!(
@@ -655,7 +718,7 @@ mod tests {
         let t0 = Instant::now();
         let mut r = Reflexes::new(1);
         let s = Senses {
-            velocity: (1500.0, 0.0),
+            velocity: (-1500.0, 0.0),
             ..quiet_senses()
         };
         for i in 0..100 {

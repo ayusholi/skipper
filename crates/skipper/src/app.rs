@@ -199,6 +199,8 @@ pub struct App {
     sense_due: bool,
     /// The user came back (true) or went away (false), not yet reacted to.
     pending_presence: Option<bool>,
+    /// The last idle reading, for presence only: input noticed in between doesn't change it.
+    presence_idle: Option<Duration>,
     /// The active window changed to this frame, not yet looked at.
     pending_look: Option<Rect>,
     closing: Option<Closing>,
@@ -265,6 +267,7 @@ impl App {
             reflex_move: None,
             sense_due: false,
             pending_presence: None,
+            presence_idle: None,
             pending_look: None,
             closing: None,
             brain: Brain::new(link),
@@ -396,9 +399,7 @@ impl App {
         if self.drag.take().is_none() {
             return;
         }
-        if !self.hidden {
-            self.reflex_put_down(Instant::now());
-        }
+        self.reflex_put_down(Instant::now(), !self.hidden);
         let (Some(x11), Some(robot)) = (&self.x11, &mut self.robot) else {
             return;
         };
@@ -817,7 +818,9 @@ impl ApplicationHandler<UserEvent> for App {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         match event {
             UserEvent::Idle(idle) => {
-                if let Some(back) = presence_edge(self.last_idle, idle) {
+                // The first reading only sets the baseline: no goodbye at startup.
+                let before = self.presence_idle.replace(idle);
+                if let Some(back) = before.and_then(|b| presence_edge(b, idle)) {
                     self.pending_presence = Some(back);
                 }
                 self.sense_due = true;
@@ -948,6 +951,11 @@ impl ApplicationHandler<UserEvent> for App {
         // If the button is already up, we missed the release.
         if self.drag.is_some() && !self.drag_to_pointer() {
             self.end_drag();
+        }
+        if self.drag.is_some()
+            && let Some(robot) = self.robot.as_mut()
+        {
+            robot.animator.dangle(now);
         }
         let drag_wake = self.drag.map(|_| now + DRAG_STEP);
         // After the drag, so they move with him.
