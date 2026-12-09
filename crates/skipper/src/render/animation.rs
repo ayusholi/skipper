@@ -227,6 +227,8 @@ const DOUBLE_GAP: Duration = Duration::from_millis(300);
 /// One blink in this many is a double blink.
 const DOUBLE_ODDS: u32 = 6;
 const FRAME: Duration = Duration::from_millis(33);
+/// The tick when only the idle bob moves.
+const REST_FRAME: Duration = Duration::from_millis(100);
 /// Reaction animation frame length.
 pub const FRAME_STEP: Duration = Duration::from_millis(120);
 const MAX_FRAME: u8 = 63;
@@ -566,8 +568,30 @@ impl Animator {
         self.reaction = Some((expression, now, now + duration));
     }
 
+    /// When to draw next: at full rate while anything is moving, otherwise a slow tick
+    /// (enough for the idle bob), or sooner if a blink is due.
     pub fn next_frame(&self, now: Instant) -> Instant {
-        now + FRAME
+        if self.moving(now) {
+            return now + FRAME;
+        }
+        (now + REST_FRAME).min(self.next_blink)
+    }
+
+    /// Whether anything but the idle bob is changing on screen.
+    fn moving(&self, now: Instant) -> bool {
+        let within = |from: Instant, len: Duration| now.saturating_duration_since(from) < len;
+        self.blink_start.is_some_and(|s| within(s, CLOSE + OPEN))
+            || self.talking.is_some_and(|(_, until)| now < until)
+            || self.reaction.is_some_and(|(_, _, until)| now < until)
+            || self
+                .gestures
+                .iter()
+                .flatten()
+                .any(|(m, started)| within(*started, m.length()))
+            || self.gaze.is_some_and(|(_, until)| now < until)
+            || self.shake.is_some()
+            || within(self.changed, BLEND)
+            || self.shown == Expression::Thinking
     }
 
     fn eye_open(&self, now: Instant) -> f32 {
@@ -676,7 +700,6 @@ impl Motion {
     }
 
     /// Nothing left to animate.
-    #[cfg(test)]
     pub fn is_settled(&self) -> bool {
         self.settled
     }
@@ -888,10 +911,52 @@ mod tests {
     }
 
     #[test]
-    fn next_frame_is_about_30fps() {
+    fn next_frame_is_about_30fps_while_something_moves() {
         let t0 = Instant::now();
-        let a = Animator::new(t0, 1);
+        let mut a = Animator::new(t0, 1);
+        a.talk(t0, Duration::from_secs(1));
         assert_eq!(a.next_frame(t0), t0 + Duration::from_millis(33));
+        let mut a = Animator::new(t0, 1);
+        a.react(t0, Expression::Annoyed, Duration::from_secs(1));
+        assert_eq!(a.next_frame(t0), t0 + Duration::from_millis(33));
+        let mut a = Animator::new(t0, 1);
+        a.gesture(t0, Move::Wave, Side::Left);
+        assert_eq!(a.next_frame(t0), t0 + Duration::from_millis(33));
+        let mut a = Animator::new(t0, 1);
+        a.flinch(t0);
+        assert_eq!(a.next_frame(t0), t0 + Duration::from_millis(33));
+        let mut a = Animator::new(t0, 1);
+        a.look_at(t0, (1.0, 0.0), Duration::from_secs(1));
+        assert_eq!(a.next_frame(t0), t0 + Duration::from_millis(33));
+    }
+
+    #[test]
+    fn next_frame_rests_when_nothing_moves() {
+        let t0 = Instant::now();
+        let mut a = Animator::new(t0, 1);
+        let now = t0 + Duration::from_millis(500);
+        a.pose(now);
+        let next = a.next_frame(now);
+        assert!(next > now + Duration::from_millis(33));
+        assert!(next <= now + Duration::from_millis(100));
+        // A reaction wakes the loop to full rate, and it rests again once it is over.
+        a.react(now, Expression::Annoyed, Duration::from_millis(300));
+        a.pose(now);
+        assert_eq!(a.next_frame(now), now + Duration::from_millis(33));
+        // The face fades back, then everything is still.
+        a.pose(now + Duration::from_secs(2));
+        let later = now + Duration::from_secs(3);
+        a.pose(later);
+        assert!(a.next_frame(later) > later + Duration::from_millis(33));
+    }
+
+    #[test]
+    fn next_frame_is_fast_during_a_blink() {
+        let t0 = Instant::now();
+        let mut a = Animator::new(t0, 1);
+        let at = a.next_blink + Duration::from_millis(40);
+        a.pose(at);
+        assert_eq!(a.next_frame(at), at + Duration::from_millis(33));
     }
 }
 

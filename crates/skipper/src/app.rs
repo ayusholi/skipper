@@ -1012,7 +1012,14 @@ impl ApplicationHandler<UserEvent> for App {
             if robot.drawn_key != Some(robot.renderer.key(&robot.pose)) {
                 robot.overlay.window.request_redraw();
             }
-            robot.next_frame = robot.animator.next_frame(now);
+            // Full rate while he is being moved or powering up; otherwise the animator
+            // says how soon the next frame is worth drawing.
+            robot.next_frame =
+                if self.drag.is_some() || robot.power.is_some() || !robot.motion.is_settled() {
+                    now + Duration::from_millis(33)
+                } else {
+                    robot.animator.next_frame(now)
+                };
         }
         let hide_at = self.bubble.as_ref().and_then(|b| b.life.deadline());
         let wake = [
