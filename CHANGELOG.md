@@ -2,5 +2,5 @@
 
 ## [Unreleased]
 
-- add health check endpoint
-- Updated: 2026-12-09T14:00:01.625Z
+- prevent XSS vulnerability in output
+- Updated: 2026-12-10T14:00:01.020Z
