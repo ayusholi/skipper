@@ -230,6 +230,25 @@ mod tests {
     }
 
     #[test]
+    fn come_home_from_a_leaving_from_flight() {
+        let t0 = Instant::now();
+        let mut f = Flight::staying(t0, (1000, 900), (200, 100), Duration::from_secs(10))
+            .leaving_from((600, 300));
+        let cut = t0 + Duration::from_millis(300);
+        let before = f.frame(cut).at;
+        f.come_home(cut);
+        let after = f.frame(cut);
+        assert_eq!(after.phase, Phase::Home);
+        assert!(
+            (after.at.0 - before.0).abs() <= 2 && (after.at.1 - before.1).abs() <= 2,
+            "no jump: {before:?} {:?}",
+            after.at
+        );
+        let end = f.frame(cut + LEG);
+        assert_eq!((end.phase, end.at), (Phase::Done, (1000, 900)));
+    }
+
+    #[test]
     fn hit_falls_inside_the_press() {
         let t0 = Instant::now();
         let f = Flight::new(t0, (1000, 800), (200, 100));

@@ -1142,14 +1142,14 @@ fn seed() -> u64 {
 }
 
 /// The face to hold when nothing momentary is going on.
-/// A click while he's asleep (sleeping face or stand down) or without his
-/// brain gets a wave.
 /// The thruster burns whenever any flight is on (an activity's, a reflex's, a visit or a
 /// trip) and he is on show.
 fn thruster_on(activity: bool, reflex: bool, visit: bool, trip: bool, hidden: bool) -> bool {
     !hidden && (activity || reflex || visit || trip)
 }
 
+/// A click while he's asleep (sleeping face or stand down) or without his
+/// brain gets a wave.
 fn wants_wave(shown_mood: Expression, stand_down: bool, offline: bool) -> bool {
     shown_mood == Expression::Sleeping || stand_down || offline
 }
@@ -1177,8 +1177,24 @@ fn lasting_face(ringing: bool, mail: bool, quiet: bool, mood: Expression) -> Exp
 
 #[cfg(test)]
 mod tests {
+    use super::thruster_on;
     use crate::render::animation::Expression;
     use crate::render::arm::Side;
+
+    #[test]
+    fn thruster_only_while_airborne_and_shown() {
+        assert!(!thruster_on(false, false, false, false, false));
+        assert!(!thruster_on(false, false, false, false, true));
+        // Each flight source alone lights it, unless he is hidden.
+        for source in 0..4 {
+            let on = |hidden| {
+                let f = |n| source == n;
+                thruster_on(f(0), f(1), f(2), f(3), hidden)
+            };
+            assert!(on(false), "source {source}");
+            assert!(!on(true), "hidden, source {source}");
+        }
+    }
 
     #[test]
     fn waves_when_asleep_or_offline() {

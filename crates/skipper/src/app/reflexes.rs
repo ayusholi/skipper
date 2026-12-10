@@ -102,10 +102,20 @@ fn pay_landing(pending: &mut bool, still_out: bool, hidden: bool) -> bool {
     due
 }
 
-/// Where a visit or trip comes home to: the ground, if it starts in the air (he flies out
-/// from mid-air and comes down in one go); else where he stood.
-pub(super) fn visit_home(in_air: bool, at: (i32, i32), landing: (i32, i32)) -> (i32, i32) {
-    if in_air { landing } else { at }
+/// Where a visit or trip comes home to, and whether a landing is still owed. In the air with a
+/// ground spot to hand he flies out from mid-air and comes down there in one go; in the air
+/// with none, he comes home hovering and a landing stays owed; on the ground, home is where
+/// he stood.
+pub(super) fn visit_home(
+    in_air: bool,
+    at: (i32, i32),
+    landing: Option<(i32, i32)>,
+) -> ((i32, i32), bool) {
+    match (in_air, landing) {
+        (true, Some(spot)) => (spot, false),
+        (true, None) => (at, true),
+        (false, _) => (at, false),
+    }
 }
 
 /// The user picks him up: he is put where they want him, so nothing is left to land from.
@@ -116,6 +126,11 @@ pub(super) fn drag_clears_pending(pending: &mut bool) {
 /// Where he comes down when a flight is cut short: the nearest free spot on the bottom
 /// of his monitor, else an edge, else where he is, pulled back on screen.
 fn landing_spot(stage: &Stage, monitors: &[Rect], rng: &mut fastrand::Rng) -> (i32, i32) {
+    ground_spot(stage, rng).unwrap_or_else(|| clamp_to_screen(stage.at, stage.size, monitors))
+}
+
+/// The nearest free bottom or edge spot, if there is one.
+fn ground_spot(stage: &Stage, rng: &mut fastrand::Rng) -> Option<(i32, i32)> {
     let at = stage.at;
     let dist2 = |p: &(i32, i32)| {
         let (dx, dy) = ((p.0 - at.0) as i64, (p.1 - at.1) as i64);
@@ -126,9 +141,7 @@ fn landing_spot(stage: &Stage, monitors: &[Rect], rng: &mut fastrand::Rng) -> (i
             .filter_map(|_| resolve(place, stage, rng))
             .min_by_key(dist2)
     };
-    nearest(Place::Bottom, rng)
-        .or_else(|| nearest(Place::Edge, rng))
-        .unwrap_or_else(|| clamp_to_screen(at, stage.size, monitors))
+    nearest(Place::Bottom, rng).or_else(|| nearest(Place::Edge, rng))
 }
 
 /// Whether anything of higher priority holds, so reflexes aren't sensed.
@@ -489,14 +502,17 @@ impl App {
     }
 
     /// Where a visit or trip starting now comes home to. Call before stopping the flight.
+    /// A landing still owed (no ground spot free) is marked, so the visit's end retries.
     pub(super) fn visit_home_now(&mut self, at: (i32, i32)) -> (i32, i32) {
         let in_air = self.in_air();
-        let Some(x11) = self.x11.as_ref().filter(|_| in_air) else {
-            return at;
+        let landing = if in_air {
+            self.with_stage(None, ground_spot)
+        } else {
+            None
         };
-        let monitors = x11.monitors();
-        let landing = self.with_stage(None, |stage, rng| Some(landing_spot(stage, &monitors, rng)));
-        visit_home(in_air, at, landing.unwrap_or(at))
+        let (home, owes) = visit_home(in_air, at, landing);
+        owe_landing(&mut self.land_pending, owes);
+        home
     }
 
     /// Land him if a landing is owed and the visit, trip or hide that cut his flight
@@ -549,6 +565,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::window::flight::LEG;
 
     #[test]
     fn the_zone_over_him_or_his_path_calls_off_a_follow() {
@@ -649,12 +666,34 @@ mod tests {
 
     #[test]
     fn airborne_visit_comes_home_to_the_ground() {
-        assert_eq!(visit_home(true, (900, 300), (850, 940)), (850, 940));
+        let home = visit_home(true, (900, 300), Some((850, 940)));
+        assert_eq!(home, ((850, 940), false));
     }
 
     #[test]
     fn grounded_visit_comes_home_where_it_was() {
-        assert_eq!(visit_home(false, (900, 940), (850, 940)), (900, 940));
+        for landing in [Some((850, 940)), None] {
+            assert_eq!(visit_home(false, (900, 940), landing), ((900, 940), false));
+        }
+    }
+
+    #[test]
+    fn airborne_visit_with_no_ground_spot_still_owes_a_landing() {
+        let (home, owes) = visit_home(true, (900, 300), None);
+        assert_eq!((home, owes), ((900, 300), true));
+        let mut pending = false;
+        owe_landing(&mut pending, owes);
+        assert!(
+            pay_landing(&mut pending, false, false),
+            "retried at the end"
+        );
+    }
+
+    #[test]
+    fn a_full_screen_work_zone_leaves_no_ground_spot() {
+        let areas = [SCREEN];
+        let st = hovering(&areas, Some(SCREEN));
+        assert_eq!(ground_spot(&st, &mut fastrand::Rng::with_seed(7)), None);
     }
 
     #[test]
@@ -677,6 +716,9 @@ mod tests {
             }
         };
         assert!(reflex(false).flies());
+        // Well into the second leg: still in the air, not yet arrived.
+        let (_, _, done) = travel_at(&reflex(false).moving, t0 + LEG + LEG / 2);
+        assert!(!done);
         assert!(lands_after(reflex(false).flies(), false));
         // A landing that is cut doesn't land him again.
         assert!(!lands_after(reflex(true).flies(), true));
