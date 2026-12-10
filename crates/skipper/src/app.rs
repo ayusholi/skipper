@@ -967,14 +967,15 @@ impl ApplicationHandler<UserEvent> for App {
         // The thruster burns whenever any flight is on: an activity's, a reflex's, a
         // nudge visit or a close trip. Worked out here each frame, so a flight that
         // ends, is cut short or is hidden away needs no call of its own.
-        let flying = !self.hidden
-            && (self.running.as_ref().is_some_and(perform::Running::flies)
-                || self
-                    .reflex_move
-                    .as_ref()
-                    .is_some_and(reflexes::ReflexMove::flies)
-                || self.visit.is_some()
-                || self.trip.is_some());
+        let flying = thruster_on(
+            self.running.as_ref().is_some_and(perform::Running::flies),
+            self.reflex_move
+                .as_ref()
+                .is_some_and(reflexes::ReflexMove::flies),
+            self.visit.is_some(),
+            self.trip.is_some(),
+            self.hidden,
+        );
         if let Some(robot) = self.robot.as_mut() {
             robot.animator.set_flying(flying);
         }
@@ -1143,6 +1144,12 @@ fn seed() -> u64 {
 /// The face to hold when nothing momentary is going on.
 /// A click while he's asleep (sleeping face or stand down) or without his
 /// brain gets a wave.
+/// The thruster burns whenever any flight is on (an activity's, a reflex's, a visit or a
+/// trip) and he is on show.
+fn thruster_on(activity: bool, reflex: bool, visit: bool, trip: bool, hidden: bool) -> bool {
+    !hidden && (activity || reflex || visit || trip)
+}
+
 fn wants_wave(shown_mood: Expression, stand_down: bool, offline: bool) -> bool {
     shown_mood == Expression::Sleeping || stand_down || offline
 }

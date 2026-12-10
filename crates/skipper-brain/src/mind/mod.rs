@@ -246,16 +246,22 @@ impl Mind {
             });
         match rows {
             Ok(rows) => {
+                let mut skipped = 0;
                 for (at, id) in rows.into_iter().rev() {
-                    if let Ok(at) = Timestamp::from_second(at) {
-                        routine.remember(&id, at);
+                    match Timestamp::from_second(at) {
+                        Ok(at) => routine.remember(&id, at),
+                        Err(_) => skipped += 1,
                     }
+                }
+                if skipped > 0 {
+                    warn!("activity history: skipped {skipped} rows with a bad time");
                 }
             }
             Err(e) => warn!("activity history: {e}"),
         }
     }
 
+    /// Swap the routine, then reload the activity history into it from the database.
     #[cfg(test)]
     fn with_routine(mut self, routine: Routine) -> Mind {
         self.routine = routine;

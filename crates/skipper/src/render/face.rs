@@ -5,7 +5,7 @@
 
 use tiny_skia::{Pixmap, Transform};
 
-use super::matrix::{Ink, Item, Screen};
+use super::matrix::{Ink, Item, ROWS, Screen};
 use crate::render::animation::{Expression, Pose};
 
 // ---- eyes ------------------------------------------------------------------
@@ -206,12 +206,18 @@ const TALK: [[&str; 4]; 3] = [
 /// Tear streams run this many rows, a tear starting every `TEAR_ROWS` frames.
 const TEAR_ROWS: usize = 8;
 
+/// The row a crying eye starts on.
+const CRY_EYE_TOP: i32 = 4;
+/// The eye is padded with empty rows down to the bottom of the screen, so a tear has room.
+const CRY_PADDED_ROWS: usize = ROWS - CRY_EYE_TOP as usize;
+
 /// A squeezed eye with a tear falling under it (`phase` offsets the loop).
 fn crying_eye(art: &[&str], col: i32, f: usize, phase: usize, tear_col: usize) -> Item {
-    let mut eye = Item::art(col, 4, Ink::Mint, art).hide_rows(CRY_EYE_ROWS.0, CRY_EYE_ROWS.1);
+    let mut eye =
+        Item::art(col, CRY_EYE_TOP, Ink::Mint, art).hide_rows(CRY_EYE_ROWS.0, CRY_EYE_ROWS.1);
     let width = art[0].len();
     // Pad down to the bottom of the screen, then light one tear pixel.
-    while eye.cells.len() < 14 {
+    while eye.cells.len() < CRY_PADDED_ROWS {
         eye.cells.push(vec![None; width]);
     }
     eye.cells[art.len() + (f + phase) % TEAR_ROWS][tear_col] = Some(Ink::Mint);

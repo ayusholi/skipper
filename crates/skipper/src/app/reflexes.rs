@@ -658,6 +658,31 @@ mod tests {
     }
 
     #[test]
+    fn a_cut_second_leg_of_a_multi_leg_flight_still_lands() {
+        let t0 = Instant::now();
+        let reflex = |landing| {
+            let route = crate::act::place::Route::Fly {
+                to: (1000, 100),
+                via: vec![(0, 0), (500, 0)],
+            };
+            let moving = moving_for(route, (0, 900), t0, 100.0).unwrap();
+            assert!(matches!(&moving, Moving::Fly(legs) if legs.len() == 3));
+            ReflexMove {
+                moving,
+                follows: None,
+                next_zone_check: t0,
+                body: Body::NEUTRAL,
+                then: (Expression::Idle, Duration::ZERO),
+                landing,
+            }
+        };
+        assert!(reflex(false).flies());
+        assert!(lands_after(reflex(false).flies(), false));
+        // A landing that is cut doesn't land him again.
+        assert!(!lands_after(reflex(true).flies(), true));
+    }
+
+    #[test]
     fn hide_cut_flight_lands_on_unhide() {
         let mut pending = false;
         owe_landing(&mut pending, true);

@@ -276,6 +276,10 @@ const SHAKE_FOR_S: f32 = 0.8;
 /// The voice box sparks for this long when a talk starts, a new frame every `SPARK_STEP_MS`.
 const SPARK_FOR_MS: u128 = 600;
 const SPARK_STEP_MS: u128 = 90;
+/// The spark frame (1 to 3) `ms` into a spark.
+fn spark_frame(ms: u128) -> u8 {
+    1 + (ms / SPARK_STEP_MS % 3) as u8
+}
 /// After that it flickers once in a while, for `FLICKER_MS` at a time.
 const FLICKER_GAP_MS: std::ops::RangeInclusive<u64> = 1100..=1700;
 const FLICKER_MS: u64 = 60;
@@ -495,7 +499,7 @@ impl Animator {
         if let Some(from) = self.spark {
             let ms = now.saturating_duration_since(from).as_millis();
             if ms < SPARK_FOR_MS {
-                return 1 + (ms / SPARK_STEP_MS % 3) as u8;
+                return spark_frame(ms);
             }
             self.spark = None;
         }
@@ -505,7 +509,7 @@ impl Animator {
         let _ = until;
         let ms = now.saturating_duration_since(from).as_millis();
         if ms < SPARK_FOR_MS {
-            return 1 + (ms / SPARK_STEP_MS % 3) as u8;
+            return spark_frame(ms);
         }
         let (at, frame) = self.flicker;
         if now < at {
@@ -1412,6 +1416,19 @@ mod mood_tests {
             "frames keep changing past the settled frame"
         );
         assert_eq!(a.next_frame(t0 + ms(12_000)), t0 + ms(12_000) + FRAME);
+    }
+
+    #[test]
+    fn crying_restarts_on_reshow() {
+        let t0 = Instant::now();
+        let mut a = Animator::new(t0, 3);
+        a.set_activity_face(Some(Expression::Crying));
+        assert_eq!(a.pose(t0).frame, 0);
+        assert!(a.pose(t0 + ms(3000)).frame > 0, "the tears have moved on");
+        a.set_activity_face(Some(Expression::Idle));
+        a.pose(t0 + ms(4000));
+        a.set_activity_face(Some(Expression::Crying));
+        assert_eq!(a.pose(t0 + ms(5000)).frame, 0, "tears start again");
     }
 
     #[test]
