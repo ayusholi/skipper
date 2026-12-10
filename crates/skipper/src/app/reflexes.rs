@@ -102,6 +102,12 @@ fn pay_landing(pending: &mut bool, still_out: bool, hidden: bool) -> bool {
     due
 }
 
+/// Where a visit or trip comes home to: the ground, if it starts in the air (he flies out
+/// from mid-air and comes down in one go); else where he stood.
+pub(super) fn visit_home(in_air: bool, at: (i32, i32), landing: (i32, i32)) -> (i32, i32) {
+    if in_air { landing } else { at }
+}
+
 /// The user picks him up: he is put where they want him, so nothing is left to land from.
 pub(super) fn drag_clears_pending(pending: &mut bool) {
     *pending = false;
@@ -470,12 +476,27 @@ impl App {
     /// A visit, trip or hide is about to cut whatever he is doing: if that is a flight
     /// (even a landing), he is owed a landing once it is over. Call before stopping.
     pub(super) fn owe_landing_if_flying(&mut self) {
-        let in_air = self
-            .running
+        let in_air = self.in_air();
+        owe_landing(&mut self.land_pending, in_air);
+    }
+
+    /// Whether an activity or reflex flight is in progress (even a landing).
+    fn in_air(&self) -> bool {
+        self.running
             .as_ref()
             .is_some_and(super::perform::Running::flies)
-            || self.reflex_move.as_ref().is_some_and(ReflexMove::flies);
-        owe_landing(&mut self.land_pending, in_air);
+            || self.reflex_move.as_ref().is_some_and(ReflexMove::flies)
+    }
+
+    /// Where a visit or trip starting now comes home to. Call before stopping the flight.
+    pub(super) fn visit_home_now(&mut self, at: (i32, i32)) -> (i32, i32) {
+        let in_air = self.in_air();
+        let Some(x11) = self.x11.as_ref().filter(|_| in_air) else {
+            return at;
+        };
+        let monitors = x11.monitors();
+        let landing = self.with_stage(None, |stage, rng| Some(landing_spot(stage, &monitors, rng)));
+        visit_home(in_air, at, landing.unwrap_or(at))
     }
 
     /// Land him if a landing is owed and the visit, trip or hide that cut his flight
@@ -613,17 +634,27 @@ mod tests {
     }
 
     #[test]
-    fn visit_cut_flight_lands_after() {
+    fn owed_landing_waits_for_what_is_out() {
         let mut pending = false;
         owe_landing(&mut pending, true);
         assert!(pending);
-        // The visit is still out: not yet.
+        // Something of his own is still out: not yet.
         assert!(!pay_landing(&mut pending, true, false));
         assert!(pending);
-        // The visit is done.
+        // It is over.
         assert!(pay_landing(&mut pending, false, false));
         assert!(!pending);
         assert!(!pay_landing(&mut pending, false, false));
+    }
+
+    #[test]
+    fn airborne_visit_comes_home_to_the_ground() {
+        assert_eq!(visit_home(true, (900, 300), (850, 940)), (850, 940));
+    }
+
+    #[test]
+    fn grounded_visit_comes_home_where_it_was() {
+        assert_eq!(visit_home(false, (900, 940), (850, 940)), (900, 940));
     }
 
     #[test]

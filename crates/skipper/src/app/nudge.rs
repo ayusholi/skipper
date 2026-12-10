@@ -113,14 +113,15 @@ impl App {
         let Some((target, side)) = target else {
             return log!("not nudging: nowhere to stand");
         };
-        self.owe_landing_if_flying();
+        // In the air, he flies out from there and comes down to the ground in one go.
+        let home = self.visit_home_now(at);
         self.stop_activity(Outcome::Interrupted);
         self.halt_reflex_move();
         self.menu = None;
         self.press = None;
         self.clicks.cancel();
         self.visit = Some(Visit {
-            flight: Flight::staying(now, at, target, STAY),
+            flight: Flight::staying(now, home, target, STAY).leaving_from(at),
             phase: Phase::Out,
             side,
             text,

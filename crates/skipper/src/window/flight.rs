@@ -34,6 +34,8 @@ pub struct Frame {
 pub struct Flight {
     pub home: (i32, i32),
     pub target: (i32, i32),
+    /// Where he takes off from: his home, unless he left from mid-air.
+    start: (i32, i32),
     started: Instant,
     /// How long he stays at the target.
     stay: Duration,
@@ -49,9 +51,16 @@ impl Flight {
         Flight {
             home,
             target,
+            start: home,
             started: now,
             stay,
         }
+    }
+
+    /// Take off from `start` (mid-air) instead of home; he still comes home to the ground.
+    pub fn leaving_from(mut self, start: (i32, i32)) -> Flight {
+        self.start = start;
+        self
     }
 
     /// Head home from wherever he is now. Already on his way home: no change.
@@ -77,12 +86,13 @@ impl Flight {
         let share = |from: Duration, length: Duration| {
             (elapsed.saturating_sub(from).as_secs_f32() / length.as_secs_f32()).min(1.0)
         };
-        let rightward = (self.target.0 - self.home.0).signum() as f32;
+        let rightward = (self.target.0 - self.start.0).signum() as f32;
+        let homeward = (self.target.0 - self.home.0).signum() as f32;
         if elapsed < LEG {
             let t = share(Duration::ZERO, LEG);
             Frame {
                 phase: Phase::Out,
-                at: self.along(ease(t)),
+                at: arc(self.start, self.target, ease(t)),
                 tilt: LEAN * rightward * (PI * t).sin(),
             }
         } else if elapsed < LEG + self.stay {
@@ -96,8 +106,8 @@ impl Flight {
             let t = share(LEG + self.stay, LEG);
             Frame {
                 phase: Phase::Home,
-                at: self.along(1.0 - ease(t)),
-                tilt: -LEAN * rightward * (PI * t).sin(),
+                at: arc(self.home, self.target, 1.0 - ease(t)),
+                tilt: -LEAN * homeward * (PI * t).sin(),
             }
         } else {
             Frame {
@@ -107,20 +117,16 @@ impl Flight {
             }
         }
     }
+}
 
-    /// The point a share `t` of the way from home to target, on an upward arc.
-    fn along(&self, t: f32) -> (i32, i32) {
-        let (a, b) = (
-            (self.home.0 as f32, self.home.1 as f32),
-            (self.target.0 as f32, self.target.1 as f32),
-        );
-        let lift = arc_lift(self.home, self.target);
-        let control = ((a.0 + b.0) / 2.0, a.1.min(b.1) - lift);
-        let u = 1.0 - t;
-        let curve =
-            |a: f32, c: f32, b: f32| (u * u * a + 2.0 * u * t * c + t * t * b).round() as i32;
-        (curve(a.0, control.0, b.0), curve(a.1, control.1, b.1))
-    }
+/// The point a share `t` of the way from `a` to `b`, on an upward arc.
+fn arc(a: (i32, i32), b: (i32, i32), t: f32) -> (i32, i32) {
+    let lift = arc_lift(a, b);
+    let (a, b) = ((a.0 as f32, a.1 as f32), (b.0 as f32, b.1 as f32));
+    let control = ((a.0 + b.0) / 2.0, a.1.min(b.1) - lift);
+    let u = 1.0 - t;
+    let curve = |a: f32, c: f32, b: f32| (u * u * a + 2.0 * u * t * c + t * t * b).round() as i32;
+    (curve(a.0, control.0, b.0), curve(a.1, control.1, b.1))
 }
 
 /// How far the control point of the arc between two points sits above the higher end.
@@ -208,6 +214,19 @@ mod tests {
         assert!((next.at.0 - mid.0).abs() < 30, "{mid:?} {next:?}");
         let done = t0 + Duration::from_millis(300) + LEG;
         assert_eq!(f.frame(done).phase, Phase::Done);
+    }
+
+    #[test]
+    fn leaving_from_mid_air_still_comes_home() {
+        let t0 = Instant::now();
+        let f = Flight::new(t0, (1000, 900), (200, 100)).leaving_from((600, 300));
+        assert_eq!(f.frame(t0).at, (600, 300));
+        assert_eq!(f.frame(t0 + LEG).at, (200, 100));
+        let end = t0 + LEG + PRESS + LEG;
+        assert_eq!(
+            (f.frame(end).phase, f.frame(end).at),
+            (Phase::Done, (1000, 900))
+        );
     }
 
     #[test]

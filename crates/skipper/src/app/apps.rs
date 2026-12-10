@@ -111,14 +111,15 @@ impl App {
         let target = x11.frame_rect(offer.window).map_or(at, |f| {
             perch_on_screen((f.x + f.w, f.y), size, scale, &x11.monitors())
         });
-        self.owe_landing_if_flying();
+        // In the air, he flies out from there and comes down to the ground in one go.
+        let home = self.visit_home_now(at);
         self.stop_activity(Outcome::Interrupted);
         self.halt_reflex_move();
         self.menu = None;
         self.press = None;
         self.clicks.cancel();
         self.trip = Some(Trip {
-            flight: Flight::new(Instant::now(), at, target),
+            flight: Flight::new(Instant::now(), home, target).leaving_from(at),
             phase: Phase::Out,
             sent: false,
             offer,
