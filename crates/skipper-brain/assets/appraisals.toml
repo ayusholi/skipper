@@ -9,5 +9,4 @@ long_stretch_late   = { concern = 0.2 }
 security_mail       = { concern = 0.4, energy = 0.2 }
 important_overdue   = { concern = 0.3 }
 reminder_done       = { pride = 0.05 }
-manhandled         = { irritation = 0.15, energy = 0.05 }
 welcomed           = { energy = 0.15, pride = 0.05 }

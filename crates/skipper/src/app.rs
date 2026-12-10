@@ -78,6 +78,8 @@ pub enum UserEvent {
     ActiveMoved,
     /// A fresh look at the open apps.
     Apps(Scan),
+    /// Something started or stopped playing.
+    Music(bool),
     /// `skipper --sleep` was run.
     Sleep,
     /// News from the link to the brain.
@@ -150,6 +152,8 @@ pub struct App {
     shown_mood: Expression,
     /// The brain says unread mail is waiting.
     mail: bool,
+    /// Something is playing.
+    music: bool,
     sound: sound::Player,
     next_quiet_check: Instant,
     text: Option<Text>,
@@ -245,6 +249,7 @@ impl App {
             mood: Expression::Idle,
             shown_mood: Expression::Idle,
             mail: false,
+            music: false,
             sound: sound::Player::new(config.sound_volume),
             next_quiet_check: Instant::now(),
             text,
@@ -434,6 +439,7 @@ impl App {
                 .motion
                 .on_moved(((p.x as f64 / s) as f32, (p.y as f64 / s) as f32));
         }
+        self.follow_input();
         self.follow_robot();
     }
 
@@ -650,10 +656,12 @@ impl App {
     /// quiet hours, else the usual mood.
     fn apply_mood(&mut self, now: Instant) {
         let quiet = self.quiet_hours_now();
+        let dancing = self.music && !self.silenced();
         let ringing = self.brain.waiting_to_ring() || self.showing_sticky();
         if let Some(robot) = self.robot.as_mut() {
             let mood = lasting_face(ringing, self.mail, quiet, self.mood);
             robot.animator.set_mood(now, mood);
+            robot.animator.set_dancing(dancing);
             if mood != self.shown_mood {
                 // The envelope going isn't a change of mood.
                 let from_mail = self.shown_mood == Expression::Mail;
@@ -876,6 +884,14 @@ impl ApplicationHandler<UserEvent> for App {
                 self.next_zone_check = now;
             }
             UserEvent::Apps(scan) => self.on_scan(scan),
+            UserEvent::Music(playing) => {
+                self.music = playing;
+                let now = Instant::now();
+                self.apply_mood(now);
+                if let Some(robot) = self.robot.as_mut() {
+                    robot.next_frame = now;
+                }
+            }
             UserEvent::Sleep => self.go_to_sleep(event_loop),
             UserEvent::Link(news) => self.on_link(event_loop, news),
             UserEvent::System(events) => self.on_system(events),

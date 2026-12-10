@@ -32,7 +32,6 @@ appraisals! {
     SecurityMail => "security_mail",
     ImportantOverdue => "important_overdue",
     ReminderDone => "reminder_done",
-    Manhandled => "manhandled",
     Welcomed => "welcomed",
 }
 

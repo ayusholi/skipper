@@ -126,6 +126,9 @@ fn main() {
     });
 
     let proxy = event_loop.create_proxy();
+    watch::media::spawn(move |playing| proxy.send_event(app::UserEvent::Music(playing)).is_ok());
+
+    let proxy = event_loop.create_proxy();
     watch::fullscreen::spawn(move |change| {
         use watch::fullscreen::Change;
         proxy

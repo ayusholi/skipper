@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use skipper_protocol::{Action, BodyEvent, BrainCommand, Repo, Work};
+use skipper_protocol::{Action, BodyEvent, BrainCommand, Mood, Repo, Work};
 
 use super::*;
 use crate::clock::FakeClock;
@@ -1208,14 +1208,136 @@ fn levels(r: &Rig) -> crate::persona::mood::Levels {
     r.mind.persona.mood(r.clock.now().timestamp())
 }
 
+fn drag(r: &mut Rig, times: u32) -> Vec<BrainCommand> {
+    (0..times)
+        .flat_map(|_| reflex(r, skipper_protocol::ReflexKind::Dragged))
+        .collect()
+}
+
+fn wears(commands: &[BrainCommand], mood: Mood) -> bool {
+    commands.contains(&BrainCommand::SetMood { mood })
+}
+
 #[test]
-fn drag_irritates() {
+fn a_few_moves_are_nothing_to_him() {
     let mut r = rig(10, 0);
     let before = levels(&r);
-    reflex(&mut r, skipper_protocol::ReflexKind::Dragged);
-    let after = levels(&r);
-    assert!((after.irritation - before.irritation - 0.15).abs() < 1e-4);
-    assert!((after.energy - before.energy - 0.05).abs() < 1e-4);
+    let got = drag(&mut r, 3);
+    assert!(!wears(&got, Mood::Annoyed), "{got:?}");
+    assert_eq!(levels(&r), before);
+}
+
+#[test]
+fn being_tossed_about_annoys_him_for_a_few_seconds() {
+    let mut r = rig(10, 0);
+    let got = drag(&mut r, 4);
+    assert!(wears(&got, Mood::Annoyed), "{got:?}");
+    assert!(!wears(&r.secs(9), Mood::Idle));
+    assert!(wears(&r.secs(2), Mood::Idle));
+}
+
+fn order(commands: &[BrainCommand]) -> (String, Action) {
+    commands
+        .iter()
+        .find_map(|c| match c {
+            BrainCommand::RunAction { request_id, action } => {
+                Some((request_id.clone(), action.clone()))
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("nothing was ordered: {commands:?}"))
+}
+
+fn result(r: &mut Rig, request_id: String, ok: bool, detail: Option<&str>) -> Vec<String> {
+    lines(&r.send(BodyEvent::ActionResult {
+        request_id,
+        ok,
+        detail: detail.map(Into::into),
+    }))
+}
+
+#[test]
+fn open_is_sent_to_the_body_and_reported() {
+    let mut r = rig(10, 0);
+    let (id, action) = order(&r.typed("open brave"));
+    assert_eq!(
+        action,
+        Action::OpenApp {
+            app: "brave".into()
+        }
+    );
+    assert_eq!(result(&mut r, id, true, None), ["Opening brave."]);
+}
+
+#[test]
+fn what_went_wrong_is_passed_on_once() {
+    let mut r = rig(10, 0);
+    let (id, action) = order(&r.typed("close brave"));
+    assert_eq!(
+        action,
+        Action::CloseApp {
+            app: "brave".into()
+        }
+    );
+    let why = "I can't reach Brave's windows.";
+    assert_eq!(result(&mut r, id.clone(), false, Some(why)), [why]);
+    assert!(result(&mut r, id, false, Some(why)).is_empty());
+}
+
+#[test]
+fn saying_no_to_a_close_ends_it_quietly() {
+    let mut r = rig(10, 0);
+    let (id, _) = order(&r.typed("close brave"));
+    assert!(result(&mut r, id, false, Some("you said no")).is_empty());
+}
+
+/// However irritated he is underneath, the face doesn't stay cross.
+#[test]
+fn an_annoyed_face_never_lasts() {
+    let mut r = rig(10, 0);
+    let now = r.clock.now().timestamp();
+    for _ in 0..6 {
+        r.mind.persona.appraise(Appraisal::BreakNudgeIgnored, now);
+    }
+    assert!(wears(&r.secs(1), Mood::Annoyed));
+    assert!(wears(&r.secs(10), Mood::Idle));
+}
+
+/// The smirk is home. A smile marks something just done, however proud he is.
+#[test]
+fn he_smiles_only_just_after_something_is_done() {
+    let mut r = rig(10, 0);
+    let now = r.clock.now().timestamp();
+    let proud = crate::persona::mood::Levels {
+        pride: 1.0,
+        ..Default::default()
+    };
+    r.mind.persona.shift_mood(proud, now);
+    assert!(!wears(&r.secs(1), Mood::Pleased));
+    let (id, _) = order(&r.typed("open brave"));
+    let said = r.send(BodyEvent::ActionResult {
+        request_id: id,
+        ok: true,
+        detail: None,
+    });
+    assert!(said.iter().any(|c| matches!(
+        c,
+        BrainCommand::Say {
+            mood: Mood::Pleased,
+            ..
+        }
+    )));
+    assert!(wears(&r.secs(11), Mood::Idle));
+}
+
+#[test]
+fn moves_spread_out_never_add_up() {
+    let mut r = rig(10, 0);
+    for _ in 0..10 {
+        let got = drag(&mut r, 1);
+        assert!(!wears(&got, Mood::Annoyed), "{got:?}");
+        r.secs(21);
+    }
 }
 
 #[test]
@@ -1238,7 +1360,6 @@ fn rough_drop_schedules_confused() {
     for _ in 0..4 {
         reflex(&mut r, skipper_protocol::ReflexKind::Dragged);
     }
-    assert!(levels(&r).irritation > 0.6);
     reflex(&mut r, skipper_protocol::ReflexKind::Dropped);
     let got = performed(&r.secs(4));
     assert_eq!(got.len(), 1, "{got:?}");

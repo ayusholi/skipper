@@ -3,6 +3,7 @@
 pub mod apps;
 pub mod fullscreen;
 pub mod idle;
+pub mod media;
 pub mod presence;
 pub mod system;
 pub mod work;

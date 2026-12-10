@@ -6,7 +6,7 @@
 use tiny_skia::{Pixmap, Transform};
 
 use super::matrix::{Ink, Item, ROWS, Screen};
-use crate::render::animation::{Expression, Pose};
+use crate::render::animation::{BAR_FRAMES, Expression, Pose};
 
 // ---- eyes ------------------------------------------------------------------
 
@@ -238,6 +238,40 @@ fn shy_eye(col: i32) -> Item {
     eye
 }
 
+/// Height of each bar, one row per step of the loop.
+const BARS: [[usize; 7]; BAR_FRAMES as usize] = [
+    [5, 9, 13, 7, 10, 4, 8],
+    [8, 12, 9, 11, 6, 7, 5],
+    [12, 8, 5, 14, 9, 11, 7],
+    [9, 5, 8, 10, 13, 8, 11],
+    [6, 10, 12, 6, 11, 14, 8],
+    [11, 14, 7, 9, 7, 10, 5],
+    [7, 11, 10, 13, 5, 6, 10],
+    [4, 7, 14, 8, 12, 9, 13],
+];
+
+/// Seven bars standing on one line.
+fn bars(frame: usize) -> Item {
+    const TALL: usize = 14;
+    let heights = BARS[frame % BARS.len()];
+    let cells = (0..TALL)
+        .map(|row| {
+            let mut line = Vec::with_capacity(heights.len() * 4);
+            for h in heights {
+                let lit = (TALL - row <= h).then_some(Ink::Mint);
+                line.extend([lit, lit, lit, None]);
+            }
+            line.pop();
+            line
+        })
+        .collect();
+    Item {
+        col: 2,
+        row: 2,
+        cells,
+    }
+}
+
 /// The items that make up `pose`'s face (never more than three).
 pub(super) fn items(pose: &Pose) -> Vec<Item> {
     use Expression::*;
@@ -377,6 +411,7 @@ pub(super) fn items(pose: &Pose) -> Vec<Item> {
             mint(19, 1, &SURPRISED_EYE),
             mint(14, 13, &OH),
         ],
+        Music => vec![bars(f)],
     };
     v.truncate(3);
     v

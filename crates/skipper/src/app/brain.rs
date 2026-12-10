@@ -17,7 +17,7 @@ use crate::render::animation::Expression;
 use crate::render::arm::{Move, Side};
 use crate::render::bubble::Lifetime;
 use crate::sound::{Cue, Sound};
-use crate::watch::apps::{Offer, Reader, pretty_name};
+use crate::watch::apps::{AppWindow, Offer, Reader, pretty_name};
 
 use super::App;
 use super::app_closer::{BUTTONS, Start};
@@ -686,12 +686,14 @@ impl App {
                     self.brain.result(request_id, false, Some(why));
                 }
             }
-            Action::OpenApp { app } => match open::desktop_entry(&app, &open::data_dirs()) {
-                Some(id) => self.launch("gtk-launch", id, request_id),
-                None => self
-                    .brain
-                    .result(request_id, false, Some("no installed app has that id")),
+            Action::OpenApp { app } => match open::find_app(&app, &open::data_dirs()) {
+                Some(found) => self.launch("gtk-launch", found.id, request_id),
+                None => {
+                    let why = format!("nothing installed is called {app}");
+                    self.brain.result(request_id, false, Some(&why));
+                }
             },
+            Action::CloseApp { app } => self.close_by_name(request_id, &app),
             Action::CloseWindow { window_id } => self.close_for_brain(request_id, window_id),
         }
     }
@@ -742,6 +744,28 @@ impl App {
         }
     }
 
+    /// Find a window of the app they named, then go through the usual asking.
+    fn close_by_name(&mut self, request_id: String, wanted: &str) {
+        let Ok(scan) = Reader::open(self.config.never_flag.clone()).and_then(|r| r.scan()) else {
+            let why = "couldn't look at the windows";
+            return self.brain.result(request_id, false, Some(why));
+        };
+        let installed = open::find_app(wanted, &open::data_dirs());
+        match window_of(&scan.windows, wanted, installed.as_ref()) {
+            Some(window) => self.close_for_brain(request_id, window),
+            None => {
+                let why = match installed {
+                    Some(app) => format!(
+                        "I can't see a {} window. If it's open, it's out of my reach: close it yourself",
+                        app.name
+                    ),
+                    None => format!("I see no window called {wanted}"),
+                };
+                self.brain.result(request_id, false, Some(&why));
+            }
+        }
+    }
+
     /// The window, if it's one that may be closed at all.
     fn closable(&self, window: u32) -> Result<Offer, &'static str> {
         let scan = Reader::open(self.config.never_flag.clone())
@@ -779,6 +803,23 @@ impl App {
             Start::Failed(why) => self.brain.result(request_id, false, Some(why)),
         }
     }
+}
+
+/// The newest window belonging to what was asked for, by its class.
+fn window_of(windows: &[AppWindow], wanted: &str, app: Option<&open::App>) -> Option<u32> {
+    let mut names = vec![wanted.to_lowercase()];
+    if let Some(app) = app {
+        names.push(app.id.to_lowercase());
+        names.extend(app.class.as_ref().map(|c| c.to_lowercase()));
+    }
+    let ours = |w: &&AppWindow| {
+        let class = w.class.to_lowercase();
+        let short = class.rsplit('.').next().unwrap_or(&class);
+        names
+            .iter()
+            .any(|n| *n == class || n == short || *n == w.instance.to_lowercase())
+    };
+    windows.iter().rev().find(ours).map(|w| w.id)
 }
 
 fn expression(mood: Mood) -> Expression {
@@ -844,5 +885,31 @@ mod release_tests {
     fn a_held_line_is_presented_only_when_a_bubble_can_open() {
         assert_eq!(release_after_move(true), Release::Present);
         assert_eq!(release_after_move(false), Release::PutBack);
+    }
+}
+
+#[cfg(test)]
+mod window_tests {
+    use super::*;
+
+    #[test]
+    fn a_window_is_matched_by_what_the_app_calls_itself() {
+        let window = |id, class: &str| AppWindow {
+            id,
+            class: class.into(),
+            ..Default::default()
+        };
+        let windows = [
+            window(1, "Brave-browser"),
+            window(2, "org.gnome.Calculator"),
+        ];
+        let brave = open::App {
+            id: "brave_brave".into(),
+            name: "Brave Web Browser".into(),
+            class: Some("brave-browser".into()),
+        };
+        assert_eq!(window_of(&windows, "brave", Some(&brave)), Some(1));
+        assert_eq!(window_of(&windows, "calculator", None), Some(2));
+        assert_eq!(window_of(&windows, "firefox", None), None);
     }
 }

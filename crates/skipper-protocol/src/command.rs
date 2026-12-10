@@ -23,17 +23,22 @@ pub enum Command {
     /// 0 to 3.
     Sass(u8),
     Thanks,
+    /// An app by the name the user calls it, lowercased. The body works out which.
+    Open(String),
+    Close(String),
     /// Didn't catch that.
     Unknown,
 }
 
 /// Shown when something isn't understood.
-pub const EXAMPLES: [&str; 5] = [
+pub const EXAMPLES: [&str; 7] = [
     "remind me in 25m to stretch",
     "remind me at 18:30 to call mum",
     "timer 10m",
     "list",
     "cancel 1",
+    "open firefox",
+    "close firefox",
 ];
 
 /// Longest wait that's accepted.
@@ -67,6 +72,8 @@ fn recognise(input: &str) -> Option<Command> {
             Some(Command::Thanks)
         }
         ["stop", "nagging", "about", rest @ ..] => stop_nagging(rest),
+        ["open" | "launch", rest @ ..] => app_name(rest).map(Command::Open),
+        ["close" | "quit", rest @ ..] => app_name(rest).map(Command::Close),
         ["cancel", n] => n
             .trim_start_matches('#')
             .parse()
@@ -95,6 +102,19 @@ fn recognise(input: &str) -> Option<Command> {
         }
         _ => None,
     }
+}
+
+/// Longest app name, in words. Anything longer is a sentence, not a name.
+const MAX_NAME: usize = 3;
+
+fn app_name(words: &[&str]) -> Option<String> {
+    let words = words.strip_prefix(&["the"]).unwrap_or(words);
+    if words.len() > MAX_NAME {
+        return None;
+    }
+    let name = words.join(" ");
+    let name = name.trim_end_matches(['.', '!']);
+    (!name.is_empty()).then(|| name.to_string())
 }
 
 /// Longest a topic can be muted for.
@@ -345,6 +365,29 @@ mod tests {
             "sass two",
             "status report",
             "no thanks",
+        ] {
+            assert_eq!(parse(bad), Command::Unknown, "{bad}");
+        }
+    }
+
+    #[test]
+    fn open_and_close() {
+        let open = |a: &str| Command::Open(a.into());
+        let close = |a: &str| Command::Close(a.into());
+        for (text, want) in [
+            ("open brave", open("brave")),
+            ("Open VS Code", open("vs code")),
+            ("launch the terminal.", open("terminal")),
+            ("close chrome", close("chrome")),
+            ("Quit Firefox!", close("firefox")),
+        ] {
+            assert_eq!(parse(text), want, "{text}");
+        }
+        for bad in [
+            "open",
+            "close",
+            "close the",
+            "open the pod bay doors for me",
         ] {
             assert_eq!(parse(bad), Command::Unknown, "{bad}");
         }

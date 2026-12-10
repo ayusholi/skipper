@@ -41,8 +41,6 @@ const RECENT: usize = 200;
 const REAL_BREAK: Duration = Duration::from_secs(5 * 60);
 /// An unanswered question is forgotten after this.
 const ASK_LASTS: i64 = 10 * 60;
-/// Irritation above this and a rough drop makes him huff.
-const HUFF_ABOVE: f32 = 0.6;
 /// Wait this long after connecting, and after holding back, before an activity.
 const ACTIVITY_WAIT: i64 = 30;
 /// An activity whose end never gets reported is given up on after this.
@@ -140,6 +138,17 @@ struct Idle {
     windows: u32,
 }
 
+/// An app the user asked for, waiting to hear how it went.
+struct Order {
+    body: String,
+    close: bool,
+    app: String,
+    asked: Timestamp,
+}
+
+/// Text that waited longer than this for the brain no longer opens or closes things.
+const ORDER_STALE: u64 = 60;
+
 /// Unseen mail, and the nudges about it so far.
 struct MailWatch {
     since: Timestamp,
@@ -182,6 +191,7 @@ pub struct Mind {
     routine: Routine,
     devices: HashMap<String, Device>,
     asks: HashMap<String, Ask>,
+    orders: HashMap<String, Order>,
     /// Reminders on show, and where.
     shown: HashMap<i64, String>,
     questions: u64,
@@ -225,6 +235,7 @@ impl Mind {
             routine,
             devices: HashMap::new(),
             asks: HashMap::new(),
+            orders: HashMap::new(),
             shown: HashMap::new(),
             questions: 0,
             sign_in_expired: false,
@@ -362,6 +373,7 @@ impl Mind {
         device.next_activity = None;
         device.follow_up = None;
         self.asks.retain(|_, a| a.body != body);
+        self.orders.retain(|_, o| o.body != body);
         // Whatever was on its screen wasn't acknowledged.
         self.shown.retain(|_, on| on != body);
     }
@@ -414,9 +426,16 @@ impl Mind {
             BodyEvent::ConfirmAnswer { request_id, yes } => {
                 self.answered(body, &request_id, yes, &mut out)
             }
-            BodyEvent::ActionResult { request_id, ok, .. } => {
-                self.acted(body, &request_id, ok, &mut out)
-            }
+            BodyEvent::ActionResult {
+                request_id,
+                ok,
+                detail,
+            } => match self.orders.remove(&request_id) {
+                Some(order) if order.body == body => {
+                    self.reported(order, ok, detail.as_deref(), &mut out)
+                }
+                _ => self.acted(body, &request_id, ok, &mut out),
+            },
             BodyEvent::BubbleClicked { id } => self.acknowledged(id.as_deref()),
             BodyEvent::QuietChanged { quiet } => self.device(body).quiet = quiet,
             BodyEvent::FullscreenChanged { fullscreen } => {
@@ -441,6 +460,8 @@ impl Mind {
         self.activities(&mut out);
         self.asks
             .retain(|_, a| now.as_second() - a.asked.as_second() < ASK_LASTS);
+        self.orders
+            .retain(|_, o| now.as_second() - o.asked.as_second() < ASK_LASTS);
         if now.as_second() - self.saved.as_second() >= SAVE_EVERY {
             self.save();
         }
@@ -454,12 +475,11 @@ impl Mind {
     fn reflex(&mut self, body: &str, kind: ReflexKind) {
         let now = self.now();
         match kind {
-            ReflexKind::Dragged => self.persona.appraise(Appraisal::Manhandled, now),
+            ReflexKind::Dragged => self.persona.dragged(now),
             ReflexKind::WavedHello => self.persona.appraise(Appraisal::Welcomed, now),
             ReflexKind::Dropped => {
                 // A rough drop makes him huff, through the usual filters.
-                let irritated = self.persona.mood(now).irritation > HUFF_ABOVE;
-                if irritated && self.device(body).performing.is_none() {
+                if self.persona.huffing(now) && self.device(body).performing.is_none() {
                     self.device(body).follow_up = Some("confused".into());
                     let wait = self.routine.brief();
                     self.schedule(body, wait);
@@ -1175,6 +1195,8 @@ impl Mind {
             return;
         };
         let (stimulus, event) = if worked {
+            let now = self.now();
+            self.persona.cheer(now);
             (Stimulus::CloseDone, Event::AppClosed)
         } else {
             let now = self.now();
@@ -1342,6 +1364,8 @@ impl Mind {
                 self.persona.appraise(Appraisal::Thanks, now.timestamp());
                 self.say(body, Event::Thanks, &[], reply, out);
             }
+            Command::Open(app) => self.order(body, false, app, age_seconds, out),
+            Command::Close(app) => self.order(body, true, app, age_seconds, out),
             Command::Unknown => {
                 let example = EXAMPLES[fastrand::usize(..EXAMPLES.len())];
                 self.say(
@@ -1352,6 +1376,60 @@ impl Mind {
                     out,
                 );
             }
+        }
+    }
+
+    /// Have the body open or close an app. A close is "confirm": the body puts
+    /// the question to the user before touching anything.
+    fn order(&mut self, body: &str, close: bool, app: String, age: u64, out: &mut Vec<Out>) {
+        if age > ORDER_STALE {
+            let text = "That reached me late. Say it again if you still want it.";
+            return out.push(plain(body, text.into(), Mood::Idle));
+        }
+        let now = self.now();
+        self.questions += 1;
+        let request_id = format!("order-{}-{}", now.as_second(), self.questions);
+        let action = if close {
+            Action::CloseApp { app: app.clone() }
+        } else {
+            Action::OpenApp { app: app.clone() }
+        };
+        let order = Order {
+            body: body.to_string(),
+            close,
+            app,
+            asked: now,
+        };
+        self.orders.insert(request_id.clone(), order);
+        out.push(Out {
+            to: body.to_string(),
+            command: BrainCommand::RunAction { request_id, action },
+        });
+    }
+
+    fn reported(&mut self, order: Order, worked: bool, detail: Option<&str>, out: &mut Vec<Out>) {
+        let Order {
+            body, close, app, ..
+        } = order;
+        let vars = [("app", app.as_str())];
+        let now = self.now();
+        if worked {
+            self.persona.cheer(now);
+        }
+        match (worked, detail) {
+            (true, _) if close => {
+                self.say(&body, Event::AppClosed, &vars, Delivery::default(), out)
+            }
+            (true, _) => {
+                let mood = self.persona.face(now);
+                out.push(plain(&body, format!("Opening {app}."), mood))
+            }
+            // Their own answer: nothing to tell them.
+            (false, Some("you said no")) => {}
+            (false, Some("it is still open") | None) => {
+                self.say(&body, Event::AppStillOpen, &vars, Delivery::default(), out)
+            }
+            (false, Some(why)) => out.push(plain(&body, sentence(why), Mood::Idle)),
         }
     }
 
@@ -1497,6 +1575,33 @@ fn sound_for(event: Event) -> SoundName {
         NoSuchReminder | NotUnderstood | AppStillOpen | BreakNudge | AppIdle | MuteUnknown => Hmm,
         QuietModeOn => Sleepy,
     }
+}
+
+/// A short matter-of-fact line, not from the quip bank.
+fn plain(body: &str, text: String, mood: Mood) -> Out {
+    Out {
+        to: body.to_string(),
+        command: BrainCommand::Say {
+            text,
+            mood,
+            sticky: false,
+            sound: None,
+            id: None,
+        },
+    }
+}
+
+/// "busy with another window" → "Busy with another window."
+fn sentence(text: &str) -> String {
+    let mut chars = text.chars();
+    let mut out: String = match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => return String::new(),
+    };
+    if !out.ends_with(['.', '!', '?']) {
+        out.push('.');
+    }
+    out
 }
 
 #[cfg(test)]

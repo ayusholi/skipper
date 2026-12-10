@@ -204,6 +204,12 @@ fn brain_commands() -> Vec<(&'static str, BrainCommand)> {
                 app: "org.gnome.Calculator".into(),
             }),
         ),
+        (
+            "run_action",
+            run(Action::CloseApp {
+                app: "brave".into(),
+            }),
+        ),
         ("set_quiet", SetQuiet { quiet: true }),
         (
             "mail",

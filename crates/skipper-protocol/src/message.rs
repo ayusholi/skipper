@@ -311,4 +311,8 @@ pub enum Action {
     OpenApp {
         app: String,
     },
+    /// Close an app by name. The body asks the user first, always.
+    CloseApp {
+        app: String,
+    },
 }

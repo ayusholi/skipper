@@ -87,6 +87,98 @@ pub fn desktop_entry(app: &str, data_dirs: &[PathBuf]) -> Option<String> {
         .then(|| id.to_string())
 }
 
+/// An installed app, as found by name.
+#[derive(Clone, Debug, PartialEq)]
+pub struct App {
+    pub id: String,
+    pub name: String,
+    /// `StartupWMClass`, if the entry gives one.
+    pub class: Option<String>,
+}
+
+/// The app the user means by `wanted`: its id, its name, or whole words of
+/// either ("brave" for "Brave Web Browser"). The closest fit wins.
+pub fn find_app(wanted: &str, data_dirs: &[PathBuf]) -> Option<App> {
+    let wanted = wanted.to_lowercase();
+    // "vs code" is how people say it; the entry says "Visual Studio Code".
+    let wanted = if wanted == "vs code" || wanted == "vscode" {
+        "visual studio code".to_string()
+    } else {
+        wanted
+    };
+    let words: Vec<&str> = wanted.split_whitespace().collect();
+    if words.is_empty() {
+        return None;
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut best: Option<((u8, usize, String), App)> = None;
+    for dir in data_dirs {
+        let Ok(files) = std::fs::read_dir(dir.join("applications")) else {
+            continue;
+        };
+        for path in files.flatten().map(|f| f.path()) {
+            let Some(id) = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.strip_suffix(".desktop"))
+            else {
+                continue;
+            };
+            // An earlier folder's entry replaces a later one's.
+            if !seen.insert(id.to_string()) || desktop_entry(id, data_dirs).is_none() {
+                continue;
+            }
+            let Some(app) = read_entry(id, &path) else {
+                continue;
+            };
+            let name = app.name.to_lowercase();
+            let id = id.to_lowercase();
+            let mut parts: Vec<&str> = name.split_whitespace().collect();
+            let rank = if id == wanted || name == wanted {
+                0
+            } else if id.rsplit(['.', '_']).next() == Some(wanted.as_str()) {
+                1
+            } else {
+                parts.extend(id.split(['.', '_', '-']));
+                if !words.iter().all(|w| parts.contains(w)) {
+                    continue;
+                }
+                2
+            };
+            let key = (rank, name.len(), id);
+            if best.as_ref().is_none_or(|(held, _)| key < *held) {
+                best = Some((key, app));
+            }
+        }
+    }
+    best.map(|(_, app)| app)
+}
+
+/// None for entries that aren't shown in the app grid.
+fn read_entry(id: &str, path: &std::path::Path) -> Option<App> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let (mut name, mut class) = (None, None);
+    let main = text
+        .lines()
+        .map(str::trim)
+        .skip_while(|l| *l != "[Desktop Entry]")
+        .skip(1)
+        .take_while(|l| !l.starts_with('['));
+    for line in main {
+        match line.split_once('=') {
+            Some(("Name", v)) => name = Some(v.to_string()),
+            Some(("StartupWMClass", v)) => class = Some(v.to_string()),
+            Some(("NoDisplay" | "Hidden", "true")) => return None,
+            _ => {}
+        }
+    }
+    Some(App {
+        id: id.to_string(),
+        name: name?,
+        class,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,6 +209,42 @@ mod tests {
             assert!(!safe_url(bad), "{bad:?}");
         }
         assert!(!safe_url(&format!("https://{}", "a".repeat(3000))));
+    }
+
+    #[test]
+    fn apps_are_found_by_the_name_people_use() {
+        let dir = std::env::temp_dir().join(format!("skipper-find-{}", std::process::id()));
+        let apps = dir.join("applications");
+        std::fs::create_dir_all(&apps).unwrap();
+        let entry = |id: &str, body: &str| {
+            let text = format!("[Desktop Entry]\n{body}\n[Desktop Action new]\nName=New Window\n");
+            std::fs::write(apps.join(format!("{id}.desktop")), text).unwrap();
+        };
+        entry(
+            "brave_brave",
+            "Name=Brave Web Browser\nStartupWMClass=brave-browser",
+        );
+        entry("org.gnome.Terminal", "Name=Terminal");
+        entry("code_code", "Name=Visual Studio Code\nStartupWMClass=Code");
+        entry(
+            "code_code-url-handler",
+            "Name=Visual Studio Code - URL Handler\nNoDisplay=true",
+        );
+        let dirs = [dir.clone()];
+        let id = |name| find_app(name, &dirs).map(|a| a.id);
+        assert_eq!(id("brave").as_deref(), Some("brave_brave"));
+        assert_eq!(id("terminal").as_deref(), Some("org.gnome.Terminal"));
+        assert_eq!(id("code").as_deref(), Some("code_code"));
+        assert_eq!(id("visual studio code").as_deref(), Some("code_code"));
+        assert_eq!(id("vs code").as_deref(), Some("code_code"));
+        assert_eq!(
+            id("org.gnome.Terminal").as_deref(),
+            Some("org.gnome.Terminal")
+        );
+        for missing in ["chrome", "new window", "url handler", "bra", ""] {
+            assert_eq!(id(missing), None, "{missing:?}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

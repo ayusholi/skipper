@@ -10,12 +10,33 @@ use winit::platform::x11::WindowType;
 
 use crate::render::input::{self, Field};
 use crate::window::Overlay;
-use crate::window::geometry::{figure_rect, place_bubble};
+use crate::window::geometry::{Rect, figure_rect, place_bubble};
+use crate::window::x11::X11;
 
-use super::{App, Error, robot_area};
+use super::{App, Error, Robot, robot_area};
 
 /// Focus can flicker while the window is settling; ignore a loss this early.
 const SETTLE: Duration = Duration::from_millis(200);
+
+/// Where a box of `size` goes next to the robot.
+fn beside(x11: &X11, robot: &Robot, size: (i32, i32)) -> (i32, i32) {
+    let scale = robot.overlay.window.scale_factor() as f32;
+    // `at` rather than the window's position, which lags behind a drag.
+    let window = robot.overlay.window.inner_size();
+    let window = Rect::new(
+        robot.at.0,
+        robot.at.1,
+        window.width as i32,
+        window.height as i32,
+    );
+    let at = place_bubble(
+        figure_rect(window, scale),
+        size,
+        robot_area(x11, robot),
+        None,
+    );
+    (at.x, at.y)
+}
 
 pub(super) struct InputBox {
     pub(super) overlay: Overlay,
@@ -45,12 +66,7 @@ impl App {
         let previous = x11.active_window();
         let scale = robot.overlay.window.scale_factor() as f32;
         let (w, h) = input::size(scale);
-        let at = place_bubble(
-            figure_rect(robot.overlay.rect(), scale),
-            (w as i32, h as i32),
-            robot_area(x11, robot),
-            None,
-        );
+        let at = beside(x11, robot, (w as i32, h as i32));
         let mut overlay = Overlay::create_typing(
             event_loop,
             x11,
@@ -60,7 +76,7 @@ impl App {
         )?;
         let field = Field::default();
         input::draw(&mut overlay.pixmap, text, &field, scale);
-        overlay.show(at.x, at.y);
+        overlay.show(at.0, at.1);
         self.input = Some(InputBox {
             overlay,
             field,
@@ -69,6 +85,16 @@ impl App {
             previous,
         });
         Ok(())
+    }
+
+    /// Keep the box next to the robot while it's dragged.
+    pub(super) fn follow_input(&self) {
+        let (Some(x11), Some(robot), Some(input)) = (&self.x11, &self.robot, &self.input) else {
+            return;
+        };
+        let size = input.overlay.window.inner_size();
+        let (x, y) = beside(x11, robot, (size.width as i32, size.height as i32));
+        input.overlay.move_to(x, y);
     }
 
     /// Close the box; `give_back` returns the keyboard to whoever had it.

@@ -26,12 +26,21 @@ pub use config::Config;
 
 use appraisal::Appraisal;
 use mood::{Levels, Mood};
-use writer::{IRRITATED, LineRequest, LineWriter, PROUD, QuipWriter};
+use writer::{IRRITATED, LineRequest, LineWriter, QuipWriter};
 
 /// Smaller than any real difference between scores.
 const TIE_BREAK: f32 = 0.001;
 const CONCERNED: f32 = 0.45;
 const DRAINED: f32 = 0.15;
+
+/// Picked up this often within `ROUGH_WINDOW` seconds is being tossed about.
+const ROUGH_DRAGS: usize = 4;
+const ROUGH_WINDOW: i64 = 60;
+/// Seconds he wears a cross face, whatever caused it. Never saved: a restart
+/// finds him friendly. The irritation itself fades slowly and only sharpens words.
+const HUFF: i64 = 10;
+/// Seconds he smiles after something is done. The rest of the time it's the smirk.
+const CHEER: i64 = 10;
 
 /// How freely an action may be taken.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +66,10 @@ pub struct Persona {
     writer: Box<dyn LineWriter>,
     /// When each kind of behaviour last happened, for its cooldown.
     last: HashMap<Behaviour, Timestamp>,
+    /// When he was picked up lately.
+    drags: Vec<Timestamp>,
+    huff_until: Option<Timestamp>,
+    cheer_until: Option<Timestamp>,
     rng: fastrand::Rng,
 }
 
@@ -68,6 +81,9 @@ impl Persona {
             appraisals: appraisal::Table::builtin(),
             writer: Box::new(QuipWriter::new(bank::Bank::builtin(), seed)),
             last: HashMap::new(),
+            drags: Vec::new(),
+            huff_until: None,
+            cheer_until: None,
             rng: fastrand::Rng::with_seed(seed),
         }
     }
@@ -84,7 +100,38 @@ impl Persona {
     pub fn appraise(&mut self, what: Appraisal, now: Timestamp) {
         if let Some(change) = self.appraisals.get(what) {
             self.mood.shift(change, now);
+            if change.irritation > 0.0 && self.mood.at(now).irritation >= IRRITATED {
+                self.huff(now);
+            }
+            // A hello is welcome, but nothing got done.
+            if change.pride > 0.0 && what != Appraisal::Welcomed {
+                self.cheer(now);
+            }
         }
+    }
+
+    /// He's been picked up. Once is nothing; again and again earns a short huff.
+    pub fn dragged(&mut self, now: Timestamp) {
+        self.drags
+            .retain(|t| now.as_second() - t.as_second() < ROUGH_WINDOW);
+        self.drags.push(now);
+        if self.drags.len() >= ROUGH_DRAGS {
+            self.huff(now);
+            self.drags.clear();
+        }
+    }
+
+    fn huff(&mut self, now: Timestamp) {
+        self.huff_until = Timestamp::from_second(now.as_second() + HUFF).ok();
+    }
+
+    /// Something just got done.
+    pub fn cheer(&mut self, now: Timestamp) {
+        self.cheer_until = Timestamp::from_second(now.as_second() + CHEER).ok();
+    }
+
+    pub fn huffing(&self, now: Timestamp) -> bool {
+        self.huff_until.is_some_and(|until| now < until)
     }
 
     /// Every behaviour open to this event and what it scores.
@@ -150,9 +197,9 @@ impl Persona {
         let m = self.mood.at(now);
         if m.concern >= CONCERNED {
             Face::Alert
-        } else if m.irritation >= IRRITATED {
+        } else if self.huffing(now) {
             Face::Annoyed
-        } else if m.pride >= PROUD {
+        } else if self.cheer_until.is_some_and(|until| now < until) {
             Face::Pleased
         } else if m.energy < DRAINED {
             Face::Sleeping

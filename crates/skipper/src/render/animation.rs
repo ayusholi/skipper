@@ -152,6 +152,8 @@ pub enum Expression {
     Embarrassed,
     /// Wide round eyes under raised brows, round "o" mouth.
     Surprised,
+    /// Something is playing: bars bouncing in a set loop.
+    Music,
 }
 
 impl Expression {
@@ -190,13 +192,14 @@ impl Expression {
             "laughing" => Expression::Laughing,
             "embarrassed" => Expression::Embarrassed,
             "surprised" => Expression::Surprised,
+            "music" => Expression::Music,
             _ => return None,
         })
     }
 
     /// Every expression (used by tests and the contact sheet).
     #[cfg(test)]
-    pub const ALL: [Expression; 21] = [
+    pub const ALL: [Expression; 22] = [
         Expression::Idle,
         Expression::Alert,
         Expression::Pleased,
@@ -218,6 +221,7 @@ impl Expression {
         Expression::Laughing,
         Expression::Embarrassed,
         Expression::Surprised,
+        Expression::Music,
     ];
 }
 
@@ -285,6 +289,11 @@ const FLICKER_GAP_MS: std::ops::RangeInclusive<u64> = 1100..=1700;
 const FLICKER_MS: u64 = 60;
 /// A dropped bolt takes this long to fall, bounce and fade.
 const BOLT_MS: u64 = 1200;
+/// Dancing: the bars step this often, and the head goes there and back in `SWAY_S`.
+const BAR_STEP: Duration = Duration::from_millis(150);
+pub const BAR_FRAMES: u8 = 8;
+const SWAY_S: f32 = 1.2;
+const SWAY_DEG: f32 = 8.0;
 /// The thruster flame swaps frames this often.
 const THRUSTER_STEP_MS: u128 = 80;
 
@@ -306,6 +315,8 @@ pub struct Animator {
     bolt: Option<Instant>,
     /// In the air: the thruster burns.
     flying: bool,
+    /// Something is playing and he's free to enjoy it.
+    dancing: bool,
     /// A timed reaction: expression, start, end.
     reaction: Option<(Expression, Instant, Instant)>,
     /// The lasting mood underneath talking and reactions, and when it was set.
@@ -377,6 +388,7 @@ impl Animator {
             spark: None,
             bolt: None,
             flying: false,
+            dancing: false,
             reaction: None,
             mood: (Expression::Idle, start),
             activity: None,
@@ -416,7 +428,12 @@ impl Animator {
                 (Expression::Talking, flap)
             }
             (_, Some((e, _, _))) => (e, 0.0),
-            _ => (self.activity.unwrap_or(self.mood.0), 0.0),
+            _ => {
+                // Music only takes the place of the everyday smirk.
+                let free = self.dancing && self.mood.0 == Expression::Idle;
+                let rest = if free { Expression::Music } else { self.mood.0 };
+                (self.activity.unwrap_or(rest), 0.0)
+            }
         };
         let crackle = self.crackle(now);
         let bolt = self.bolt_progress(now);
@@ -458,6 +475,10 @@ impl Animator {
             let since = now.saturating_duration_since(self.changed);
             frame = (since.as_millis() / FRAME_STEP.as_millis() % (MAX_FRAME as u128 + 1)) as u8;
         }
+        if expression == Expression::Music {
+            let since = now.saturating_duration_since(self.start);
+            frame = (since.as_millis() / BAR_STEP.as_millis() % BAR_FRAMES as u128) as u8;
+        }
         let look = self
             .gaze
             .filter(|&(_, until)| now < until)
@@ -472,6 +493,10 @@ impl Animator {
                     Body::NEUTRAL
                 }
             }
+            None if expression == Expression::Music => Body {
+                head_tilt: SWAY_DEG * (std::f32::consts::TAU * t / SWAY_S).sin(),
+                ..Body::NEUTRAL
+            },
             None => Body::NEUTRAL,
         };
         Pose {
@@ -655,6 +680,11 @@ impl Animator {
         self.flying = on;
     }
 
+    /// Start or stop dancing.
+    pub fn set_dancing(&mut self, on: bool) {
+        self.dancing = on;
+    }
+
     /// Stop talking immediately.
     pub fn hush(&mut self) {
         self.talking = None;
@@ -826,6 +856,49 @@ mod tests {
         assert_eq!(Expression::from_name("nonsense"), None);
     }
     use crate::render::arm::{Move, PRESS_HIT, Side};
+
+    #[test]
+    fn music_puts_bars_on_the_screen_and_sways_the_head_both_ways() {
+        let t0 = Instant::now();
+        let mut a = Animator::new(t0, 1);
+        a.set_dancing(true);
+        let poses: Vec<Pose> = (0..40)
+            .map(|i| a.pose(t0 + Duration::from_millis(i * 100)))
+            .collect();
+        assert!(poses.iter().all(|p| p.expression == Expression::Music));
+        let tilts: Vec<f32> = poses.iter().map(|p| p.body.head_tilt).collect();
+        assert!(tilts.iter().any(|t| *t > 4.0) && tilts.iter().any(|t| *t < -4.0));
+        assert!(poses.iter().any(|p| p.frame != poses[0].frame));
+        let later = t0 + Duration::from_secs(5);
+        a.set_dancing(false);
+        let p = a.pose(later);
+        assert_eq!((p.expression, p.body), (Expression::Idle, Body::NEUTRAL));
+    }
+
+    #[test]
+    fn anything_that_matters_more_than_music_wins() {
+        let t0 = Instant::now();
+        let mut a = Animator::new(t0, 1);
+        a.set_dancing(true);
+        for mood in Expression::MOODS {
+            if mood != Expression::Idle {
+                a.set_mood(t0, mood);
+                assert_eq!(a.pose(t0).expression, mood);
+                assert_eq!(a.pose(t0).body.head_tilt, 0.0);
+            }
+        }
+        a.set_mood(t0, Expression::Idle);
+        a.talk(t0, Duration::from_secs(1));
+        assert_eq!(a.pose(t0).expression, Expression::Talking);
+        let after = t0 + Duration::from_secs(2);
+        a.react(after, Expression::BatteryLow, Duration::from_secs(1));
+        assert_eq!(a.pose(after).expression, Expression::BatteryLow);
+        a.set_activity_face(Some(Expression::Sad));
+        assert_eq!(
+            a.pose(after + Duration::from_secs(2)).expression,
+            Expression::Sad
+        );
+    }
 
     #[test]
     fn jolt_is_clamped() {
