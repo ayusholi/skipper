@@ -1141,7 +1141,6 @@ fn seed() -> u64 {
         .map_or(0, |d| d.as_nanos() as u64)
 }
 
-/// The face to hold when nothing momentary is going on.
 /// The thruster burns whenever any flight is on (an activity's, a reflex's, a visit or a
 /// trip) and he is on show.
 fn thruster_on(activity: bool, reflex: bool, visit: bool, trip: bool, hidden: bool) -> bool {
