@@ -114,13 +114,23 @@ impl Flight {
             (self.home.0 as f32, self.home.1 as f32),
             (self.target.0 as f32, self.target.1 as f32),
         );
-        let lift = ((b.0 - a.0).hypot(b.1 - a.1) * 0.25).min(MAX_LIFT);
+        let lift = arc_lift(self.home, self.target);
         let control = ((a.0 + b.0) / 2.0, a.1.min(b.1) - lift);
         let u = 1.0 - t;
         let curve =
             |a: f32, c: f32, b: f32| (u * u * a + 2.0 * u * t * c + t * t * b).round() as i32;
         (curve(a.0, control.0, b.0), curve(a.1, control.1, b.1))
     }
+}
+
+/// How far the control point of the arc between two points sits above the higher end.
+fn arc_lift(a: (i32, i32), b: (i32, i32)) -> f32 {
+    (((b.0 - a.0) as f32).hypot((b.1 - a.1) as f32) * 0.25).min(MAX_LIFT)
+}
+
+/// How far above the higher end the arc between two points peaks (physical px, rounded up).
+pub fn arc_peak(a: (i32, i32), b: (i32, i32)) -> i32 {
+    (arc_lift(a, b) / 2.0).ceil() as i32
 }
 
 /// Slow, fast, slow.

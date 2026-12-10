@@ -3,6 +3,7 @@
 
 use skipper_protocol::Place;
 
+use crate::window::flight::arc_peak;
 use crate::window::geometry::Rect;
 
 /// Random candidates tried before giving up.
@@ -222,6 +223,13 @@ fn via_zone(from: (i32, i32), to: (i32, i32), stage: &Stage) -> Vec<(i32, i32)> 
     via
 }
 
+/// The box a flight leg sweeps: both windows, and the arc's bulge above them.
+fn leg_box(stage: &Stage, a: (i32, i32), b: (i32, i32)) -> Rect {
+    let u = stage.rect_at(a).union(&stage.rect_at(b));
+    let peak = arc_peak(a, b);
+    Rect::new(u.x, u.y - peak, u.w, u.h + peak)
+}
+
 /// The waypoints, and whether a way round was needed but not found. Starting on the zone
 /// (a back-out, or only his transparent margin) the first leg isn't judged, since its box
 /// holds his own window; no way found then is not a failure to report.
@@ -230,7 +238,11 @@ fn round_zone(from: (i32, i32), to: (i32, i32), stage: &Stage) -> (Vec<(i32, i32
     let Some(zone) = stage.zone else {
         return none;
     };
-    if !zone.intersects(&stage.rect_at(from).union(&stage.rect_at(to))) {
+    // Really covered (his centre is under the window): straight out, whichever way is shortest.
+    if zone.contains_point(stage.rect_at(from).centre()) {
+        return none;
+    }
+    if !zone.intersects(&leg_box(stage, from, to)) {
         return none;
     }
     let Some(area) = monitor_of(stage.areas, stage.rect_at(from).centre()) else {
@@ -261,7 +273,7 @@ fn round_zone(from: (i32, i32), to: (i32, i32), stage: &Stage) -> (Vec<(i32, i32
     let clear = |via: &Vec<(i32, i32)>| {
         let mut at = from;
         via.iter().chain([&to]).enumerate().all(|(i, &next)| {
-            let hit = zone.intersects(&stage.rect_at(at).union(&stage.rect_at(next)));
+            let hit = zone.intersects(&leg_box(stage, at, next));
             at = next;
             !hit || (i == 0 && on_zone)
         }) && via.iter().all(|&p| {
@@ -584,6 +596,35 @@ mod tests {
         let mut at = via[0];
         for &next in via[1..].iter().chain([&to]) {
             assert!(!zone.intersects(&st.rect_at(at).union(&st.rect_at(next))));
+            at = next;
+        }
+    }
+
+    #[test]
+    fn covered_back_out_goes_straight() {
+        let areas = [SCREEN];
+        let zone = Rect::new(1000, 400, 600, 500);
+        let st = stage(&areas, Some(zone));
+        // His centre (1180, 570) is inside the zone; the nearest edge is the left one.
+        let from = (1100, 500);
+        assert!(zone.contains_point(st.rect_at(from).centre()));
+        let (via, failed) = round_zone(from, (800, 500), &st);
+        assert!(via.is_empty() && !failed, "{via:?}");
+    }
+
+    #[test]
+    fn arc_peak_counts_against_the_zone() {
+        let areas = [SCREEN];
+        let zone = Rect::new(800, 300, 400, 200);
+        let st = stage(&areas, Some(zone));
+        // The straight box passes just under the zone, but the arc bulges up into it.
+        let (from, to) = ((100, 520), (1300, 520));
+        assert!(!zone.intersects(&st.rect_at(from).union(&st.rect_at(to))));
+        let (via, _) = round_zone(from, to, &st);
+        assert!(!via.is_empty(), "the arc would clip the zone");
+        let mut at = from;
+        for &next in via.iter().chain([&to]) {
+            assert!(!zone.intersects(&leg_box(&st, at, next)), "{at:?} {next:?}");
             at = next;
         }
     }
