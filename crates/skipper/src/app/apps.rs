@@ -47,11 +47,14 @@ pub(super) struct Trip {
 /// A window that has been asked to close.
 pub(super) struct Closing {
     window: u32,
+    app: String,
     name: String,
     give_up: Instant,
     next_check: Instant,
     /// Whether it closed, once known and until it has been dealt with.
     outcome: Option<bool>,
+    /// The app still has another window.
+    more: bool,
 }
 
 impl App {
@@ -187,10 +190,12 @@ impl App {
         let now = Instant::now();
         self.closing = Some(Closing {
             window: trip.offer.window,
+            app: trip.offer.app.clone(),
             name: trip.offer.name.clone(),
             give_up: now + CLOSE_WAIT,
             next_check: now + CLOSE_CHECK,
             outcome: None,
+            more: false,
         });
     }
 
@@ -211,9 +216,13 @@ impl App {
                 closing.outcome = Some(false);
             }
             if let Some(closed) = closing.outcome {
-                self.brain.closed(closed);
+                let (app, window) = (closing.app.clone(), closing.window);
+                let more = closed && self.more_windows(&app, window);
+                self.brain.closed(closed, more);
+                self.closing.as_mut()?.more = more;
             }
         }
+        let closing = self.closing.as_ref()?;
         let next = closing.next_check;
         if let Some(closed) = closing.outcome {
             // The brain has the words. Without it, say it plainly once home.
@@ -222,7 +231,9 @@ impl App {
                 return None;
             }
             if self.trip.is_none() && !self.hidden {
-                let (line, sound) = if closed {
+                let (line, sound) = if closed && closing.more {
+                    (lines::one_closed(&closing.name), Sound::Trill)
+                } else if closed {
                     (lines::closed(&closing.name), Sound::Trill)
                 } else {
                     (lines::still_open(&closing.name), Sound::Hmm)

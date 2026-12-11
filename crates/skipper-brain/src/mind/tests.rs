@@ -1291,6 +1291,22 @@ fn saying_no_to_a_close_ends_it_quietly() {
     assert!(result(&mut r, id, false, Some("you said no")).is_empty());
 }
 
+#[test]
+fn one_window_of_several_is_not_called_the_whole_app() {
+    let line = "One window closed. brave is still open.";
+    let mut r = rig(10, 0);
+    let (id, _) = order(&r.typed("close brave"));
+    assert_eq!(result(&mut r, id, true, Some(MORE_WINDOWS)), [line]);
+    // The same after a close he offered himself.
+    let id = confirm(&r.send(app_idle())).expect("a question");
+    r.send(BodyEvent::ConfirmAnswer {
+        request_id: id.clone(),
+        yes: true,
+    });
+    let said = result(&mut r, id, true, Some(MORE_WINDOWS));
+    assert_eq!(said, ["One window closed. Gimp is still open."]);
+}
+
 /// However irritated he is underneath, the face doesn't stay cross.
 #[test]
 fn an_annoyed_face_never_lasts() {

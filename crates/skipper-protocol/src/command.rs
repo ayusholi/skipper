@@ -109,11 +109,15 @@ const MAX_NAME: usize = 3;
 
 fn app_name(words: &[&str]) -> Option<String> {
     let words = words.strip_prefix(&["the"]).unwrap_or(words);
+    let words = match words.split_last() {
+        Some((last, rest)) if last.trim_end_matches(['.', '!']) == "please" => rest,
+        _ => words,
+    };
     if words.len() > MAX_NAME {
         return None;
     }
     let name = words.join(" ");
-    let name = name.trim_end_matches(['.', '!']);
+    let name = name.trim_end_matches([',', '.', '!']);
     (!name.is_empty()).then(|| name.to_string())
 }
 
@@ -380,6 +384,9 @@ mod tests {
             ("launch the terminal.", open("terminal")),
             ("close chrome", close("chrome")),
             ("Quit Firefox!", close("firefox")),
+            ("close firefox please", close("firefox")),
+            ("open vs code, please.", open("vs code")),
+            ("open visual studio code please", open("visual studio code")),
         ] {
             assert_eq!(parse(text), want, "{text}");
         }
@@ -387,6 +394,7 @@ mod tests {
             "open",
             "close",
             "close the",
+            "close please",
             "open the pod bay doors for me",
         ] {
             assert_eq!(parse(bad), Command::Unknown, "{bad}");

@@ -10,7 +10,7 @@ use jiff::{Timestamp, ZonedDateTime};
 use rusqlite::Connection;
 use skipper_protocol::command::{self, Command, EXAMPLES, short_duration};
 use skipper_protocol::{
-    Action, BodyEvent, BrainCommand, Mood, Outcome, ReflexKind, SoundName, Work,
+    Action, BodyEvent, BrainCommand, MORE_WINDOWS, Mood, Outcome, ReflexKind, SoundName, Work,
 };
 use tracing::{debug, info, warn};
 
@@ -434,7 +434,7 @@ impl Mind {
                 Some(order) if order.body == body => {
                     self.reported(order, ok, detail.as_deref(), &mut out)
                 }
-                _ => self.acted(body, &request_id, ok, &mut out),
+                _ => self.acted(body, &request_id, ok, detail.as_deref(), &mut out),
             },
             BodyEvent::BubbleClicked { id } => self.acknowledged(id.as_deref()),
             BodyEvent::QuietChanged { quiet } => self.device(body).quiet = quiet,
@@ -1190,7 +1190,14 @@ impl Mind {
         }
     }
 
-    fn acted(&mut self, body: &str, request_id: &str, worked: bool, out: &mut Vec<Out>) {
+    fn acted(
+        &mut self,
+        body: &str,
+        request_id: &str,
+        worked: bool,
+        detail: Option<&str>,
+        out: &mut Vec<Out>,
+    ) {
         let Some(ask) = self.asks.remove(request_id).filter(|a| a.approved) else {
             return;
         };
@@ -1205,7 +1212,12 @@ impl Mind {
         };
         let what = if worked { "close_done" } else { "close_failed" };
         let label = format!("{what}({})", ask.app);
-        if self.react(body, stimulus, &label, what) == Behaviour::Quip {
+        let spoke = self.react(body, stimulus, &label, what) == Behaviour::Quip;
+        // Said even when he'd keep quiet otherwise: silence reads as "all closed".
+        if worked && detail == Some(MORE_WINDOWS) {
+            let mood = self.persona.face(self.now());
+            out.push(plain(body, one_window(&ask.app), mood));
+        } else if spoke {
             self.say(body, event, &[("app", &ask.app)], Delivery::default(), out);
         }
     }
@@ -1417,6 +1429,10 @@ impl Mind {
             self.persona.cheer(now);
         }
         match (worked, detail) {
+            (true, Some(MORE_WINDOWS)) => {
+                let mood = self.persona.face(now);
+                out.push(plain(&body, one_window(&app), mood))
+            }
             (true, _) if close => {
                 self.say(&body, Event::AppClosed, &vars, Delivery::default(), out)
             }
@@ -1575,6 +1591,10 @@ fn sound_for(event: Event) -> SoundName {
         NoSuchReminder | NotUnderstood | AppStillOpen | BreakNudge | AppIdle | MuteUnknown => Hmm,
         QuietModeOn => Sleepy,
     }
+}
+
+fn one_window(app: &str) -> String {
+    format!("One window closed. {app} is still open.")
 }
 
 /// A short matter-of-fact line, not from the quip bank.

@@ -3,12 +3,14 @@
 
 use std::time::Duration;
 
-use zbus::blocking::Connection;
+use zbus::blocking::connection::{Builder, Connection};
 use zbus::blocking::fdo::DBusProxy;
 use zbus::zvariant::OwnedValue;
 
 const EVERY: Duration = Duration::from_secs(2);
 const PLAYERS: &str = "org.mpris.MediaPlayer2.";
+/// A player that hasn't answered by now is taken to be hung.
+const PATIENCE: Duration = Duration::from_secs(5);
 
 /// Calls `changed` when playing starts or stops, until it returns false.
 pub fn spawn(changed: impl Fn(bool) -> bool + Send + 'static) {
@@ -25,7 +27,7 @@ pub fn spawn(changed: impl Fn(bool) -> bool + Send + 'static) {
 }
 
 fn watch(changed: &impl Fn(bool) -> bool) -> zbus::Result<()> {
-    let bus = Connection::session()?;
+    let bus = connect()?;
     let names = DBusProxy::new(&bus)?;
     let mut was = false;
     let mut told = false;
@@ -57,6 +59,10 @@ fn watch(changed: &impl Fn(bool) -> bool) -> zbus::Result<()> {
     }
 }
 
+fn connect() -> zbus::Result<Connection> {
+    Builder::session()?.method_timeout(PATIENCE).build()
+}
+
 fn status(bus: &Connection, player: &str) -> zbus::Result<String> {
     let reply = bus.call_method(
         Some(player),
@@ -72,6 +78,20 @@ fn status(bus: &Connection, player: &str) -> zbus::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Needs a session bus: `cargo test -p skipper -- --ignored a_hung_player`.
+    #[test]
+    #[ignore]
+    fn a_hung_player_is_given_up_on() {
+        // Holds the name and never answers.
+        let hung = Connection::session().unwrap();
+        let name = format!("{PLAYERS}skippertest{}", std::process::id());
+        hung.request_name(name.as_str()).unwrap();
+        let bus = connect().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tx.send(status(&bus, &name).is_err()));
+        assert_eq!(rx.recv_timeout(PATIENCE * 2), Ok(true));
+    }
 
     /// Needs a session bus: `cargo test -p skipper -- --ignored what_is_playing --nocapture`.
     #[test]

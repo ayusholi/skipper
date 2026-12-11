@@ -236,7 +236,10 @@ impl App {
     }
 
     fn do_reflex(&mut self, now: Instant, reflex: Reflex) {
-        log!("reflex: {reflex:?}");
+        // Track is every pointer move: logging it rotates everything else away.
+        if !matches!(reflex, Reflex::Track { .. }) {
+            log!("reflex: {reflex:?}");
+        }
         if interrupts(reflex) {
             self.stop_activity(Outcome::Interrupted);
         }

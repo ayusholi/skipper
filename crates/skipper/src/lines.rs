@@ -17,6 +17,10 @@ pub fn closed(app: &str) -> String {
     format!("{app} closed.")
 }
 
+pub fn one_closed(app: &str) -> String {
+    format!("One window closed. {app} is still open.")
+}
+
 pub fn still_open(app: &str) -> String {
     format!("{app} is still open. Have a look.")
 }

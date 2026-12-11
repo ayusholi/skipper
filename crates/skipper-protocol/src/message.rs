@@ -8,6 +8,8 @@ pub const PROTOCOL_VERSION: u32 = 6;
 pub const TOKEN_SERVICE: &str = "skipper";
 pub const TOKEN_USER: &str = "brain-token";
 pub const TOKEN_ENV: &str = "SKIPPER_TOKEN";
+/// `ActionResult` detail of a close that worked but left the app with another window.
+pub const MORE_WINDOWS: &str = "one window of it is still open";
 
 /// One message as it travels. The receiver decides what to do about another version.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

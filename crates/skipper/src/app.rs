@@ -544,7 +544,8 @@ impl App {
                 m.entered = true;
                 hover(m, menu::hit_test(position.y / scale));
             }
-            WindowEvent::CursorLeft { .. } | WindowEvent::Focused(false) => self.menu = None,
+            // Not on Focused(false): he never has focus, and XWayland says so as the menu maps.
+            WindowEvent::CursorLeft { .. } => self.menu = None,
             WindowEvent::MouseInput {
                 button: MouseButton::Left,
                 state: ElementState::Released,

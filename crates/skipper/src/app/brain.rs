@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use skipper_protocol::{Action, BodyEvent, BrainCommand, Mood, Outcome, SoundName};
+use skipper_protocol::{Action, BodyEvent, BrainCommand, MORE_WINDOWS, Mood, Outcome, SoundName};
 use winit::event::MouseButton;
 use winit::event_loop::ActiveEventLoop;
 
@@ -127,9 +127,13 @@ impl Brain {
     }
 
     /// The window we were closing for the brain has closed, or hasn't.
-    pub(super) fn closed(&mut self, ok: bool) {
+    pub(super) fn closed(&mut self, ok: bool, more: bool) {
         if let Some(request_id) = self.closing_for.take() {
-            self.result(request_id, ok, (!ok).then_some("it is still open"));
+            let detail = match ok {
+                false => Some("it is still open"),
+                true => more.then_some(MORE_WINDOWS),
+            };
+            self.result(request_id, ok, detail);
         }
     }
 
@@ -766,6 +770,13 @@ impl App {
         }
     }
 
+    /// Whether `app` has a window besides `closed`. A failed look counts as no.
+    pub(super) fn more_windows(&self, app: &str, closed: u32) -> bool {
+        Reader::open(self.config.never_flag.clone())
+            .and_then(|r| r.scan())
+            .is_ok_and(|scan| another_window(&scan.windows, app, closed))
+    }
+
     /// The window, if it's one that may be closed at all.
     fn closable(&self, window: u32) -> Result<Offer, &'static str> {
         let scan = Reader::open(self.config.never_flag.clone())
@@ -777,7 +788,7 @@ impl App {
             .find(|w| w.id == window)
             .ok_or("there is no such window")?;
         if let Some(why) = found.ignored {
-            return Err(why);
+            return Err(refusal(why));
         }
         if !found.closable {
             return Err("it doesn't take close requests");
@@ -794,11 +805,16 @@ impl App {
     }
 
     fn begin_close(&mut self, request_id: String, offer: Offer) {
+        let (app, window) = (offer.app.clone(), offer.window);
         match self.start_close(offer) {
             Start::Flying => self.brain.closing_for = Some(request_id),
             Start::AlreadyGone => {
-                self.brain
-                    .result(request_id, true, Some("it was already closed"))
+                let detail = if self.more_windows(&app, window) {
+                    MORE_WINDOWS
+                } else {
+                    "it was already closed"
+                };
+                self.brain.result(request_id, true, Some(detail))
             }
             Start::Failed(why) => self.brain.result(request_id, false, Some(why)),
         }
@@ -819,7 +835,27 @@ fn window_of(windows: &[AppWindow], wanted: &str, app: Option<&open::App>) -> Op
             .iter()
             .any(|n| *n == class || n == short || *n == w.instance.to_lowercase())
     };
-    windows.iter().rev().find(ours).map(|w| w.id)
+    let newest = || windows.iter().rev().filter(ours);
+    newest()
+        .find(|w| w.ignored.is_none() && w.closable)
+        .or_else(|| newest().next())
+        .map(|w| w.id)
+}
+
+fn another_window(windows: &[AppWindow], app: &str, closed: u32) -> bool {
+    windows
+        .iter()
+        .any(|w| w.id != closed && w.ignored.is_none() && w.app() == app)
+}
+
+/// The reason a window is left alone, as something to say.
+fn refusal(label: &str) -> &'static str {
+    match label {
+        "Skipper itself" => "that's me. I'm not closing myself",
+        "desktop" => "that's part of the desktop. It stays",
+        "never_flag" => "that one is on your leave-alone list",
+        _ => "that isn't a window I can close",
+    }
 }
 
 fn expression(mood: Mood) -> Expression {
@@ -911,5 +947,44 @@ mod window_tests {
         assert_eq!(window_of(&windows, "brave", Some(&brave)), Some(1));
         assert_eq!(window_of(&windows, "calculator", None), Some(2));
         assert_eq!(window_of(&windows, "firefox", None), None);
+    }
+
+    fn window(id: u32, ignored: Option<&'static str>) -> AppWindow {
+        AppWindow {
+            id,
+            class: "Gimp".into(),
+            ignored,
+            closable: true,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_popup_does_not_stand_in_for_the_app() {
+        let popup = window(2, Some("not a main window"));
+        let windows = [window(1, None), popup.clone()];
+        assert_eq!(window_of(&windows, "gimp", None), Some(1));
+        // Nothing better: pick it, so the refusal can say why.
+        assert_eq!(window_of(&[popup], "gimp", None), Some(2));
+    }
+
+    #[test]
+    fn closing_one_window_of_several_leaves_the_app_open() {
+        let windows = [window(1, None), window(2, None)];
+        assert!(another_window(&windows, "gimp", 2));
+        assert!(!another_window(&windows[1..], "gimp", 2));
+        let popup = [window(3, Some("not a main window"))];
+        assert!(!another_window(&popup, "gimp", 2));
+    }
+
+    #[test]
+    fn a_refusal_is_a_sentence_not_a_label() {
+        assert_eq!(
+            refusal("never_flag"),
+            "that one is on your leave-alone list"
+        );
+        for label in ["Skipper itself", "desktop", "not a main window"] {
+            assert_ne!(refusal(label), label);
+        }
     }
 }
