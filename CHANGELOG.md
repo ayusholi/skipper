@@ -2,5 +2,5 @@
 
 ## [Unreleased]
 
-- prevent XSS vulnerability in output
-- Updated: 2026-12-10T14:00:01.020Z
+- add pre-commit hooks for quality checks
+- Updated: 2026-12-14T14:00:00.885Z
