@@ -2,5 +2,5 @@
 
 ## [Unreleased]
 
-- add pre-commit hooks for quality checks
-- Updated: 2026-12-14T14:00:00.885Z
+- generate API reference documentation
+- Updated: 2026-12-17T14:00:01.183Z
