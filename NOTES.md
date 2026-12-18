@@ -1,7 +1,7 @@
 # Notes
 
-Last updated: 2026-12-17T14:00:01.183Z
+Last updated: 2026-12-18T14:00:01.645Z
 
 ## Progress
 
-- implement retry logic for failed requests
+- improve code examples in docs
