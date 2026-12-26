@@ -6,6 +6,8 @@ ExecStart=%h/.local/bin/skipper-brain
 # Also covers a keyring that isn't unlocked yet right after login.
 Restart=on-failure
 RestartSec=5
+# Behind the user's own programs when the machine is busy.
+Nice=5
 
 [Install]
 WantedBy=default.target

@@ -29,12 +29,15 @@ history before today, use from another device.
   fonts (Michroma, Jost, Doto; open licences kept beside them). Nothing is loaded from the internet.
 - **Reading:** `GET /panel/state` returns everything as JSON. The page asks every 2 s, and not at all while
   hidden.
-- **Acting:** `POST /panel/say {text}` runs the text through the same command parser as typed text, so a
+- **Acting:** `POST /panel/do {"say": text}` runs the text through the same command parser as typed text, so a
   button and a typed command can't behave differently. Two new commands: `talk N` and `activity N`.
   The answer appears in his bubble and comes back to the page.
+  Ticking a task sends its own number (`done`, `reopen`), because places in the list can shift.
 - **Reasons:** a table `deeds (at, what, why)`, migration 0007, written in plain words where decisions and
   activities are already logged. Kept for 30 days.
-- **Dials:** `talk` replaces the fixed talkativeness trait; `activity` stretches or shrinks the wait
+- **Dials:** `talk` 0 stops unasked greetings and app offers (reminders and breaks stay), 1 is as before, 2 and
+  3 add a true remark to a quarter or half of his activities. The fixed talkativeness trait turned out to
+  change nothing you could notice, so it stays as it was. `activity` stretches or shrinks the wait
   between activities, and 0 means only activities with a cause. Both are kept in `meta`, like sass.
 
 ## Safety
@@ -45,7 +48,8 @@ history before today, use from another device.
 - Still listens on 127.0.0.1 only. Closing an app from the box still asks on the robot.
 
 ## Rule changes
-CPU: up to 20% of one core while animating, low at rest, at low priority. RAM limit stays 80 MB.
+CPU: up to 20% of one core while animating, low at rest. RAM limit stays 80 MB. Only the brain runs at
+low priority: apps he opens would inherit it from the robot.
 
 ## Checks
 Tests for the code (once, expiry), cookie and origin refusals, state contents, both new commands, and

@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Skipper control panel</title>
+<link rel="stylesheet" href="/panel/theme.css">
+<link rel="stylesheet" href="/panel/panel.css">
+</head>
+<body>
+<header>
+  <h1>Skipper</h1>
+  <p class="link"><i class="lamp" id="lamp"></i><span id="link"></span></p>
+  <time id="clock"></time>
+</header>
+
+<main>
+<section class="wall">
+  <svg class="neon" viewBox="0 0 1440 520" preserveAspectRatio="none" aria-hidden="true">
+    <path d="M0 66H396Q436 66 452 44T508 20H932Q972 20 988 42T1044 66H1440"/>
+    <path class="two" d="M0 88H402Q446 88 464 66T518 42H922Q958 42 976 64T1038 88H1440"/>
+  </svg>
+
+  <article class="tv plan">
+    <div class="screen">
+      <h2>Today's plan</h2>
+      <ul id="tasks"></ul>
+      <form id="add"><input aria-label="New task" placeholder="Add a task" maxlength="200"><button>Add</button></form>
+    </div>
+  </article>
+
+  <article class="tv him">
+    <div class="screen">
+      <img src="/panel/skipper.png" alt="Skipper, a yellow robot with a dot-matrix face">
+      <p id="doing"></p>
+      <p id="why"></p>
+      <p id="reply" role="status"></p>
+    </div>
+  </article>
+
+  <article class="tv day">
+    <div class="screen">
+      <h2 id="total"></h2>
+      <div id="chart"></div>
+      <div class="hours" id="hours"></div>
+      <dl id="apps"></dl>
+    </div>
+  </article>
+</section>
+
+<section class="desk">
+  <div class="bank">
+    <h2>Personality</h2>
+    <div id="dials"></div>
+  </div>
+  <div class="bank">
+    <h2>Mood</h2>
+    <div id="mood"></div>
+  </div>
+  <div class="bank focus">
+    <h2>Focus</h2>
+    <output id="left"></output>
+    <div class="row" id="focus-row">
+      <label>Minutes <input id="mins" type="number" min="5" max="180" step="5" value="45"></label>
+      <button class="key plan-key" id="go"></button>
+    </div>
+    <label class="switch"><input type="checkbox" role="switch" id="quiet"><span></span>Stand down</label>
+  </div>
+  <div class="bank log">
+    <div class="reels" aria-hidden="true"><i class="reel"></i><i class="reel"></i></div>
+    <h2>What he did, and why</h2>
+    <ol id="tape"></ol>
+  </div>
+  <form class="slot" id="say">
+    <label for="words">Tell him something</label>
+    <input id="words" placeholder="remind me in 25m to stretch" maxlength="500" autocomplete="off">
+    <button class="key">Send</button>
+  </form>
+  <nav aria-label="Panel sections">
+    <button class="key lit" aria-current="page">Today</button>
+    <button class="key" disabled>Memory</button>
+    <button class="key" disabled>Jobs</button>
+    <button class="key crew-key" disabled>Crew</button>
+    <span>Memory, Jobs and Crew switch on as they are built.</span>
+  </nav>
+</section>
+</main>
+<div id="tip" aria-hidden="true"></div>
+<script src="/panel/panel.js"></script>
+</body>
+</html>

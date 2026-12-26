@@ -300,3 +300,119 @@ async fn a_due_reminder_arrives_without_being_asked_for() {
         }
     }
 }
+
+/// A whole request; `extra` is header lines, each ending in "\r\n".
+async fn ask(address: SocketAddr, line: &str, extra: &str, body: &str) -> String {
+    let mut stream = TcpStream::connect(address).await.unwrap();
+    let request = format!(
+        "{line} HTTP/1.1\r\nHost: brain\r\nConnection: close\r\nContent-Length: {}\r\n{extra}\r\n{body}",
+        body.len()
+    );
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).await.unwrap();
+    String::from_utf8_lossy(&response).into_owned()
+}
+
+/// Types `panel` to him and returns the code in the address he opens.
+async fn panel_code(laptop: &mut Socket) -> String {
+    let text = "panel".to_string();
+    send(
+        laptop,
+        BodyEvent::UserText {
+            text,
+            age_seconds: 0,
+        },
+    )
+    .await;
+    loop {
+        let command = next(laptop).await.expect("still connected").message;
+        if let BrainCommand::RunAction { action, .. } = command {
+            let skipper_protocol::Action::OpenUrl { url } = action else {
+                panic!("not a page: {action:?}");
+            };
+            return url.split_once("code=").unwrap().1.to_string();
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_panel_is_shut_without_a_code() {
+    let (address, _) = start().await;
+    for path in [
+        "/panel",
+        "/panel/state",
+        "/panel/panel.js",
+        "/panel?code=",
+        "/panel?code=x",
+    ] {
+        let response = get(address, path).await;
+        assert!(response.starts_with("HTTP/1.1 401"), "{path}: {response}");
+        assert!(!response.to_lowercase().contains("set-cookie"), "{path}");
+    }
+    let guess =
+        "Cookie: skipper_panel=\r\nOrigin: http://brain\r\nContent-Type: application/json\r\n";
+    let response = ask(address, "POST /panel/do", guess, r#"{"say":"tasks"}"#).await;
+    assert!(response.starts_with("HTTP/1.1 401"), "{response}");
+}
+
+#[tokio::test]
+async fn a_code_opens_the_panel_once_and_only_its_own_page_may_act() {
+    let (address, _) = start().await;
+    let mut laptop = body(address).await;
+    send(&mut laptop, hello("laptop", DeviceKind::Laptop)).await;
+    let code = panel_code(&mut laptop).await;
+
+    let opened = get(address, &format!("/panel?code={code}")).await;
+    assert!(opened.starts_with("HTTP/1.1 303"), "{opened}");
+    assert!(opened.contains("HttpOnly; SameSite=Strict"), "{opened}");
+    let session = opened.split("skipper_panel=").nth(1).unwrap();
+    let session = session.split(';').next().unwrap();
+    assert_ne!(session, code);
+    let again = get(address, &format!("/panel?code={code}")).await;
+    assert!(again.starts_with("HTTP/1.1 401"), "{again}");
+
+    let cookie = format!("Cookie: other=1; skipper_panel={session}\r\n");
+    for path in [
+        "",
+        "/theme.css",
+        "/panel.css",
+        "/panel.js",
+        "/skipper.png",
+        "/jost.ttf",
+    ] {
+        let page = ask(address, &format!("GET /panel{path}"), &cookie, "").await;
+        assert!(page.starts_with("HTTP/1.1 200"), "{path}");
+        assert!(page.contains("default-src 'none'"), "{path}");
+    }
+    let missing = ask(address, "GET /panel/brain.toml", &cookie, "").await;
+    assert!(missing.starts_with("HTTP/1.1 404"), "{missing}");
+
+    let wish = r#"{"say":"add <b>rent</b>"}"#;
+    let json = format!("{cookie}Content-Type: application/json\r\n");
+    for origin in [
+        "",
+        "Origin: http://brain:3000\r\n",
+        "Origin: https://evil.test\r\n",
+        "Origin: null\r\n",
+    ] {
+        let response = ask(address, "POST /panel/do", &format!("{json}{origin}"), wish).await;
+        assert!(response.starts_with("HTTP/1.1 403"), "{origin}: {response}");
+    }
+    let ours = format!("{json}Origin: http://brain\r\n");
+    let response = ask(address, "POST /panel/do", &ours, wish).await;
+    assert!(response.contains("On the list: <b>rent</b>."), "{response}");
+    let odd = ask(address, "POST /panel/do", &ours, r#"{"run":"rm"}"#).await;
+    assert!(odd.starts_with("HTTP/1.1 422"), "{odd}");
+    let long = format!(r#"{{"say":"{}"}}"#, "x".repeat(5000));
+    let long = ask(address, "POST /panel/do", &ours, &long).await;
+    assert!(long.starts_with("HTTP/1.1 413"), "{long}");
+
+    let state = ask(address, "GET /panel/state", &cookie, "").await;
+    let state: serde_json::Value =
+        serde_json::from_str(state.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+    // The refused ones changed nothing.
+    assert_eq!(state["him"]["tasks"].as_array().unwrap().len(), 1);
+    assert_eq!(state["him"]["tasks"][0]["text"], "<b>rent</b>");
+    assert_eq!(state["him"]["connected"], true);
+}

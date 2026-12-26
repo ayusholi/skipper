@@ -47,6 +47,7 @@ as usual, and the icon appears if the extension is enabled later.
 | Menu | What it does |
 | --- | --- |
 | Hide / Show robot | Takes him off screen; a reminder going off brings him back |
+| Control panel | Same as typing `panel` |
 | Stand down | Same as typing `quiet` / `wake up` |
 | Sound | Mutes or unmutes him |
 | Start on login | Writes or removes `~/.config/autostart/skipper.desktop` (install first) |
@@ -60,7 +61,7 @@ as usual, and the icon appears if the extension is enabled later.
 | Left-click Skipper | He says something (click him again to dismiss; click a passing bubble to pin it) |
 | Double-click Skipper | Command box; `Enter` runs it, `Esc` closes it |
 | Drag Skipper | Move him; his position is remembered |
-| Right-click Skipper | Menu: **Say something** / **Quit Skipper** |
+| Right-click Skipper | Menu: **Say something** / **Control panel** / **Quit Skipper** |
 
 Only the command box ever takes the keyboard.
 
@@ -88,12 +89,27 @@ Only the command box ever takes the keyboard.
 | `stop nagging about breaks for 7 days` | Mute `breaks`, `apps`, `greetings` or `chatter` (7 days if you give none) |
 | `status` | How he feels; the numbers go to the brain's log |
 | `sass 0` … `sass 3` | Plain and polite … full commander |
+| `talk 0` … `talk 3` | How much he says unasked: only reminders and breaks … a fact with every other activity |
+| `activity 0` … `activity 3` | How often he finds himself something to do: only with a cause … constantly |
+| `panel` | Opens the control panel |
 | `thanks` | He appreciates it |
 
 The brain understands and answers all of these. A reminder rings with a bubble that stays
 until you click it, and is kept in the brain's database until then, so one you never saw comes
 back. An important one that is overdue is said plainly, with no jokes. Your own reminders
 cannot be muted, and get through quiet hours and stand down.
+
+## Control panel
+
+`panel` opens a page in your browser: today's tasks, screen time by hour, the focus clock, what he is
+doing and why, his mood, the dials (sass, talk, activity) and a log of what he did today with the
+reason for each. The box at the bottom takes anything his own box takes.
+
+The brain serves it to this laptop only. `panel` opens it with a code that works once, within a minute;
+after that the browser stays let in until the brain restarts. Bookmarks need a fresh `panel` then.
+Nothing on the page comes from the internet. The log is kept for 30 days in `brain.db`.
+
+To change the look, edit `crates/skipper-brain/assets/panel/theme.css` and run `./install.sh`.
 
 ## Your working day
 
@@ -286,10 +302,10 @@ crates/skipper/            the body: the robot window, what it draws, hears and 
   src/watch/               system, idle, fullscreen and app watchers, the work zone
   src/link/                the connection to the brain
   src/sound/ src/tray/     beeps; tray icon and start on login
-crates/skipper-brain/      the brain service: /health, /ws, token, database, logs
+crates/skipper-brain/      the brain service: /health, /ws, /panel, token, database, logs
   src/persona/             traits, mood, drives, behaviour picker, routine, line writer
   src/mind/                events in, commands out
-  assets/                  persona, appraisals, quips and the activity table
+  assets/                  persona, appraisals, quips, the activity table; panel/ is the control panel's page
   migrations/              database schema
 crates/skipper-protocol/   body/brain messages and the text-command parser
 ```

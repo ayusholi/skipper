@@ -175,7 +175,7 @@ async fn serve(address: std::net::SocketAddr, state: Arc<State>) -> Result<(), S
     let stop = |kind| signal(kind).map_err(|e| format!("can't watch for signals: {e}"));
     let mut terminate = stop(SignalKind::terminate())?;
     let mut interrupt = stop(SignalKind::interrupt())?;
-    info!("listening on http://{address} (/health, /ws)");
+    info!("listening on http://{address} (/health, /ws, /panel)");
     tokio::spawn(server::ticker(state.clone()));
     axum::serve(listener, server::router(state.clone()))
         .with_graceful_shutdown(async move {

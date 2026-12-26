@@ -2,6 +2,7 @@
 
 [[activity]]
 id = "random_walk"
+doing = "Going for a walk"
 category = "locomotion"
 energy = 2
 mood = { energy = 0.5 }
@@ -13,6 +14,7 @@ then = [{ id = "look_around", odds = 0.3 }]
 
 [[activity]]
 id = "fast_run"
+doing = "Doing a fast lap"
 category = "locomotion"
 energy = 3
 mood = { energy = 1.0 }
@@ -24,6 +26,7 @@ then = [{ id = "tiny_jump", odds = 0.3 }]
 
 [[activity]]
 id = "tiny_jump"
+doing = "Hopping"
 category = "locomotion"
 energy = 2
 mood = { energy = 0.7 }
@@ -33,6 +36,7 @@ weight = 0.8
 
 [[activity]]
 id = "walk_backwards"
+doing = "Walking backwards"
 category = "locomotion"
 energy = 1
 mood = { energy = 0.5 }
@@ -42,6 +46,7 @@ weight = 0.6
 
 [[activity]]
 id = "walk_sideways"
+doing = "Walking sideways"
 category = "locomotion"
 energy = 2
 mood = { energy = 0.6 }
@@ -51,6 +56,7 @@ weight = 0.6
 
 [[activity]]
 id = "tiptoe"
+doing = "Tiptoeing"
 category = "locomotion"
 energy = 1
 mood = { energy = 0.3 }
@@ -60,6 +66,7 @@ weight = 0.8
 
 [[activity]]
 id = "confused"
+doing = "Puzzling something out"
 category = "emotion"
 energy = 0
 place = "here"
@@ -68,6 +75,7 @@ weight = 0.7
 
 [[activity]]
 id = "sit"
+doing = "Sitting down"
 category = "idle"
 energy = 0
 mood = { energy = -0.5 }
@@ -78,6 +86,7 @@ weight = 1.0
 
 [[activity]]
 id = "nap"
+doing = "Napping"
 category = "idle"
 energy = 0
 mood = { energy = -1.0 }
@@ -91,6 +100,7 @@ then = [{ id = "wake_up", odds = 1.0 }]
 
 [[activity]]
 id = "yawn"
+doing = "Yawning"
 category = "idle"
 energy = 0
 mood = { energy = -0.6 }
@@ -101,6 +111,7 @@ weight = 1.0
 
 [[activity]]
 id = "look_around"
+doing = "Looking around"
 category = "idle"
 energy = 0
 quiet_ok = true
@@ -110,6 +121,7 @@ weight = 1.5
 
 [[activity]]
 id = "blink"
+doing = "Blinking"
 category = "idle"
 energy = 0
 quiet_ok = true
@@ -119,6 +131,7 @@ weight = 1.5
 
 [[activity]]
 id = "breathe"
+doing = "Standing easy"
 category = "idle"
 energy = 0
 quiet_ok = true
@@ -128,6 +141,7 @@ weight = 1.5
 
 [[activity]]
 id = "scratch_head"
+doing = "Scratching his head"
 category = "idle"
 energy = 0
 mood = { energy = 0.2 }
@@ -137,6 +151,7 @@ weight = 0.8
 
 [[activity]]
 id = "clean_self"
+doing = "Cleaning himself up"
 category = "idle"
 energy = 0
 mood = { pride = 0.3 }
@@ -147,6 +162,7 @@ weight = 0.8
 
 [[activity]]
 id = "lean_edge"
+doing = "Leaning on the edge"
 category = "idle"
 energy = 1
 mood = { energy = -0.3 }
@@ -156,6 +172,7 @@ weight = 0.7
 
 [[activity]]
 id = "wake_up"
+doing = "Waking up"
 category = "idle"
 energy = 0
 place = "here"
@@ -165,6 +182,7 @@ weight = 0.0
 
 [[activity]]
 id = "edge_peek"
+doing = "Peeking round the edge"
 category = "idle"
 energy = 1
 mood = { energy = 0.3 }
@@ -174,6 +192,7 @@ weight = 0.6
 
 [[activity]]
 id = "fix_voice_box"
+doing = "Fixing his voice box"
 category = "defect"
 energy = 0
 mood = { irritation = 0.5 }
@@ -185,6 +204,7 @@ then = [{ id = "confused", odds = 0.4 }]
 
 [[activity]]
 id = "curious"
+doing = "Looking into something"
 category = "emotion"
 energy = 0
 mood = { energy = 0.2 }
@@ -195,6 +215,7 @@ weight = 1.0
 
 [[activity]]
 id = "laugh"
+doing = "Laughing"
 category = "emotion"
 energy = 1
 mood = { energy = 0.4, pride = 0.3 }
@@ -205,6 +226,7 @@ weight = 0.8
 
 [[activity]]
 id = "surprised"
+doing = "Being surprised"
 category = "emotion"
 energy = 1
 mood = { energy = 0.2 }
@@ -215,6 +237,7 @@ then = [{ id = "curious", odds = 0.3 }]
 
 [[activity]]
 id = "proud"
+doing = "Standing proud"
 category = "emotion"
 energy = 1
 mood = { pride = 1.0 }
@@ -225,6 +248,7 @@ weight = 0.8
 
 [[activity]]
 id = "embarrassed"
+doing = "Being embarrassed"
 category = "emotion"
 energy = 2
 when = "user_idle"
@@ -235,6 +259,7 @@ then = [{ id = "laugh", odds = 0.3 }]
 
 [[activity]]
 id = "sad"
+doing = "Feeling low"
 category = "emotion"
 energy = 1
 mood = { concern = 0.8 }
@@ -247,6 +272,7 @@ then = [{ id = "curious", odds = 0.2 }]
 
 [[activity]]
 id = "cry"
+doing = "Having a cry"
 category = "emotion"
 energy = 1
 mood = { concern = 1.0 }
@@ -258,6 +284,7 @@ weight = 0.3
 
 [[activity]]
 id = "angry"
+doing = "Being angry"
 category = "emotion"
 energy = 2
 mood = { irritation = 1.0 }
@@ -270,6 +297,7 @@ weight = 0.8
 
 [[activity]]
 id = "grumble"
+doing = "Grumbling"
 category = "emotion"
 energy = 1
 mood = { irritation = 1.0 }
@@ -282,6 +310,7 @@ weight = 0.8
 
 [[activity]]
 id = "excited"
+doing = "Being excited"
 category = "emotion"
 energy = 2
 mood = { energy = 1.0 }
@@ -293,6 +322,7 @@ weight = 0.8
 
 [[activity]]
 id = "big_jump"
+doing = "Jumping for joy"
 category = "emotion"
 energy = 3
 mood = { energy = 0.8 }
@@ -306,6 +336,7 @@ then = [{ id = "proud", odds = 0.3 }]
 # Sent when a focus session starts, never picked by the routine (weight 0).
 [[activity]]
 id = "take_post"
+doing = "Taking post by your work"
 category = "helpful"
 energy = 1
 place = "near_work"

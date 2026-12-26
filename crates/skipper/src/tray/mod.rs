@@ -15,6 +15,7 @@ use ksni::menu::{CheckmarkItem, MenuItem, StandardItem};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     ToggleShown,
+    OpenPanel,
     ToggleStandDown,
     ToggleSound,
     ToggleAutostart,
@@ -79,6 +80,7 @@ impl ksni::Tray for SkipperTray {
         let show = if s.shown { "Hide robot" } else { "Show robot" };
         vec![
             plain(show, Action::ToggleShown),
+            plain("Control panel", Action::OpenPanel),
             check("Stand down", s.stand_down, Action::ToggleStandDown),
             check("Sound", s.sound, Action::ToggleSound),
             check("Start on login", s.autostart, Action::ToggleAutostart),
@@ -194,6 +196,7 @@ mod tests {
         let got = entries(state);
         let want = [
             ("Hide robot", None, ToggleShown),
+            ("Control panel", None, OpenPanel),
             ("Stand down", Some(false), ToggleStandDown),
             ("Sound", Some(true), ToggleSound),
             ("Start on login", Some(false), ToggleAutostart),

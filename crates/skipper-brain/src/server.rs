@@ -1,6 +1,6 @@
 //! `GET /health` and the `/ws` the bodies connect to.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
@@ -20,9 +20,10 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tracing::{info, warn};
 
 use crate::gmail::Check;
-use crate::mind::{Mind, Out};
+use crate::mind::{Mind, Out, View};
+use crate::panel::{self, Wish};
 use crate::registry::{Body, Registry};
-use crate::token::Token;
+use crate::token::{self, Token};
 
 /// How the server treats a quiet connection.
 #[derive(Clone, Copy)]
@@ -50,6 +51,8 @@ const SEND_WAIT: Duration = Duration::from_secs(10);
 
 /// How often time-driven things (reminders) are looked at.
 const TICK: Duration = Duration::from_secs(1);
+/// Control panels let in at once; the oldest makes way.
+const MAX_PANELS: usize = 8;
 
 pub struct State {
     token: Token,
@@ -60,6 +63,8 @@ pub struct State {
     mind: Mutex<Mind>,
     /// Where to send each connected body's commands, and which connection that is.
     outboxes: Mutex<HashMap<String, (u64, UnboundedSender<BrainCommand>)>>,
+    /// Browsers let in to the control panel, newest last. Forgotten when the brain stops.
+    panels: Mutex<VecDeque<String>>,
 }
 
 impl State {
@@ -72,6 +77,7 @@ impl State {
             registry: Mutex::default(),
             mind: Mutex::new(mind),
             outboxes: Mutex::default(),
+            panels: Mutex::default(),
         })
     }
 
@@ -144,6 +150,55 @@ impl State {
         }
     }
 
+    // ---- the control panel --------------------------------------------------------
+
+    /// Swap a fresh code for a session, once.
+    pub fn open_panel(&self, code: &str) -> Option<String> {
+        if !self.mind().redeem_panel_code(code) {
+            return None;
+        }
+        let session = token::random().inspect_err(|e| warn!("{e}")).ok()?;
+        let mut panels = self.panels();
+        if panels.len() >= MAX_PANELS {
+            panels.pop_front();
+        }
+        panels.push_back(session.clone());
+        Some(session)
+    }
+
+    pub fn panel_open(&self, session: &str) -> bool {
+        self.panels()
+            .iter()
+            .any(|kept| token::same(kept.as_bytes(), session.as_bytes()))
+    }
+
+    pub fn panel_view(&self) -> View {
+        self.mind().view()
+    }
+
+    /// Do what the page asked, and return what he had to say about it.
+    pub fn panel_wish(&self, wish: Wish) -> String {
+        let mut reply = String::new();
+        self.think(|mind| {
+            let (said, out) = match wish {
+                Wish::Say(text) => mind.panel_said(&text),
+                Wish::Done(id) => mind.panel_done(id),
+                Wish::Reopen(id) => mind.panel_reopen(id),
+            };
+            reply = said;
+            out
+        });
+        reply
+    }
+
+    pub fn uptime(&self) -> Duration {
+        self.started.elapsed()
+    }
+
+    fn panels(&self) -> MutexGuard<'_, VecDeque<String>> {
+        self.panels.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     pub fn bodies(&self) -> Vec<Body> {
         self.registry().bodies()
     }
@@ -168,6 +223,7 @@ pub fn router(state: Arc<State>) -> Router {
     Router::new()
         .route("/health", get(health))
         .route("/ws", any(upgrade))
+        .merge(panel::routes())
         .with_state(state)
 }
 

@@ -21,8 +21,15 @@ impl Token {
 }
 
 /// Compare without stopping at the first difference, so timing gives nothing away.
-fn same(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn same(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0, |diff, (x, y)| diff | (x ^ y)) == 0
+}
+
+/// 64 hex digits nobody can guess.
+pub(crate) fn random() -> Result<String, String> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|e| format!("no random numbers: {e}"))?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 /// Somewhere a secret can be kept.
@@ -55,9 +62,7 @@ pub fn resolve(store: &dyn SecretStore, env: Option<String>) -> Result<(Token, S
     if let Err(e) = kept {
         return Err(format!("can't use the keyring ({e}) and {ENV} is not set"));
     }
-    let mut bytes = [0u8; 32];
-    getrandom::fill(&mut bytes).map_err(|e| format!("no random numbers: {e}"))?;
-    let secret: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let secret = random()?;
     store
         .set(&secret)
         .map_err(|e| format!("can't save the new token in the keyring ({e}); set {ENV}"))?;

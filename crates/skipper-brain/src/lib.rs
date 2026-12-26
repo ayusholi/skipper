@@ -11,6 +11,7 @@ pub mod gmail;
 pub mod logs;
 pub mod mail;
 pub mod mind;
+pub mod panel;
 pub mod paths;
 pub mod persona;
 pub mod registry;

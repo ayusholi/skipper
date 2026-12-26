@@ -9,11 +9,13 @@ use super::text::Text;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuItem {
     Talk,
+    Panel,
     Quit,
 }
 
-pub const ITEMS: [(MenuItem, &str); 2] = [
+pub const ITEMS: [(MenuItem, &str); 3] = [
     (MenuItem::Talk, "Say something"),
+    (MenuItem::Panel, "Control panel"),
     (MenuItem::Quit, "Quit Skipper"),
 ];
 
@@ -94,7 +96,8 @@ mod tests {
         assert_eq!(hit_test(200.0), None);
         assert_eq!(hit_test(2.0), None, "top padding is not a row");
         assert_eq!(ITEMS[0].0, MenuItem::Talk);
-        assert_eq!(ITEMS[1], (MenuItem::Quit, "Quit Skipper"));
+        assert_eq!(ITEMS[1].0, MenuItem::Panel);
+        assert_eq!(ITEMS[2], (MenuItem::Quit, "Quit Skipper"));
     }
 
     #[test]
@@ -106,7 +109,7 @@ mod tests {
             draw_menu(&mut pm, &t, hovered, 2.0);
             pm
         };
-        let (none, talk, quit) = (draw(None), draw(Some(0)), draw(Some(1)));
+        let (none, talk, quit) = (draw(None), draw(Some(0)), draw(Some(2)));
         assert_ne!(none.data(), talk.data());
         assert_ne!(talk.data(), quit.data());
         assert_eq!(
@@ -125,7 +128,7 @@ mod tests {
         let (w, h) = menu_size(2.0);
         let mut sheet = Pixmap::new(2 * w + 60, h + 40).unwrap();
         sheet.fill(tiny_skia::Color::from_rgba8(0x3a, 0x40, 0x4a, 255));
-        for (i, hovered) in [Some(0), Some(1)].into_iter().enumerate() {
+        for (i, hovered) in [Some(1), Some(2)].into_iter().enumerate() {
             let mut pm = Pixmap::new(w, h).unwrap();
             draw_menu(&mut pm, &t, hovered, 2.0);
             let x = 20 + i as i32 * (w as i32 + 20);

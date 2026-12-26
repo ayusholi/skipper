@@ -9,7 +9,7 @@ use skipper_protocol::command::{Due, short_duration, split_due};
 use skipper_protocol::{BrainCommand, Mood, Place, Work};
 use tracing::warn;
 
-use super::{ASK_LASTS, Delivery, Mind, Out, clip, envelope, ok, plain};
+use super::{ASK_LASTS, DAY, Delivery, Mind, Out, clip, envelope, ok, plain};
 use crate::found;
 use crate::mail;
 use crate::persona::appraisal::Appraisal;
@@ -41,7 +41,6 @@ const FOUND_GAP: i64 = 2 * 3600;
 /// Less screen time than this isn't worth a line.
 const SCREEN_WORTH: i64 = 30 * 60;
 const APPS_SHOWN: usize = 3;
-const DAY: i64 = 24 * 3600;
 const PLAN_HINT: &str = "main thing, second, third";
 /// The days he last asked for a plan and gave a debrief, kept in `meta`.
 const PLANNED: &str = "plan_asked";
@@ -86,7 +85,7 @@ impl State {
     }
 }
 
-fn shown(task: &Task) -> String {
+pub(super) fn shown(task: &Task) -> String {
     clip(&task.text, TASK_SHOWN)
 }
 
@@ -118,7 +117,7 @@ fn numbered(tasks: &[Task], today: Date) -> String {
 }
 
 /// ", due tomorrow", if it has a day.
-fn when(task: &Task, today: Date) -> String {
+pub(super) fn when(task: &Task, today: Date) -> String {
     let Some(due) = task.due else {
         return String::new();
     };
@@ -132,7 +131,7 @@ fn when(task: &Task, today: Date) -> String {
 }
 
 /// "5h10m", to the minute.
-fn hours(seconds: i64) -> String {
+pub(super) fn hours(seconds: i64) -> String {
     match seconds.max(0) as u64 / 60 {
         0 => "under a minute".into(),
         m => short_duration(Duration::from_secs(m * 60)),
@@ -162,11 +161,11 @@ impl Mind {
             .is_some_and(|s| s.ends > self.now().as_second());
     }
 
-    fn session(&self) -> Option<Session> {
+    pub(super) fn session(&self) -> Option<Session> {
         ok(tasks::session(&self.db))
     }
 
-    fn open_tasks(&self) -> Vec<Task> {
+    pub(super) fn open_tasks(&self) -> Vec<Task> {
         ok(tasks::open(&self.db))
     }
 
@@ -216,12 +215,12 @@ impl Mind {
         ok(relationship::set_meta(&self.db, what, &self.today()));
     }
 
-    fn start_of_day(&self) -> Timestamp {
+    pub(super) fn start_of_day(&self) -> Timestamp {
         let now = self.clock.now();
         now.start_of_day().unwrap_or(now).timestamp()
     }
 
-    fn reply(&mut self, body: &str, text: impl Into<String>, out: &mut Vec<Out>) {
+    pub(super) fn reply(&mut self, body: &str, text: impl Into<String>, out: &mut Vec<Out>) {
         let mood = self.persona.face(self.now());
         out.push(plain(body, text.into(), mood));
     }
@@ -261,6 +260,7 @@ impl Mind {
         });
         let device = self.device(body);
         device.performing = Some((activity.into(), now));
+        device.cause = None;
         device.next_activity = None;
         device.follow_up = None;
     }
@@ -309,6 +309,7 @@ impl Mind {
         if let Some(why) = self.busy(&body) {
             return self.held("focus_over", "focus_over", why);
         }
+        self.deed("Left his post", "The focus time was up.");
         self.wind_up(&body, session, out);
     }
 
@@ -381,6 +382,7 @@ impl Mind {
         }
         self.mark_today(PLANNED);
         self.note("asked for the plan".into());
+        self.deed("Asked for the day's plan", "There wasn't one yet.");
         let ask = self.ask(body, About::Plan, text, "Plan it", "Not today");
         out.push(ask);
     }
@@ -403,6 +405,8 @@ impl Mind {
         }
         self.mark_today(DEBRIEFED);
         self.note("debrief".into());
+        let why = format!("It was past {}.", self.settings.debrief_at);
+        self.deed("Summed up the day", &why);
         self.debrief(body, facts, out);
     }
 
@@ -411,7 +415,7 @@ impl Mind {
     /// At the keys again after a real break.
     pub(super) fn came_back(&mut self, body: &str, work: &Work, out: &mut Vec<Out>) {
         let now = self.now();
-        let muted = ok(relationship::is_muted(&self.db, Topic::Greetings, now));
+        let muted = self.muted(Topic::Greetings);
         let lately = self
             .work
             .welcomed_back
@@ -428,6 +432,7 @@ impl Mind {
         }
         if let Some(text) = self.time_left() {
             self.work.welcomed_back = Some(now);
+            self.deed("Told you the time left", "You were back from a break.");
             return self.reply(body, text, out);
         }
         let in_hand =
@@ -450,6 +455,7 @@ impl Mind {
         }
         self.work.welcomed_back = Some(now);
         self.note("welcomed back".into());
+        self.deed("Told you where you left off", "You were back from a break.");
     }
 
     /// "12 minutes left on report.", during a session.
@@ -620,13 +626,14 @@ impl Mind {
         }
     }
 
-    fn completed(&mut self, body: &str, task: &Task, out: &mut Vec<Out>) {
+    pub(super) fn completed(&mut self, body: &str, task: &Task, out: &mut Vec<Out>) {
         let now = self.now();
         let main = self.open_tasks().first().is_some_and(|t| t.id == task.id);
         ok(tasks::finish(&self.db, task.id, now));
         self.settle(task.id, out);
         self.persona.appraise(Appraisal::ReminderDone, now);
         self.note(format!("task #{} done", task.id));
+        self.deed("Celebrated", &format!("You finished {}.", shown(task)));
         let next = self.open_tasks();
         let more = match next.first() {
             Some(next) => format!("\nNext: {}.", shown(next)),
@@ -709,6 +716,8 @@ impl Mind {
         }
         let name = task.as_ref().map_or("the work".into(), shown);
         let length = short_duration(length);
+        let why = format!("You started {length} of focus on {name}.");
+        self.deed("Took post by your work", &why);
         let vars = [("task", name.as_str()), ("length", length.as_str())];
         let how = Delivery {
             more: if wanted > FOCUS_MAX {
@@ -727,6 +736,7 @@ impl Mind {
             return self.reply(body, "No focus session is running.", out);
         };
         self.release(out);
+        self.deed("Left his post", "You ended the focus session.");
         self.wind_up(body, session, out);
     }
 
@@ -782,6 +792,7 @@ impl Mind {
         }
         self.work.asked_found = Some(now);
         self.note(format!("asked about {} found tasks", waiting.len()));
+        self.deed("Asked about possible tasks", "He found them in your mail.");
         self.offer_found(body, waiting, out);
     }
 
@@ -813,7 +824,7 @@ impl Mind {
 
     // ---- screen time -----------------------------------------------------------------
 
-    fn used(&self, from: i64, to: i64) -> Total {
+    pub(super) fn used(&self, from: i64, to: i64) -> Total {
         let at = |s| Timestamp::from_second(s).unwrap_or(Timestamp::MIN);
         ok(usage::total(&self.db, at(from), at(to)))
     }

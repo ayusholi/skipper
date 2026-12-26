@@ -599,6 +599,7 @@ impl App {
                 self.menu = None;
                 match choice {
                     Some(MenuItem::Talk) => self.poke(),
+                    Some(MenuItem::Panel) => self.on_typed(event_loop, "panel"),
                     Some(MenuItem::Quit) => self.go_to_sleep(event_loop),
                     None => {}
                 }

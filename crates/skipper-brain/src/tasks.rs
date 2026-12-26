@@ -92,6 +92,12 @@ pub fn finish(db: &Connection, id: i64, now: Timestamp) -> Result<()> {
     Ok(())
 }
 
+/// Not done after all.
+pub fn reopen(db: &Connection, id: i64) -> Result<()> {
+    db.execute("UPDATE tasks SET done = NULL WHERE id = ?1", [id])?;
+    Ok(())
+}
+
 pub fn remove(db: &Connection, id: i64) -> Result<()> {
     db.execute("DELETE FROM tasks WHERE id = ?1", [id])?;
     Ok(())

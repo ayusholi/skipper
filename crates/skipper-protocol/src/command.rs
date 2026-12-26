@@ -22,6 +22,12 @@ pub enum Command {
     Status,
     /// 0 to 3.
     Sass(u8),
+    /// How much he says unasked, 0 to 3.
+    Talk(u8),
+    /// How often he finds himself something to do, 0 to 3.
+    Activity(u8),
+    /// Open the control panel.
+    Panel,
     Thanks,
     /// An app by the name the user calls it, lowercased. The body works out which.
     Open(String),
@@ -77,6 +83,18 @@ fn recognise(input: &str) -> Option<Command> {
         ["wake", "up"] => Some(Command::WakeUp),
         ["status"] => Some(Command::Status),
         ["sass", level @ ("0" | "1" | "2" | "3")] => level.parse().ok().map(Command::Sass),
+        ["talk", level @ ("0" | "1" | "2" | "3")] => level.parse().ok().map(Command::Talk),
+        ["activity", level @ ("0" | "1" | "2" | "3")] => level.parse().ok().map(Command::Activity),
+        // Before `open`, which would look for an app called that.
+        ["panel"] | ["control", "panel"] => Some(Command::Panel),
+        ["open", rest @ ..]
+            if matches!(
+                rest.strip_prefix(&["the"]).unwrap_or(rest),
+                ["panel"] | ["control", "panel"]
+            ) =>
+        {
+            Some(Command::Panel)
+        }
         ["thank", "you", rest @ ..] | ["thanks" | "cheers", rest @ ..]
             if matches!(
                 rest,
@@ -575,6 +593,27 @@ mod tests {
             "stop nagging about breaks for 9999 days",
             "stop nagging about breaks for 3 weeks",
         ] {
+            assert_eq!(parse(bad), Command::Unknown, "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_panel_and_its_dials() {
+        for text in [
+            "panel",
+            "Control panel",
+            "open panel",
+            "open the control panel",
+        ] {
+            assert_eq!(parse(text), Command::Panel, "{text}");
+        }
+        assert_eq!(
+            parse("open solar panel"),
+            Command::Open("solar panel".into())
+        );
+        assert_eq!(parse("talk 0"), Command::Talk(0));
+        assert_eq!(parse("activity 3"), Command::Activity(3));
+        for bad in ["talk", "talk 4", "activity", "activity high"] {
             assert_eq!(parse(bad), Command::Unknown, "{bad}");
         }
     }

@@ -2,6 +2,7 @@
 //! commands go out; nothing here touches a socket or a screen.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::net::{Ipv4Addr, SocketAddr};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -30,7 +31,10 @@ use crate::persona::{self, Behaviour, Context, Decision, Persona, Risk, Stimulus
 use crate::reminders;
 use crate::usage;
 
+mod panel;
 mod work;
+
+pub use panel::View;
 
 /// How long after a break nudge counts as having ignored it.
 const IGNORED_AFTER: i64 = 15 * 60;
@@ -60,6 +64,7 @@ const USER_AWAY: i64 = 900;
 /// Later than this and a reminder counts as missed.
 const OVERDUE: i64 = 60;
 const SAVE_EVERY: i64 = 3 * 60;
+const DAY: i64 = 24 * 3600;
 const MUTE_DAYS: u32 = 7;
 const LIST_SHOWN: usize = 8;
 const REMINDER_ID: &str = "reminder-";
@@ -86,6 +91,19 @@ pub struct Settings {
     pub track_apps: bool,
     pub debrief_at: TimeOfDay,
     pub quiet_hours: QuietHours,
+    /// Where the brain listens, for the control panel's address.
+    pub listen: SocketAddr,
+}
+
+impl Settings {
+    // shortcut: a panel on this machine only, until the brain moves to a server.
+    fn panel_address(&self) -> SocketAddr {
+        let mut at = self.listen;
+        if at.ip().is_unspecified() {
+            at.set_ip(Ipv4Addr::LOCALHOST.into());
+        }
+        at
+    }
 }
 
 impl Default for Settings {
@@ -105,6 +123,7 @@ impl From<&Config> for Settings {
             track_apps: c.track_apps,
             debrief_at: c.debrief_at,
             quiet_hours: c.quiet_hours,
+            listen: c.listen,
         }
     }
 }
@@ -129,6 +148,8 @@ struct Device {
     next_activity: Option<Timestamp>,
     /// The activity it was sent, and when.
     performing: Option<(String, Timestamp)>,
+    /// What that is called, and why he chose it. None: it was logged when it was sent.
+    cause: Option<(String, String)>,
     /// What is to be performed next instead of a pick.
     follow_up: Option<String>,
     /// The latest idle reading, and when it arrived.
@@ -216,6 +237,8 @@ pub struct Mind {
     mail_watch: Option<MailWatch>,
     /// The plan and focus sessions.
     work: work::State,
+    /// Opens the control panel, once.
+    panel_code: Option<(String, Timestamp)>,
     saved: Timestamp,
     /// When each body's app was last asked about.
     offered: HashMap<(String, String), Timestamp>,
@@ -258,6 +281,7 @@ impl Mind {
             sign_in_expired: false,
             mail_watch: None,
             work: work::State::default(),
+            panel_code: None,
             saved,
             offered: HashMap::new(),
             logged: HashMap::new(),
@@ -334,6 +358,7 @@ impl Mind {
         if let Err(e) = self.persona.save(&self.db, now) {
             warn!("couldn't save the mood: {e}");
         }
+        self.forget_old_deeds();
         self.saved = now;
     }
 
@@ -358,6 +383,7 @@ impl Mind {
                 face: None,
                 next_activity: None,
                 performing: None,
+                cause: None,
                 follow_up: None,
                 idle_reading: None,
             })
@@ -591,7 +617,7 @@ impl Mind {
     fn schedule_gap(&mut self, body: &str) {
         let situation = self.situation(body);
         let gap = self.routine.gap(&situation);
-        self.schedule(body, gap);
+        self.schedule(body, gap.mul_f32(self.gap_scale()));
     }
 
     /// Send a connected body its next activity, when one is due.
@@ -625,7 +651,10 @@ impl Mind {
             }
             let situation = self.situation(&body);
             let follow = self.device(&body).follow_up.take();
+            let followed = follow.is_some();
+            let still = self.activity() == 0;
             let chosen = match follow {
+                None if still => None,
                 Some(id) => self
                     .routine
                     .get(&id)
@@ -637,6 +666,12 @@ impl Mind {
                 continue;
             };
             let (activity, place, line) = (chosen.id.clone(), chosen.place, chosen.line.clone());
+            let why = if followed {
+                "It followed from what he'd just done."
+            } else {
+                Routine::reason(chosen, &situation.mood)
+            };
+            let cause = (chosen.doing.clone(), why.to_string());
             let line = line.and_then(|name| match Event::from_key(&name) {
                 Some(event) => {
                     let sass = self.sass();
@@ -647,6 +682,7 @@ impl Mind {
                     None
                 }
             });
+            let line = line.or_else(|| self.remark().filter(|_| !situation.quiet));
             out.push(Out {
                 to: body.clone(),
                 command: BrainCommand::Perform {
@@ -659,6 +695,7 @@ impl Mind {
             self.note(format!("perform {activity}"));
             let device = self.device(&body);
             device.performing = Some((activity, now));
+            device.cause = Some(cause);
             device.next_activity = None;
         }
     }
@@ -686,7 +723,11 @@ impl Mind {
             return;
         }
         device.performing = None;
+        let cause = device.cause.take();
         if outcome == Outcome::Done {
+            if let Some((what, why)) = cause {
+                self.deed(&what, &why);
+            }
             let change = self.routine.get(activity).map(|a| a.after.levels());
             if let Some(change) = change {
                 self.persona.shift_mood(change, now);
@@ -815,6 +856,10 @@ impl Mind {
             watch.last = at;
         }
         self.decided(&label, "mail_nudge", "-", "nudge", "mail unseen", true);
+        self.deed(
+            "Came to tell you about mail",
+            "It had gone unseen while you worked.",
+        );
         out.push(Out {
             to: body,
             command: BrainCommand::Nudge { text },
@@ -845,6 +890,7 @@ impl Mind {
         out.push(self.plain_sticky(body, text));
         ok(mail::empty(&self.db));
         self.mail_watch = None;
+        self.deed("Read out your waiting mail", "You clicked him.");
         for body in self.connected_bodies() {
             out.push(envelope(&body, false, false));
         }
@@ -903,7 +949,7 @@ impl Mind {
         };
         let context = Context {
             quiet: self.is_quiet(body),
-            muted: topic.is_some_and(|t| ok(relationship::is_muted(&self.db, t, now))),
+            muted: topic.is_some_and(|t| self.muted(t)),
             sass: self.sass(),
             trust: self.trust(),
         };
@@ -928,6 +974,17 @@ impl Mind {
     /// Something stopped it before there was anything to weigh up.
     fn held(&mut self, label: &str, key: &str, why: &str) {
         self.decided(label, key, "-", "held", why, false);
+        let what = match key {
+            "break" => "Held back a break nudge",
+            "mail_nudge" => "Held back news of mail",
+            _ => return,
+        };
+        let why = match why {
+            "no body connected" => return,
+            "quiet" => "It was quiet time.".into(),
+            why => sentence(why),
+        };
+        self.deed(what, &why);
     }
 
     /// One line per decision. Doing nothing for the same reason, over and over,
@@ -1044,6 +1101,7 @@ impl Mind {
             more,
             ..Delivery::default()
         };
+        self.deed("Said hello", "He had just started.");
         self.say(body, greeting, &[], how, out);
     }
 
@@ -1138,6 +1196,8 @@ impl Mind {
         }
         if self.react(body, Stimulus::WorkedTooLong, &label, "break") == Behaviour::Nudge {
             self.device(body).nudged_at = Some(now);
+            let why = format!("You had gone {minutes} minutes without one.");
+            self.deed("Suggested a break", &why);
             let minutes = minutes.to_string();
             let vars = [("minutes", minutes.as_str())];
             self.say(body, Event::BreakNudge, &vars, Delivery::default(), out);
@@ -1198,6 +1258,8 @@ impl Mind {
                 idle.windows
             ));
         }
+        let why = format!("Unused for {minutes} minutes, holding {mb} MB.");
+        self.deed(&format!("Asked about closing {app}"), &why);
         self.questions += 1;
         // Never reused, even after a restart.
         let request_id = format!("close-{}-{}", now.as_second(), self.questions);
@@ -1234,8 +1296,10 @@ impl Mind {
         ask.approved = yes;
         let window_id = ask.window_id;
         let label = format!("app_offer({})", ask.app);
+        let left = format!("Left {} open", ask.app);
         if !yes {
             self.asks.remove(request_id);
+            self.deed(&left, "You said no to closing it.");
         }
         self.persona.appraise(
             if yes {
@@ -1273,6 +1337,7 @@ impl Mind {
         let (stimulus, event) = if worked {
             let now = self.now();
             self.persona.cheer(now);
+            self.deed(&format!("Closed {}", ask.app), "You said yes.");
             (Stimulus::CloseDone, Event::AppClosed)
         } else {
             let now = self.now();
@@ -1352,6 +1417,10 @@ impl Mind {
                 mood: Some(Mood::Alert),
                 ..Delivery::default()
             };
+            self.deed(
+                &format!("Reminded you: {}", clip(&r.text, 60)),
+                "You asked him to.",
+            );
             self.say(&body, event, &vars, how, out);
             self.shown.insert(r.id, body.clone());
         }
@@ -1441,6 +1510,10 @@ impl Mind {
                 let level = level.to_string();
                 self.say(body, Event::SassSet, &[("level", &level)], reply, out);
             }
+            Command::Talk(level) => self.turn(body, "talk", level, out),
+            Command::Activity(level) => self.turn(body, "activity", level, out),
+            Command::Panel if age_seconds > ORDER_STALE => out.push(late(body)),
+            Command::Panel => self.open_panel(body, out),
             Command::Thanks => {
                 self.persona.appraise(Appraisal::Thanks, now.timestamp());
                 self.say(body, Event::Thanks, &[], reply, out);
@@ -1486,14 +1559,19 @@ impl Mind {
         if age > ORDER_STALE {
             return out.push(late(body));
         }
-        let now = self.now();
-        self.questions += 1;
-        let request_id = format!("order-{}-{}", now.as_second(), self.questions);
         let action = if close {
             Action::CloseApp { app: app.clone() }
         } else {
             Action::OpenApp { app: app.clone() }
         };
+        self.run(body, close, app, action, out);
+    }
+
+    /// Send `action`, and remember what it was for until the body reports back.
+    fn run(&mut self, body: &str, close: bool, app: String, action: Action, out: &mut Vec<Out>) {
+        let now = self.now();
+        self.questions += 1;
+        let request_id = format!("order-{}-{}", now.as_second(), self.questions);
         let order = Order {
             body: body.to_string(),
             close,

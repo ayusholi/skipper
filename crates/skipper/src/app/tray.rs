@@ -16,6 +16,8 @@ impl App {
                 self.user_hidden = !self.user_hidden;
                 self.apply_visibility();
             }
+            // The brain serves it and knows its address.
+            Action::OpenPanel => self.on_typed(event_loop, "panel"),
             Action::ToggleStandDown => self.toggle_stand_down(event_loop),
             Action::ToggleSound => {
                 self.config.sound_enabled = !self.config.sound_enabled;

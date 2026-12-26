@@ -17,7 +17,7 @@ Brain: tokio + axum, rusqlite (bundled), jiff for time, keyring, tracing.
 
 ## Rules
 - The robot window never takes keyboard focus unless I open the input box.
-- Idle CPU under 2%, RAM under 80 MB. No busy loops: sleep until the next frame or event; drop to a low frame rate when nothing animates.
+- CPU low at rest, up to 20% of one core while animating, never in the way of other work. RAM under 80 MB. No busy loops: sleep until the next frame or event; drop to a low frame rate when nothing animates.
 - A panic or error in any feature (watcher, sound, tray, LLM) must not kill the robot. Log it and carry on.
 - Config: `~/.config/skipper/config.toml` for the body, `~/.config/skipper/brain.toml` for the brain
   (create with defaults if missing). Quiet hours are set in both and should match. Data: `~/.local/share/skipper/`. Logs: `~/.local/state/skipper/`.
@@ -50,13 +50,15 @@ crates/skipper-brain/        the brain
   src/persona/               traits, mood, drives, behaviour picker, quip bank, LineWriter, routine.rs (activity picker)
   src/mind/                  events in, commands out
   src/mind/work.rs           the plan, focus sessions, back from a break, debrief
+  src/mind/panel.rs          the control panel's state, the log of deeds (what and why), the talk and activity dials
+  src/panel.rs               the control panel's web routes: one-time code, cookie, files
   src/reminders.rs, breaks.rs, tasks.rs
   src/usage.rs, found.rs     screen time and best hours; possible tasks noticed in mail
   src/server.rs, registry.rs, token.rs     /health, /ws, connected bodies, auth
   src/db.rs, config.rs, clock.rs, paths.rs, logs.rs
-  assets/                    persona.toml, appraisals.toml, quips.toml, activities.toml (built into the binary)
+  assets/                    persona.toml, appraisals.toml, quips.toml, activities.toml, panel/ (built into the binary)
   migrations/                numbered SQL files (0004_activity.sql: activity log, 0005_work.sql: tasks and focus,
-                             0006_usage.sql: screen time, found tasks)
+                             0006_usage.sql: screen time, found tasks, 0007_deeds.sql: what he did and why)
 
 gnome-extension/             the GNOME add-on: app in front and window frames, never titles
 

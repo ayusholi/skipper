@@ -58,6 +58,27 @@ pub fn total(db: &Connection, from: Timestamp, to: Timestamp) -> Result<Total> {
     Ok(total)
 }
 
+/// Minutes at the screen in each hour since `from`, first used to last, gaps included.
+pub fn hours(db: &Connection, from: Timestamp, tz: &TimeZone) -> Result<Vec<(String, i64)>> {
+    let used: BTreeMap<i64, i64> = db
+        .prepare(
+            "SELECT hour, sum(millis) / 60000 FROM usage
+             WHERE hour >= ?1 AND hour < ?1 + 86400 GROUP BY hour",
+        )?
+        .query_map([from.as_second()], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_>>()?;
+    let (Some((&first, _)), Some((&last, _))) = (used.first_key_value(), used.last_key_value())
+    else {
+        return Ok(Vec::new());
+    };
+    let hours = (first..=last).step_by(HOUR as usize).map(|hour| {
+        let at = local(hour, tz).map(|t| t.strftime("%-H:%M").to_string());
+        let minutes = used.get(&hour).copied().unwrap_or(0).min(60);
+        (at.unwrap_or_default(), minutes)
+    });
+    Ok(hours.collect())
+}
+
 /// Local days with any use, from `from` on.
 pub fn days(db: &Connection, from: Timestamp, tz: &TimeZone) -> Result<usize> {
     let hours: Vec<i64> = db
@@ -178,6 +199,26 @@ mod tests {
 
     fn at(hour: i64) -> Timestamp {
         Timestamp::from_second(hour * HOUR).unwrap()
+    }
+
+    #[test]
+    fn hours_run_from_first_to_last_with_the_gaps() {
+        let db = crate::db::open_in_memory().unwrap();
+        let utc = TimeZone::UTC;
+        assert!(hours(&db, at(0), &utc).unwrap().is_empty());
+        record(
+            &db,
+            &[
+                span(9, "Brave", 40, 0),
+                span(9, "Code", 30, 0),
+                span(11, "Code", 5, 0),
+            ],
+        )
+        .unwrap();
+        let got = hours(&db, at(0), &utc).unwrap();
+        let want = [("9:00", 60), ("10:00", 0), ("11:00", 5)].map(|(h, m)| (h.to_string(), m));
+        assert_eq!(got, want);
+        assert!(hours(&db, at(12), &utc).unwrap().is_empty());
     }
 
     #[test]

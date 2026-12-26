@@ -1608,3 +1608,6 @@ fn follow_up_obeys_sass() {
 
 #[path = "work_tests.rs"]
 mod work_tests;
+
+#[path = "panel_tests.rs"]
+mod panel_tests;

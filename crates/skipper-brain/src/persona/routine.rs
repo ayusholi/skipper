@@ -96,6 +96,9 @@ pub struct FollowUp {
 #[serde(deny_unknown_fields)]
 pub struct Activity {
     pub id: String,
+    /// What the control panel calls it: "Looking around".
+    #[serde(default)]
+    pub doing: String,
     /// locomotion | idle | emotion | funny | cleaning | games | tricks | social | helpful | defect
     pub category: String,
     /// Cost, 0..=3.
@@ -265,6 +268,22 @@ impl Routine {
         };
         let w = a.weight * (1.0 + a.mood.dot(&s.mood)) * time;
         if w.is_finite() { w.max(0.0) } else { 0.0 }
+    }
+
+    /// Why he'd pick `a` in this mood, in plain words: the feeling that counted most for it.
+    pub fn reason(a: &Activity, m: &Levels) -> &'static str {
+        let pulls = [
+            (a.mood.energy * m.energy, "He had energy to spare."),
+            (-a.mood.energy * (1.0 - m.energy), "He was low on energy."),
+            (a.mood.irritation * m.irritation, "He was irritated."),
+            (a.mood.pride * m.pride, "He was pleased with himself."),
+            (a.mood.concern * m.concern, "He was worried."),
+        ];
+        let strongest = pulls.into_iter().max_by(|a, b| a.0.total_cmp(&b.0));
+        match strongest {
+            Some((pull, why)) if pull >= 0.1 => why,
+            _ => "Nothing needed him.",
+        }
     }
 
     /// A weighted random choice among what's allowed right now.

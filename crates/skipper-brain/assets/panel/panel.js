@@ -1,0 +1,174 @@
+"use strict";
+// Shows GET /panel/state and sends what's pressed to POST /panel/do. No other addresses.
+const EVERY = 2000, REPLY_LASTS = 7000;
+const DIALS = [
+  ["sass", "Sass", ["Plain", "Dry", "Sharp", "Commander"]],
+  ["talk", "Talk", ["Rarely", "Some", "Often", "A lot"]],
+  ["activity", "Activity", ["Still", "Calm", "Lively", "Restless"]],
+];
+const MOODS = ["Energy", "Irritation", "Pride", "Concern"];
+const $ = (id) => document.getElementById(id);
+const el = (tag, text, cls) => Object.assign(document.createElement(tag), { textContent: text ?? "", className: cls ?? "" });
+const span = (m) => (m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`);
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+// ---- drawing: each part is only redrawn when its own data has changed ----
+
+const seen = {};
+function changed(part, data) {
+  const now = JSON.stringify(data), was = seen[part];
+  seen[part] = now;
+  return was !== now;
+}
+
+function tasks(open, done) {
+  const row = (t, isDone, main) => {
+    const li = el("li", "", `${main ? "main" : ""} ${isDone ? "done" : ""}`), label = el("label"), box = el("input"), text = el("span", t.text);
+    box.type = "checkbox"; box.checked = isDone;
+    box.onchange = () => send(isDone ? { reopen: t.id } : { done: t.id });
+    if (t.note) text.append(el("small", t.note));
+    label.append(box, text); li.append(label);
+    return li;
+  };
+  const rows = [...open.map((t, i) => row(t, false, i === 0)), ...done.map((t) => row(t, true, false))];
+  $("tasks").replaceChildren(...rows);
+  if (!rows.length) $("tasks").append(el("p", "Nothing planned yet. Add the main thing first."));
+}
+
+function day(him) {
+  const tip = $("tip");
+  $("total").textContent = him.tracking ? `${span(him.minutes)} at the screen` : "Screen time is off";
+  $("chart").replaceChildren(...him.hours.map(([from, m]) => {
+    const b = el("button"), bar = el("i"), words = `Hour from ${from}, ${m} min`;
+    b.type = "button"; bar.style.height = `${(m / 60) * 100}%`; b.setAttribute("aria-label", words); b.append(bar);
+    b.onpointerenter = b.onfocus = () => {
+      const r = b.getBoundingClientRect();
+      tip.textContent = words; tip.style.left = `${r.left - 40}px`; tip.style.top = `${r.bottom - (r.height * m) / 60 - 38}px`; tip.style.opacity = 1;
+    };
+    b.onpointerleave = b.onblur = () => (tip.style.opacity = 0);
+    return b;
+  }));
+  $("hours").replaceChildren(...(him.hours.length ? [el("span", him.hours[0][0]), el("span", "Now")] : []));
+  $("apps").replaceChildren(...him.apps.flatMap(([app, m]) => [el("dt", app), el("dd", span(m))]));
+  if (!him.tracking) $("apps").append(el("dt", "Set track_apps = true in brain.toml."));
+}
+
+function dial([key, name, words]) {
+  const box = el("label", "", "dial"), knob = el("i", "", "knob"), range = el("input"), word = el("span");
+  Object.assign(range, { type: "range", min: 0, max: 3, step: 1 });
+  const show = () => {
+    knob.style.setProperty("--at", range.value / 3);
+    word.textContent = words[range.value]; range.setAttribute("aria-valuetext", words[range.value]);
+  };
+  range.oninput = show;
+  range.onchange = () => send({ say: `${key} ${range.value}` });
+  box.append(knob, el("b", name), word, range); $("dials").append(box);
+  return (level) => { range.value = level; show(); };
+}
+
+function mood(levels) {
+  // Numbers and fixed names only, so this is safe as HTML.
+  $("mood").innerHTML = levels.map((level, i) => {
+    const v = Math.min(1, Math.max(0, Number(level) || 0));
+    const ticks = [0, 0.25, 0.5, 0.75, 1].map((t) => `<path d="M52 15V21" stroke="var(--ink-soft)" stroke-width="2" transform="rotate(${-62 + t * 124} 52 54)"/>`).join("");
+    return `<div class="meter" role="img" aria-label="${MOODS[i]} ${Math.round(v * 100)} of 100"><svg viewBox="0 0 104 56">
+      <path d="M6 54V48A46 44 0 0 1 98 48V54Z" fill="var(--paper)" stroke="var(--ink)" stroke-width="3"/>${ticks}
+      <path d="M52 54V20" stroke="var(--crew)" stroke-width="3" stroke-linecap="round" transform="rotate(${-62 + v * 124} 52 54)"/>
+      <circle cx="52" cy="53" r="5" fill="var(--ink)"/></svg>${MOODS[i]}</div>`;
+  }).join("");
+}
+
+function tape(log) {
+  $("tape").replaceChildren(...log.map(([at, what, why]) => { const li = el("li"); li.append(el("span", at), el("b", what), el("small", why)); return li; }));
+  if (!log.length) $("tape").append(el("p", "Nothing yet today."));
+}
+
+let focusEnds = 0;
+function second() {
+  $("clock").textContent = new Date().toTimeString().slice(0, 5);
+  const left = Math.max(0, Math.round((focusEnds - Date.now()) / 1000)), on = left > 0;
+  $("left").textContent = on ? `${String(Math.floor(left / 60)).padStart(2, "0")}:${String(left % 60).padStart(2, "0")}` : "--:--";
+  $("go").textContent = on ? "Stop" : "Start"; $("mins").parentElement.hidden = on;
+}
+
+const turn = Object.fromEntries(DIALS.map((d) => [d[0], dial(d)]));
+let pressing = 0;
+function show({ up_seconds, him }) {
+  const h = Math.floor(up_seconds / 3600), days = Math.floor(h / 24);
+  const up = h < 1 ? "under an hour" : days ? `${plural(days, "day")} ${h % 24} h` : `${h} h`;
+  link(him.connected, him.connected ? `Skipper is here, brain up ${up}` : `The robot isn't running, brain up ${up}`);
+  $("doing").textContent = him.doing; $("why").textContent = him.why;
+  document.body.classList.toggle("busy", him.busy || pressing > 0);
+  if (changed("tasks", [him.tasks, him.done])) tasks(him.tasks, him.done);
+  if (changed("day", [him.tracking, him.hours, him.minutes, him.apps])) day(him);
+  if (changed("mood", him.mood)) mood(him.mood);
+  if (changed("log", him.log)) tape(him.log);
+  for (const [key] of DIALS) if (changed(key, him[key])) turn[key](him[key]);
+  $("quiet").checked = him.quiet; $("quiet").disabled = !him.connected;
+  focusEnds = him.focus ? Date.now() + him.focus.seconds_left * 1000 : 0;
+  second();
+}
+function link(on, words) { $("lamp").classList.toggle("on", on); $("link").textContent = words; }
+
+// ---- talking to the brain ----
+
+let shut = false, turnNumber = 0;
+function closed() {
+  shut = true;
+  link(false, "This page has been closed. Type panel to Skipper to open it again.");
+}
+async function look() {
+  if (shut || document.hidden) return;
+  const mine = ++turnNumber;
+  try {
+    const got = await fetch("/panel/state");
+    if (got.status === 401) return closed();
+    if (!got.ok) throw new Error(got.status);
+    const state = await got.json();
+    // An answer from before the latest press would put things back.
+    if (mine === turnNumber && !pressing) show(state);
+  } catch { link(false, "No answer from the brain. Trying again."); }
+}
+let hush;
+function reply(text) {
+  $("reply").textContent = text; document.body.classList.toggle("replying", !!text);
+  clearTimeout(hush); hush = setTimeout(() => reply(""), REPLY_LASTS);
+  if (!text) clearTimeout(hush);
+}
+/** True if it got there. */
+async function send(wish) {
+  if (shut) return false;
+  pressing++; document.body.classList.add("busy");
+  let sent = false;
+  try {
+    const got = await fetch("/panel/do", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(wish) });
+    if (got.status === 401) closed();
+    else if (!got.ok) reply("That didn't go through. Try it again.");
+    else { reply((await got.json()).reply); sent = true; }
+  } catch { reply("No answer from the brain. Try it again in a moment."); }
+  pressing--;
+  // Redraw what was pressed even if nothing came of it.
+  for (const part in seen) delete seen[part];
+  await look();
+  return sent;
+}
+function form(id, box, wish) {
+  $(id).onsubmit = async (e) => {
+    e.preventDefault();
+    const text = box.value.trim();
+    // Kept if it didn't get there.
+    if (text && (await send({ say: wish(text) })) && box.value.trim() === text) box.value = "";
+  };
+}
+form("add", $("add").elements[0], (text) => `add ${text}`);
+form("say", $("words"), (text) => text);
+$("quiet").onchange = (e) => send({ say: e.target.checked ? "quiet" : "wake up" });
+$("go").onclick = () => {
+  if (focusEnds > Date.now()) return send({ say: "stop" });
+  const minutes = Math.min(180, Math.max(5, Math.round(+$("mins").value) || 45));
+  $("mins").value = minutes;
+  send({ say: `focus ${minutes}m` });
+};
+document.addEventListener("visibilitychange", look);
+second(); setInterval(second, 1000);
+look(); setInterval(look, EVERY);
