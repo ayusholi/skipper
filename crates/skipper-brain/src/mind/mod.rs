@@ -786,6 +786,11 @@ impl Mind {
         }
         device.performing = None;
         let cause = device.cause.take();
+        // They are watching for it, so say when it doesn't come.
+        if outcome == Outcome::Skipped && cause.as_ref().is_some_and(|c| c.1 == panel::TRIED) {
+            let sorry = "I couldn't just then. Something else was going on.";
+            self.voice.said = (self.voice.said.0 + 1, sorry.into());
+        }
         if outcome == Outcome::Done {
             if let Some((what, why)) = cause {
                 self.deed(&what, &why);

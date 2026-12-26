@@ -1,5 +1,6 @@
 //! The control panel's side of the mind.
 
+use super::panel::TRIED;
 use super::*;
 
 fn view(r: &mut Rig) -> View {
@@ -215,4 +216,94 @@ fn old_deeds_go_and_the_log_is_todays() {
     r.clock.advance(Duration::from_secs(30 * 24 * 3600));
     r.mind.save();
     assert_eq!(kept(&r), 0);
+}
+
+// ---- the guide --------------------------------------------------------------
+
+/// Every value under `key` in the guide, such as each command it shows.
+fn in_guide(key: &str) -> Vec<String> {
+    let guide = include_str!("../../assets/panel/guide.json");
+    let topics: Vec<serde_json::Value> = serde_json::from_str(guide).unwrap();
+    let things = topics.iter().flat_map(|t| t["things"].as_array().unwrap());
+    let values = things.filter_map(|t| t[key].as_str());
+    values.map(String::from).collect()
+}
+
+#[test]
+fn the_guide_shows_every_command_and_nothing_he_does_not_know() {
+    use skipper_protocol::command::{Command, parse};
+    let kind = |text: &str| std::mem::discriminant(&parse(text));
+    let said = in_guide("say");
+    let unknown: Vec<_> = said
+        .iter()
+        .filter(|s| parse(s) == Command::Unknown)
+        .collect();
+    assert_eq!(unknown, ["what should I do first today?"], "only the chat");
+
+    let shown: Vec<_> = said.iter().map(|s| kind(s)).collect();
+    let readme = include_str!("../../../../README.md");
+    let (_, commands) = readme.split_once("\n## Commands\n").unwrap();
+    let (commands, _) = commands.split_once("\n## ").unwrap();
+    let rows = commands.lines().filter(|l| l.starts_with("| `"));
+    let typed = rows.flat_map(|l| l.split('|').nth(1).unwrap().split('`').skip(1).step_by(2));
+    let mut checked = 0;
+    for text in typed {
+        assert!(shown.contains(&kind(text)), "`{text}` isn't in the guide");
+        checked += 1;
+    }
+    assert!(checked > 40, "the README's table was read: {checked}");
+}
+
+#[test]
+fn the_guide_has_a_button_for_every_activity_that_needs_no_cause() {
+    let r = rig(10, 0);
+    let mut shown = in_guide("do");
+    // These follow from what the user did, and would show something untrue.
+    shown.extend(["take_post", "stack_cube", "clear_corner", "paint"].map(String::from));
+    shown.sort();
+    let mut known: Vec<_> = r.mind.routine.ids().map(String::from).collect();
+    known.sort();
+    assert_eq!(shown, known);
+}
+
+#[test]
+fn trying_an_activity_has_him_do_it_once_and_says_so_if_he_cannot() {
+    let mut r = rig(10, 0);
+    let (said, out) = r.mind.panel_perform("tiny_jump");
+    assert_eq!(said, "Hopping. Look at your screen.");
+    let sent = commands(out);
+    let hop = |c: &BrainCommand| matches!(c, BrainCommand::Perform { activity, asked: true, .. } if activity == "tiny_jump");
+    assert!(sent.len() == 1 && hop(&sent[0]), "{sent:?}");
+    let v = view(&mut r);
+    assert_eq!((&*v.doing, &*v.why), ("Hopping", TRIED));
+
+    let (said, out) = r.mind.panel_perform("yawn");
+    assert!(said.starts_with("One thing at a time") && out.is_empty());
+    let ended = |outcome| BodyEvent::ActivityEnded {
+        activity: "tiny_jump".into(),
+        outcome,
+    };
+    r.send(ended(Outcome::Done));
+    assert_eq!(deeds(&mut r)[0], ("Hopping".into(), TRIED.into()));
+
+    let before = view(&mut r).said.0;
+    r.mind.panel_perform("tiny_jump");
+    r.send(ended(Outcome::Skipped));
+    let (count, sorry) = view(&mut r).said;
+    assert!(
+        count == before + 1 && sorry.starts_with("I couldn't"),
+        "{sorry}"
+    );
+
+    assert_eq!(r.mind.panel_perform("rm -rf").0, "I don't know that one.");
+    r.typed("focus 30m");
+    let (said, out) = r.mind.panel_perform("yawn");
+    assert!(
+        !said.is_empty() && out.is_empty(),
+        "not during focus: {said}"
+    );
+    r.mind.disconnected(BODY);
+    let (said, out) = r.mind.panel_perform("yawn");
+    assert_eq!(said, "The robot has to be running for that.");
+    assert!(out.is_empty());
 }

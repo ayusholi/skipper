@@ -25,6 +25,8 @@ const SAME_DEED: i64 = 3600;
 const APPS_SHOWN: usize = 4;
 const MEMORIES_SHOWN: usize = 50;
 const DIARY_SHOWN: usize = 60;
+/// Why he did what was tried out on the guide page.
+pub(super) const TRIED: &str = "You tried it on the panel.";
 /// Stands in for a robot when none is connected.
 const NOBODY: &str = "panel";
 
@@ -388,6 +390,29 @@ impl Mind {
             spoken(&out)
         };
         (reply, Vec::new())
+    }
+
+    /// Tried out on the guide page: he does it now, if he's free.
+    pub fn panel_perform(&mut self, activity: &str) -> (String, Vec<Out>) {
+        let mut out = Vec::new();
+        let Some(known) = self.routine.get(activity) else {
+            return ("I don't know that one.".into(), out);
+        };
+        let (doing, place) = (known.doing.clone(), known.place);
+        let Some(body) = self.last_used_body() else {
+            return ("The robot has to be running for that.".into(), out);
+        };
+        if self.device(&body).performing.is_some() {
+            return ("One thing at a time. Ask again in a moment.".into(), out);
+        }
+        if self.too_busy_for_activity(&body, self.now()) {
+            let first = "a focus session, a question, a reminder or a fullscreen window";
+            return (format!("Not now: {first} comes first."), out);
+        }
+        self.act_out(&body, activity, place, true, &mut out);
+        let reply = format!("{doing}. Look at your screen.");
+        self.device(&body).cause = Some((doing, TRIED.into()));
+        (reply, out)
     }
 
     /// Ticked on the panel, by its own number, so a list that has moved on can't mislead.

@@ -269,6 +269,7 @@ impl State {
         self.think(|mind| {
             let (said, out) = match wish {
                 Wish::Say(text) => mind.panel_said(&text),
+                Wish::Perform(activity) => mind.panel_perform(&activity),
                 Wish::Done(id) => mind.panel_done(id),
                 Wish::Reopen(id) => mind.panel_reopen(id),
                 Wish::Remember(text) => mind.panel_remember(&text),

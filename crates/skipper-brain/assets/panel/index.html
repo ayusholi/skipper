@@ -65,6 +65,14 @@
     </div>
   </article>
 
+  <article class="tv plan guide" data-page="guide" hidden>
+    <div class="screen">
+      <h2>What he can do</h2>
+      <p><b>Try it</b> does it now. <b>Fill in</b> puts the words in the box below, for you to change and send. Anything in green can be typed to him.</p>
+      <ul id="topics"></ul>
+    </div>
+  </article>
+
   <article class="tv him">
     <div class="screen">
       <div id="face" role="img" aria-label="Skipper, a rusty yellow robot with a dot-matrix face"></div>
@@ -117,6 +125,16 @@
     </div>
   </article>
 
+  <article class="tv day guide" data-page="guide" hidden>
+    <div class="screen">
+      <h2 id="topic"></h2>
+      <div class="scroll" id="things-box" tabindex="0" aria-labelledby="topic">
+        <p id="about"></p>
+        <ul id="things"></ul>
+      </div>
+    </div>
+  </article>
+
   <article class="tv day job" data-page="jobs" hidden>
     <div class="screen">
       <div id="job-head"></div>
@@ -158,6 +176,7 @@
     <button class="key" data-open="memory">Memory</button>
     <button class="key" data-open="jobs">Jobs</button>
     <button class="key" data-open="crew">Crew</button>
+    <button class="key" data-open="guide">Guide</button>
   </nav>
 </section>
 </main>

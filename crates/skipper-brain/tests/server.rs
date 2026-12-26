@@ -382,6 +382,7 @@ async fn a_code_opens_the_panel_once_and_only_its_own_page_may_act() {
         "/theme.css",
         "/panel.css",
         "/panel.js",
+        "/guide.json",
         "/skipper.png",
         "/crew.webp",
         "/jost.ttf",

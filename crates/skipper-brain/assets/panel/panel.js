@@ -121,13 +121,14 @@ function link(on, words) { $("lamp").classList.toggle("on", on); $("link").textC
 let page = "today", editing = false;
 function open(name) {
   page = name; editing = false; delete seen.memory; delete seen.member;
-  document.body.classList.toggle("on-jobs", name === "jobs" || name === "crew");
+  document.body.classList.toggle("on-jobs", ["jobs", "crew", "guide"].includes(name));
   if (name !== "crew") { $("face").className = ""; $("face").style.backgroundPosition = ""; }
   for (const part of document.querySelectorAll("[data-page]")) part.hidden = part.dataset.page !== name;
   for (const key of document.querySelectorAll("[data-open]")) {
     const on = key.dataset.open === name;
     key.classList.toggle("lit", on); on ? key.setAttribute("aria-current", "page") : key.removeAttribute("aria-current");
   }
+  if (name === "guide") guide();
   look();
 }
 for (const key of document.querySelectorAll("[data-open]")) key.onclick = () => { whose = ""; open(key.dataset.open); };
@@ -381,6 +382,35 @@ async function muster() {
   const got = await fetch("/panel/crew");
   if (!got.ok) throw new Error(got.status);
   crewPage(await got.json());
+}
+
+// ---- the guide: what he can do, and a button to try it ----
+
+let topics, topic = 0;
+function thing(t) {
+  const li = el("li"), words = el("div"), name = t.say || t.how;
+  words.append(el("b", name, t.say ? "typed" : ""), el("small", t.text)); li.append(words);
+  const act = t.go ? ["Open", () => open(t.go)]
+    : t.fill ? ["Fill in", () => { $("words").value = t.say; $("words").focus(); }]
+    : t.say || t.do ? ["Try it", async (b) => { b.disabled = true; await send(t.do ? { perform: t.do } : { say: t.say }); b.disabled = false; }] : null;
+  if (act) { const b = press(act[0], `${act[0]}: ${name}`, act[1]); b.className = act[0] === "Try it" ? "yes" : ""; li.append(b); }
+  return li;
+}
+async function guide() {
+  try {
+    if (!topics) {
+      const got = await fetch("/panel/guide.json");
+      if (!got.ok) throw new Error(got.status);
+      topics = await got.json();
+    }
+  } catch { $("topic").textContent = "The guide didn't load"; $("about").textContent = "Press Guide to try again."; return; }
+  $("topics").replaceChildren(...topics.map((t, i) => {
+    const li = el("li"), b = press(t.title, t.title, () => { topic = i; guide(); $("things-box").scrollTop = 0; $("topics").children[i].firstChild.focus(); });
+    if (i === topic) b.setAttribute("aria-current", "true"); li.append(b);
+    return li;
+  }));
+  $("topic").textContent = topics[topic].title; $("about").textContent = topics[topic].about;
+  $("things").replaceChildren(...topics[topic].things.map(thing));
 }
 
 // ---- talking to the brain ----

@@ -87,6 +87,7 @@ Only the command box ever takes the keyboard.
 | `today` / `week` | Screen time, most used apps and, after a week, your best hours; how you scored the days |
 | `7` | In the evening: how the day was, 1 to 10. Goes with that day's diary page |
 | `list` / `cancel 2` | Pending reminders and their numbers; drop one |
+| `open firefox` / `close firefox` | Opens an app; asks its window to close |
 | `quiet` / `wake up` | Stand down on and off |
 | `stop nagging about breaks for 7 days` | Mute `breaks`, `apps`, `greetings`, `chatter`, `questions` or `drifting` (7 days if you give none) |
 | `status` | How he feels; the numbers go to the brain's log |
@@ -118,6 +119,10 @@ cannot be muted, and get through quiet hours and stand down.
 `panel` opens a page in your browser: today's tasks, screen time by hour, the focus clock, what he is
 doing and why, his mood, the dials (sass, talk, activity) and a log of what he did today with the
 reason for each. The box at the bottom takes anything his own box takes.
+
+Its **Guide** page lists what he can do, by subject, with a button beside each. **Try it** does it now; **Fill in** puts the
+words in the box for you to change and send, for whatever costs money or changes your own things. The text is
+in `crates/skipper-brain/assets/panel/guide.json`; a test fails if a command in the table above, or an activity, isn't in it.
 
 The brain serves it to this laptop only. `panel` opens it with a code that works once, within a minute;
 after that the browser stays let in until the brain restarts. Bookmarks need a fresh `panel` then.

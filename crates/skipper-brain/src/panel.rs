@@ -39,6 +39,7 @@ fn file(name: &str) -> Option<(&'static str, &'static [u8])> {
         "theme.css" => ("text/css", file!("theme.css")),
         "panel.css" => ("text/css", file!("panel.css")),
         "panel.js" => ("text/javascript", file!("panel.js")),
+        "guide.json" => ("application/json", file!("guide.json")),
         "skipper.png" => ("image/png", file!("skipper.png")),
         "crew.webp" => ("image/webp", file!("crew.webp")),
         "michroma.ttf" => ("font/ttf", file!("michroma.ttf")),
@@ -173,6 +174,8 @@ async fn crew(Shared(state): Shared<Arc<State>>, headers: HeaderMap) -> Response
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Wish {
     Say(String),
+    /// One of his activities, by its id.
+    Perform(String),
     Done(i64),
     Reopen(i64),
     Remember(String),

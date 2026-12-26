@@ -1,0 +1,125 @@
+[
+  { "title": "Meet him", "about": "He lives at the bottom right of your screen. Only his command box ever takes the keyboard.", "things": [
+    { "say": "status", "text": "How he feels right now." },
+    { "say": "thanks", "text": "He appreciates it. It lifts his mood." },
+    { "how": "Click him", "text": "He says something. Click him again to dismiss it, or click the bubble to keep it up." },
+    { "how": "Double-click him", "text": "Opens his command box. Enter runs what you typed, Esc closes it. The box at the bottom of this page does the same." },
+    { "how": "Drag him", "text": "Moves him. He remembers the spot." },
+    { "how": "Right-click him", "text": "A small menu: say something, control panel, quit." },
+    { "how": "Use his tray icon", "text": "Hide him, stand him down, mute him, start him on login, or open his settings." },
+    { "say": "what should I do first today?", "fill": true, "text": "Anything that isn't a command gets a real answer. Needs enabled = true under [llm] in brain.toml." },
+    { "say": "panel", "text": "Opens this control panel, in a new tab." }
+  ] },
+  { "title": "Reminders", "about": "A reminder stays on screen until you click it. Your own get through quiet hours and stand down.", "things": [
+    { "say": "timer 1m", "text": "A countdown. This one rings in a minute." },
+    { "say": "remind me in 2m to look out of the window", "text": "Rings after that long. Also 90s, 1h30m or 2 hours." },
+    { "say": "remind me at 18:30 to call mum", "fill": true, "text": "Rings at that time, or tomorrow if it has passed." },
+    { "say": "remind me in 1h to take the tablets!", "fill": true, "text": "The ! at the end marks it as important." },
+    { "say": "list", "text": "What's waiting, with a number for each." },
+    { "say": "cancel 1", "fill": true, "text": "Drops the reminder with that number." }
+  ] },
+  { "title": "Tasks", "about": "Try the first three in order to see a task from start to finish.", "things": [
+    { "say": "add a test task", "text": "Puts it on today's list." },
+    { "say": "tasks", "text": "What's open, numbered." },
+    { "say": "done a test task", "text": "Finishes it, by its words or its number. He stacks a cube in his corner. It counts as one done today." },
+    { "say": "drop a test task", "text": "Takes it off the list without finishing it." },
+    { "say": "plan the report, call the bank, gym", "fill": true, "text": "Today's tasks in one go, the main one first." },
+    { "say": "add pay rent by friday", "fill": true, "text": "A task with a day: today, tomorrow, by friday or by 2027-01-31." },
+    { "say": "I need to call the bank", "fill": true, "text": "Also goes on the list. So does \"don't forget to\"." },
+    { "say": "split the report", "fill": true, "text": "Three to five small steps for a task, added if you say yes." },
+    { "say": "pending", "text": "What he found in your mail that looks like a task. Needs Gmail connected." }
+  ] },
+  { "title": "Focus", "about": "He takes a post beside your work with the minutes left on his screen, and holds back mail, nudges and wandering.", "things": [
+    { "say": "focus 5m", "text": "Five minutes on your main task. It replaces a session that's already running." },
+    { "say": "stop", "text": "Ends the session early." },
+    { "say": "focus 45m on the report", "fill": true, "text": "On a task you name. 45 minutes if you give no time, 3 hours at most." },
+    { "how": "Drift to another app", "text": "After 4 minutes of focus time in an app that isn't part of the job, he asks about it." }
+  ] },
+  { "title": "Your day", "about": "He counts minutes by app, never window titles or websites. They leave this laptop only with [llm] switched on.", "things": [
+    { "say": "today", "text": "Screen time and your most used apps." },
+    { "say": "week", "text": "The same for the week, and how you scored the days." },
+    { "say": "debrief", "text": "The day so far: done, time focused, carried over. In the evening he gives it by himself." },
+    { "say": "7", "fill": true, "text": "How the day was, 1 to 10. He takes it in the evening." },
+    { "how": "Sit down in the morning", "text": "Between 5:00 and 12:00 he brings you up to date once, and asks for the plan." },
+    { "how": "See it as a picture", "go": "today", "text": "The Today page has your tasks and screen time by hour." }
+  ] },
+  { "title": "Memory", "about": "What you tell him is kept word for word. It leaves this laptop only with [llm] switched on.", "things": [
+    { "say": "memories", "text": "The latest things he knows." },
+    { "say": "remember I write best in the mornings", "fill": true, "text": "Kept as you typed it. \"Remember to\" makes a task instead." },
+    { "say": "what do you know about Priya", "fill": true, "text": "Everything he has on that." },
+    { "say": "forget Priya", "fill": true, "text": "Drops it, after you say yes." },
+    { "say": "keep ask Sam about the lease", "fill": true, "text": "Puts a note or a link in his crate. He brings it up when a task needs it." },
+    { "say": "crate", "text": "What's in the crate, numbered." },
+    { "say": "crate 2", "fill": true, "text": "Takes that one out. A link opens." },
+    { "how": "Correct or delete any of it", "go": "memory", "text": "The Memory page also has his diary, and the plants you grew by focusing." }
+  ] },
+  { "title": "Jobs and crew", "about": "Work he and his crew do by themselves. A job uses your Claude account, so nothing here starts one until you press Send. Needs enabled = true under [jobs] in brain.toml.", "things": [
+    { "say": "jobs", "text": "What's running and what's waiting." },
+    { "say": "crew", "text": "Who is on what, and today's spending." },
+    { "say": "research which desk is quietest", "fill": true, "text": "Searches the web and brings a short report." },
+    { "say": "catch me up on skipper", "fill": true, "text": "What changed in that repository lately, and what looks unfinished." },
+    { "say": "fix the typo in the notes in skipper", "fill": true, "text": "Makes the change in a copy. Nothing reaches your repository without your yes." },
+    { "say": "scout: research which desk is quietest", "fill": true, "text": "Gives the job to one of the crew by name." },
+    { "say": "stop job", "fill": true, "text": "Stops the one that's running. With a number, that one." },
+    { "say": "stop all jobs", "fill": true, "text": "Stops everything, and empties the line." },
+    { "how": "Read a report", "go": "jobs", "text": "The Jobs page has each job step by step, with its cost." },
+    { "how": "Change the crew", "go": "crew", "text": "Names, paint, what they take, and a daily limit for each." }
+  ] },
+  { "title": "Apps and quiet", "about": "How much he says and does, and the apps he opens and closes for you.", "things": [
+    { "say": "quiet", "text": "Stand down: no sounds and no remarks. Your reminders still ring." },
+    { "say": "wake up", "text": "Back on duty." },
+    { "say": "open firefox", "fill": true, "text": "Opens an app by its name." },
+    { "say": "close firefox", "fill": true, "text": "Asks its window to close, as its own close button would. He never kills a program." },
+    { "say": "sass 3", "fill": true, "text": "From 0, plain and polite, to 3, full commander. The Sass dial below does the same." },
+    { "say": "talk 2", "fill": true, "text": "How much he says unasked, 0 to 3. At 0, only reminders and breaks." },
+    { "say": "activity 2", "fill": true, "text": "How often he finds himself something to do, 0 to 3. At 0, only for a reason." },
+    { "say": "stop nagging about breaks for 7 days", "fill": true, "text": "Mutes one subject: breaks, apps, greetings, chatter, questions or drifting." }
+  ] },
+  { "title": "By himself", "about": "These have no button, as they answer something that happens. Here is how to set each one off.", "things": [
+    { "how": "Leave him to it", "text": "Every few minutes he finds something to do: a stretch, a hop, a short walk. The Activity dial below sets how often. At 0 he only moves for a reason." },
+    { "how": "Unplug the charger", "text": "His face changes and he beeps. The same for plugging in, Wi-Fi, Bluetooth, and a battery at 20% and 10%." },
+    { "how": "Rush the mouse at him", "text": "He runs for it. Move it slowly nearby and he may follow." },
+    { "how": "Rest the mouse beside him", "text": "He taps at it." },
+    { "how": "Come back after 15 minutes away", "text": "He waves." },
+    { "how": "Play some music", "text": "Bars dance on his screen and he sways along." },
+    { "how": "Work without a break", "text": "After 50 minutes he suggests one, when you pause typing." },
+    { "how": "Leave a big app unused", "text": "After 20 minutes he offers to close it. Nothing closes without your yes." },
+    { "how": "Get new mail", "text": "An envelope on his screen. Click him for the sender and subject. Needs Gmail connected." },
+    { "how": "Stay past sunset", "text": "The lamp on his antenna comes on. While he sleeps it glows green." },
+    { "how": "Focus through the month", "text": "The plant in his corner grows. On Sunday evening he paints your week." }
+  ] },
+  { "title": "Moves", "about": "Watch the robot on your screen, not the one on this page. He does one at a time.", "things": [
+    { "do": "tiny_jump", "how": "Hop", "text": "Three small ones." },
+    { "do": "big_jump", "how": "Jump for joy", "text": "One big one." },
+    { "do": "random_walk", "how": "Go for a walk", "text": "Off to somewhere else on the screen." },
+    { "do": "fast_run", "how": "Run a fast lap", "text": "Along the edge of the screen." },
+    { "do": "walk_backwards", "how": "Walk backwards", "text": "Along the bottom of the screen." },
+    { "do": "walk_sideways", "how": "Walk sideways", "text": "Along the bottom, wiping as he goes." },
+    { "do": "tiptoe", "how": "Tiptoe", "text": "Low and slow." },
+    { "do": "edge_peek", "how": "Peek round the edge", "text": "Half off the screen, then back." },
+    { "do": "lean_edge", "how": "Lean on the edge", "text": "For eight seconds." },
+    { "do": "look_around", "how": "Look around", "text": "Left, right, then alert." },
+    { "do": "sit", "how": "Sit down", "text": "For six seconds." },
+    { "do": "nap", "how": "Take a nap", "text": "Lies down for up to 40 seconds, with his lamp green." },
+    { "do": "yawn", "how": "Yawn", "text": "With a stretch." },
+    { "do": "wake_up", "how": "Wake up", "text": "A stretch and a small hop." },
+    { "do": "clean_self", "how": "Clean himself up", "text": "One side, then the other." },
+    { "do": "fix_voice_box", "how": "Fix his voice box", "text": "Two thumps, with sparks." }
+  ] },
+  { "title": "Feelings", "about": "He shows these by himself when something causes them. Here you can see each one now.", "things": [
+    { "do": "proud", "how": "Proud", "text": "Hands on hips." },
+    { "do": "excited", "how": "Excited", "text": "Hops, arms in the air." },
+    { "do": "laugh", "how": "Laughing", "text": "He shakes with it." },
+    { "do": "surprised", "how": "Surprised", "text": "A spark and a jump back." },
+    { "do": "curious", "how": "Curious", "text": "Leans in for a look." },
+    { "do": "confused", "how": "Puzzled", "text": "Tilts his head and scratches it." },
+    { "do": "scratch_head", "how": "Scratching his head", "text": "Just the scratch." },
+    { "do": "embarrassed", "how": "Embarrassed", "text": "Trips, then covers his face." },
+    { "do": "grumble", "how": "Grumbling", "text": "One stamp." },
+    { "do": "angry", "how": "Angry", "text": "Three stamps, then he cools off." },
+    { "do": "sad", "how": "Sad", "text": "A bolt drops off him. He recovers." },
+    { "do": "cry", "how": "Crying", "text": "It passes." },
+    { "do": "breathe", "how": "Standing easy", "text": "Slow breaths." },
+    { "do": "blink", "how": "Blinking", "text": "Twice." }
+  ] }
+]
