@@ -11,8 +11,8 @@ use super::paint::*;
 use super::power::CENTRE;
 use super::robot::{Antenna, INSET};
 use super::solid::{
-    self, CLEATS, Canvas, Mat, Mesh, P2, Paint, Place, Slab, V3, curve, merged, project, round_box,
-    sub, turned,
+    self, CLEATS, Canvas, Mat, Mesh, P2, Paint, Place, Slab, V3, curve, merged, norm, project,
+    round_box, sub, turned,
 };
 
 /// The middle of him, and the floor under him.
@@ -54,10 +54,12 @@ const TRACK_X: f32 = 29.0;
 /// Where the speaker grille is on his chest, and where its front is.
 pub const GRILLE: (f32, f32, f32) = (60.0, 99.0, 6.0);
 const CHEST: f32 = 19.0;
-/// The antenna: where the stalk starts, where the bulb sits, and the bend between, degrees.
+/// The antenna: where the stalk starts, where the lamp sits, and the bend between, degrees.
 const STALK: P2 = (60.0, 25.0);
 const BULB: P2 = (64.5, 10.5);
 const KINK: f32 = 12.0;
+/// How big the lamp's glass is.
+const LAMP: f32 = 4.9;
 
 /// Half of what `(wide, deep)` shows as when turned.
 fn half((wide, deep): P2, yaw: f32) -> f32 {
@@ -282,7 +284,7 @@ struct Stage {
     layers: [Canvas; 3],
     body: Option<([Place; 2], [f32; 2])>,
     /// The last: whether it's shaded already.
-    head: Option<(Place, [V3; 3], Mat, bool)>,
+    head: Option<(Place, [V3; 3], bool)>,
 }
 
 pub struct Figure {
@@ -411,10 +413,9 @@ impl Figure {
         }
 
         let [foot, bend, tip] = stalk(&antenna, pose.turn.sway);
-        let lamp = flat(antenna.bulb);
         // With nothing in front of him, his face can change without shading him again.
         let clear = pose.carry.is_none() && pose.arms.iter().flatten().all(|a| a.out <= 0.02);
-        let head_is = (stance.head, [foot, bend, tip], lamp, clear);
+        let head_is = (stance.head, [foot, bend, tip], clear);
         if stage.head != Some(head_is) {
             head.copy(body);
             for m in &self.head {
@@ -422,11 +423,25 @@ impl Figure {
             }
             let at = |p| stance.head.at(p);
             let wire = flat(IRON[0]);
-            for (a, b) in [(foot, bend), (bend, tip)] {
-                let stalk = Place::between(at(a), at(b), 0.9);
-                put(head, &self.tube, wire, &stalk, 0.0);
+            let mut rod = |a: V3, b: V3, r: f32, mat: Mat| {
+                put(head, &self.tube, mat, &Place::between(at(a), at(b), r), 0.0);
+            };
+            rod(foot, bend, 0.9, wire);
+            rod(bend, tip, 0.9, wire);
+            // A spring at the foot.
+            let along = |from: V3, to: V3, far: f32| {
+                let d = norm(sub(to, from));
+                [0, 1, 2].map(|i| from[i] + d[i] * far)
+            };
+            for up in [2.4, 3.6, 4.8, 6.0] {
+                let coil = |up| along(foot, bend, up);
+                rod(coil(up), coil(up + 0.7), 2.0, flat(PLATE[0]));
             }
-            put(head, &self.ball, lamp, &Place::ball(at(tip), 4.4), 0.0);
+            // Below the glass and above it.
+            for (far, r) in [(3.2, 3.7), (-2.7, 3.5)] {
+                let end = Place::ball(at(along(tip, bend, far)), r);
+                put(head, &self.ball, wire, &end, 0.0);
+            }
             if clear {
                 head.shade(scale);
             }
@@ -462,8 +477,16 @@ impl Figure {
         if !clear {
             top.shade(scale);
         }
-        // After the shading: his face is a light, and has to be read from across the room.
+        // After the shading: these are lights, and his face has to be read from across the room.
         put(top, &self.glass, self.glass.mat, &stance.head, 0.0);
+        let lamp = Mat::Lamp(colour(antenna.glass), antenna.lit);
+        put(
+            top,
+            &self.ball,
+            lamp,
+            &Place::ball(stance.head.at(tip), LAMP),
+            0.0,
+        );
         top.onto(pm);
     }
 }

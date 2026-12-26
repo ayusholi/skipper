@@ -13,10 +13,11 @@ use tiny_skia::{
 };
 
 use super::arm::{ArmPose, Side};
+use super::crew::mixed;
 use super::figure::{Figure, GRILLE, Stance, TRACK_LOOP};
 use super::paint::*;
 use super::props;
-use crate::render::animation::{Body, Expression, Facing, Pose, Turn};
+use crate::render::animation::{Body, CHARGE_STEPS, Expression, Facing, Pose, Turn};
 
 /// The window, logical px.
 pub const BOX: (f32, f32) = (160.0, 140.0);
@@ -67,6 +68,8 @@ pub struct FrameKey {
     turn: TurnKey,
     carry: Option<bool>,
     desk: bool,
+    dark: bool,
+    charge: u8,
 }
 
 /// Facing, then head tilt, lean (whole degrees), crouch, lie and spin (5% steps), jolt (whole px).
@@ -185,6 +188,8 @@ impl RobotRenderer {
             ],
             carry: pose.carry,
             desk: pose.desk,
+            dark: pose.dark,
+            charge: pose.charge,
         }
     }
 
@@ -239,6 +244,8 @@ impl RobotRenderer {
             },
             carry: key.carry,
             desk: key.desk,
+            dark: key.dark,
+            charge: key.charge,
         }
     }
 
@@ -283,6 +290,10 @@ impl RobotRenderer {
         draw_shadow(pm, &snapped, scale);
     }
 }
+
+/// His lamp when it's off, and its light while he sleeps.
+const LAMP_GLASS: Color = rgb(0x8c, 0x88, 0x7c);
+const CHARGE: Color = rgb(0x46, 0xdd, 0x5a);
 
 /// Ground shadow stays put; it grows a little as Skipper sinks toward it, and is as wide
 /// as his tracks are, turned as they are.
@@ -453,33 +464,45 @@ fn draw_sparks(pm: &mut Pixmap, crackle: u8, ts: Transform) {
     }
 }
 
-/// The antenna's share of a mood.
+/// The antenna, and the lamp on it.
 #[derive(Clone, Copy)]
 pub struct Antenna {
-    /// Bulb offset from its resting spot, logical px.
+    /// Lamp offset from its resting spot, logical px.
     pub lean: (f32, f32),
-    pub bulb: Color,
-    /// Halo opacity.
-    glow: f32,
+    /// The colour of its glass, and how brightly it's lit, 0 to 1.
+    pub glass: Color,
+    pub lit: f32,
 }
 
 impl Antenna {
     /// As it is now, between two moods or not.
     pub fn now(pose: &Pose) -> Antenna {
-        Antenna::of(pose.from).mix(Antenna::of(pose.expression), pose.blend)
+        let of = |e| Antenna::of(e, pose.dark, pose.charge);
+        of(pose.from).mix(of(pose.expression), pose.blend)
     }
 
-    fn of(expression: Expression) -> Antenna {
-        let (lean, bulb, glow) = match expression {
-            Expression::Alert => ((-4.5, -2.0), AMBER_HOT, 0.9),
-            Expression::Pleased => ((1.5, -1.0), GLOW, 0.6),
-            Expression::Annoyed => ((7.0, 4.0), ALERT, 0.65),
-            Expression::Sleeping => ((12.0, 9.0), STEEL_DARK, 0.0),
-            Expression::Thinking => ((-10.0, 1.5), BOLT, 0.7),
-            Expression::Sad | Expression::Crying => ((10.0, 7.0), STEEL_DARK, 0.15),
-            _ => ((0.0, 0.0), AMBER, 0.55),
+    /// Lit once the sun is down, in the colour of his mood. Asleep, green at any hour.
+    fn of(expression: Expression, dark: bool, charge: u8) -> Antenna {
+        let (lean, light, lit) = match expression {
+            Expression::Alert => ((-4.5, -2.0), AMBER_HOT, 1.0),
+            Expression::Pleased => ((1.5, -1.0), GLOW, 0.8),
+            Expression::Annoyed => ((7.0, 4.0), ALERT, 0.85),
+            Expression::Sleeping => {
+                let lit = f32::from(charge) / f32::from(CHARGE_STEPS);
+                ((12.0, 9.0), CHARGE, lit)
+            }
+            Expression::Thinking => ((-10.0, 1.5), BOLT, 0.85),
+            Expression::Sad | Expression::Crying => ((10.0, 7.0), AMBER, 0.25),
+            _ => ((0.0, 0.0), AMBER, 0.8),
         };
-        Antenna { lean, bulb, glow }
+        let on = dark || expression == Expression::Sleeping;
+        let lit = if on { lit } else { 0.0 };
+        Antenna {
+            lean,
+            // Even a little light colours all of the glass.
+            glass: mixed(LAMP_GLASS, light, lit.sqrt()),
+            lit,
+        }
     }
 
     /// `t` = 0 is `self`, 1 is `to`.
@@ -487,29 +510,25 @@ impl Antenna {
         if t >= 1.0 {
             return to;
         }
-        let f = |a: f32, b: f32| a + (b - a) * t.max(0.0);
-        let color = Color::from_rgba(
-            f(self.bulb.red(), to.bulb.red()),
-            f(self.bulb.green(), to.bulb.green()),
-            f(self.bulb.blue(), to.bulb.blue()),
-            1.0,
-        );
+        let t = t.max(0.0);
+        let f = |a: f32, b: f32| a + (b - a) * t;
         Antenna {
             lean: (f(self.lean.0, to.lean.0), f(self.lean.1, to.lean.1)),
-            bulb: color.unwrap_or(to.bulb),
-            glow: f(self.glow, to.glow),
+            glass: mixed(self.glass, to.glass, t),
+            lit: f(self.lit, to.lit),
         }
     }
 }
 
 /// The light round his lamp, at `(x, y)`.
 fn draw_glow(pm: &mut Pixmap, antenna: &Antenna, (x, y): (f32, f32), ts: Transform) {
-    const R: f32 = 10.0;
+    const R: f32 = 15.0;
+    if antenna.lit <= 0.0 {
+        return;
+    }
     let at = Point::from_xy(x, y);
-    let stops = vec![
-        GradientStop::new(0.0, with_alpha(antenna.bulb, antenna.glow)),
-        GradientStop::new(1.0, with_alpha(antenna.bulb, 0.0)),
-    ];
+    let stop = |at, a: f32| GradientStop::new(at, with_alpha(antenna.glass, a * antenna.lit));
+    let stops = vec![stop(0.0, 0.9), stop(0.35, 0.5), stop(1.0, 0.0)];
     let light = RadialGradient::new(
         at,
         0.0,
@@ -848,11 +867,45 @@ mod tests {
 
     #[test]
     fn sad_and_crying_droop_the_antenna() {
-        let rest = Antenna::of(Expression::Idle);
+        let at_night = |e| Antenna::of(e, true, 0);
+        let rest = at_night(Expression::Idle);
         for e in [Expression::Sad, Expression::Crying] {
-            let a = Antenna::of(e);
+            let a = at_night(e);
             assert!(a.lean.0 > rest.lean.0 && a.lean.1 > rest.lean.1, "{e:?}");
-            assert!(a.glow < rest.glow, "{e:?}");
+            assert!(a.lit < rest.lit, "{e:?}");
+        }
+    }
+
+    #[test]
+    fn his_lamp_is_lit_after_sunset_and_green_while_he_sleeps() {
+        for e in Expression::ALL {
+            let lit = |dark| Antenna::of(e, dark, 0).lit > 0.0;
+            assert!(!lit(false), "{e:?} by day");
+            assert_eq!(lit(true), e != Expression::Sleeping, "{e:?} at night");
+        }
+        // What shows in the middle of it.
+        let lamp = |pose: Pose| {
+            let (x, y) = Stance::of(&pose).lamp(&Antenna::now(&pose), 0.0);
+            let at = |v: f32| ((v + INSET.0) * 2.0) as u32;
+            let p = render(pose).pixel(at(x), at(y)).unwrap();
+            [p.red(), p.green(), p.blue()].map(i32::from)
+        };
+        let up = |dark| Pose {
+            dark,
+            ..Pose::rest()
+        };
+        let [r, _, b] = lamp(up(false));
+        assert!(r - b < 40, "plain glass by day");
+        let [r, _, b] = lamp(up(true));
+        assert!(r > 240 && r - b > 40, "warm light at night: {r} {b}");
+        for dark in [false, true] {
+            let [r, g, b] = lamp(Pose {
+                expression: Expression::Sleeping,
+                from: Expression::Sleeping,
+                charge: CHARGE_STEPS,
+                ..up(dark)
+            });
+            assert!(g > r + 40 && g > b + 40, "green asleep: {r} {g} {b}");
         }
     }
 
@@ -1150,6 +1203,51 @@ mod tests {
             let (paint, ts) = (Default::default(), Transform::identity());
             let him = render_at(turned(yaw, yaw), 4.0);
             sheet.draw_pixmap(x, y, him.as_ref(), &paint, ts, None);
+        }
+        sheet.save_png(path).unwrap();
+    }
+
+    /// Dev aid, as above: his lamp by day, by night and asleep.
+    #[test]
+    #[ignore = "writes a picture"]
+    fn lamp_sheet() {
+        use Expression::*;
+        let path = std::env::var("SKIPPER_PREVIEW").expect("set SKIPPER_PREVIEW");
+        let mut sheet = Pixmap::new(480 * 4, 420 * 3).unwrap();
+        for (i, (expression, dark, charge)) in [
+            (Idle, false, 0),
+            (Alert, false, 0),
+            (Sleeping, false, 3),
+            (Sleeping, false, CHARGE_STEPS),
+            (Idle, true, 0),
+            (Alert, true, 0),
+            (Sleeping, true, 1),
+            (Sleeping, true, CHARGE_STEPS),
+            (Annoyed, true, 0),
+            (Thinking, true, 0),
+            (Pleased, true, 0),
+            (Sad, true, 0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let pose = Pose {
+                expression,
+                from: expression,
+                dark,
+                charge,
+                ..turned(18.0, 18.0)
+            };
+            let mut cell = Pixmap::new(480, 420).unwrap();
+            cell.fill(if dark {
+                Color::from_rgba8(0x1c, 0x22, 0x2c, 255)
+            } else {
+                Color::from_rgba8(0xc9, 0xd3, 0xdc, 255)
+            });
+            let (paint, ts) = (Default::default(), Transform::identity());
+            cell.draw_pixmap(0, 0, render_at(pose, 3.0).as_ref(), &paint, ts, None);
+            let (x, y) = ((i % 4) as i32 * 480, (i / 4) as i32 * 420);
+            sheet.draw_pixmap(x, y, cell.as_ref(), &paint, ts, None);
         }
         sheet.save_png(path).unwrap();
     }

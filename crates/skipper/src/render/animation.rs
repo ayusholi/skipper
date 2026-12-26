@@ -45,6 +45,10 @@ pub struct Pose {
     pub carry: Option<bool>,
     /// Sitting at his desk.
     pub desk: bool,
+    /// The sun is down: his lamp is lit.
+    pub dark: bool,
+    /// Asleep, his lamp glows green like a charger's: 0 not yet, then 1 to [`CHARGE_STEPS`].
+    pub charge: u8,
 }
 
 /// How he is turned and leaning, from [`crate::app::weight`]. All nought: square to us.
@@ -270,6 +274,8 @@ impl Pose {
             turn: Turn::default(),
             carry: None,
             desk: false,
+            dark: false,
+            charge: 0,
         }
     }
 }
@@ -287,6 +293,11 @@ impl From<Mood> for Expression {
     }
 }
 
+/// How bright the green light gets, in steps, and how long it takes to swell and fade.
+pub const CHARGE_STEPS: u8 = 10;
+const CHARGE_PERIOD_S: f32 = 4.0;
+/// A blink or a yawn shuts his eyes too. He's asleep once they have been shut this long.
+const DOZED_OFF: Duration = Duration::from_millis(1300);
 /// Bob amplitude (logical px) and period.
 const BOB_PX: f32 = 2.0;
 const BOB_PERIOD_S: f32 = 3.0;
@@ -518,6 +529,16 @@ impl Animator {
             let since = now.saturating_duration_since(self.changed);
             frame = (since.as_millis() / FRAME_STEP.as_millis() % (MAX_FRAME as u128 + 1)) as u8;
         }
+        let mut charge = 0;
+        if expression == Expression::Sleeping
+            && let Some(asleep) = now
+                .saturating_duration_since(self.changed)
+                .checked_sub(DOZED_OFF)
+        {
+            let turn = std::f32::consts::TAU * asleep.as_secs_f32() / CHARGE_PERIOD_S;
+            let swell = 0.5 - 0.5 * turn.cos();
+            charge = 1 + (swell * f32::from(CHARGE_STEPS - 1)).round() as u8;
+        }
         if expression == Expression::Music {
             let since = now.saturating_duration_since(self.start);
             frame = (since.as_millis() / BAR_STEP.as_millis() % BAR_FRAMES as u128) as u8;
@@ -550,7 +571,8 @@ impl Animator {
             None => Body::NEUTRAL,
         };
         Pose {
-            eye_open: self.eye_open(now),
+            // His eyes are shut: blinks would only be more pictures to draw.
+            eye_open: if charge > 0 { 1.0 } else { self.eye_open(now) },
             bob,
             look,
             body,
@@ -564,6 +586,7 @@ impl Animator {
             crackle,
             bolt,
             thruster,
+            charge,
             ..Pose::rest()
         }
     }
@@ -815,6 +838,27 @@ mod tests {
         assert_eq!(Expression::from_name("nonsense"), None);
     }
     use crate::render::arm::{Move, PRESS_HIT, Side};
+
+    #[test]
+    fn asleep_the_green_light_swells_and_fades_but_a_blink_does_not_light_it() {
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        let mut a = Animator::new(t0, 1);
+        a.react(t0, Expression::Sleeping, ms(900));
+        assert!((0..20).all(|i| a.pose(t0 + ms(i * 100)).charge == 0));
+
+        let bed = t0 + ms(2000);
+        a.set_mood(bed, Expression::Sleeping);
+        let mut at = |i: u64| a.pose(bed + ms(i * 100)).charge;
+        assert!((0..13).all(|i| at(i) == 0), "not asleep yet");
+        let lit: Vec<u8> = (14..100).map(&mut at).collect();
+        assert_eq!(lit.iter().min(), Some(&1));
+        assert_eq!(lit.iter().max(), Some(&CHARGE_STEPS));
+        assert!(lit.windows(2).all(|w| w[0].abs_diff(w[1]) <= 1), "{lit:?}");
+
+        a.set_mood(bed + ms(10_000), Expression::Idle);
+        assert_eq!(a.pose(bed + ms(10_050)).charge, 0);
+    }
 
     #[test]
     fn music_puts_bars_on_the_screen_and_sways_the_head_both_ways() {

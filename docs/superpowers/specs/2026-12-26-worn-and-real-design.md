@@ -5,7 +5,8 @@ professional model, told apart by paint and badge.
 
 Status: approved and built on 2026-12-26. The pictures agreed on are `all.png`, `skipper-turning.png`, `moods.png` and
 `any-paint.png` in `../mockups/worn-and-real/`; what came of them is `built.png`. The things beside him followed the same
-day, on request: `things.png`. Then he was made smarter and less rusty, also on request: `smarter.png`, before and after.
+day, on request: `things.png`. Then he was made smarter and less rusty, also on request: `smarter.png`, before and
+after. Last, a new antenna with a lamp, on request: `lamp.png`, by day, after sunset and asleep.
 
 Tried before this and turned down: four bodies with a power each, drawn with ink lines. Too much like a game.
 
@@ -19,6 +20,10 @@ Tried before this and turned down: four bodies with a power each, drawn with ink
 - Clean, matt yellow. Rust only in one lower corner, at the small dent, and as a few chips along the edges.
 - A dark frame round his screen, and a slim brow over it like the peak of a cap. Dark ears, wheels and antenna.
 - His mark: a captain's two cream stripes on his chest, where the crew wear their badges.
+- A sprung antenna with a glass lamp in a dark socket and cap. Off by day whatever his mood; from sunset to sunrise lit
+  in the colour of his mood; asleep, at any hour, green and breathing over four seconds. A blink or a yawn doesn't
+  light it: his eyes have to be shut for 1.3 seconds.
+- Sunset is worked out on the laptop (`src/sun.rs`), from the clock and the city the time zone is named after.
 - The face stays bright and takes no shadow.
 
 ## The crew

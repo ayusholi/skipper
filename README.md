@@ -185,6 +185,12 @@ A mistyped command counts as talk, so it is sent too. His character is in
 In `brain.toml`: `ask_for_plan = false` stops the morning brief and the question about the plan; `debrief_at = "21:00"` sets the time.
 Tasks and sessions are in `brain.db`. They stay on the laptop unless [fresh lines](#memory-and-talk) are on.
 
+### His lamp
+
+The lamp on his antenna is off by day and comes on at sunset, in the colour of his mood. While he sleeps it
+glows green, slowly brighter and dimmer, like something on charge. He works out sunset from the clock and the city your
+time zone is named after, so nothing is asked of the internet.
+
 ### His corner
 
 What you get done stands beside his home at the bottom right. Clicks go through it.

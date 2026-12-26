@@ -11,6 +11,7 @@ mod open;
 mod quiet;
 mod render;
 mod sound;
+mod sun;
 mod tray;
 mod watch;
 mod window;

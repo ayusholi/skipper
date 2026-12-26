@@ -138,6 +138,8 @@ pub enum Mat {
     /// The same, lit from behind: no shade, only a gleam.
     Glass(usize),
     Flat([f32; 3]),
+    /// The glass of a lamp, and how brightly it's lit, 0 to 1.
+    Lamp([f32; 3], f32),
     /// Cleats, and what is between them.
     Track([[f32; 3]; 2]),
 }
@@ -628,6 +630,11 @@ impl Canvas {
                     // Even old glass shines.
                     Mat::Glass(_) => (1.0, 60.0 * s.powi(40) * self.gloss.max(0.45)),
                     Mat::Flat(_) => (tone, sheen * 0.9 * self.gloss),
+                    // Lit, it has no shade side, and is hottest in the middle.
+                    Mat::Lamp(_, on) => (
+                        tone + (1.0 - tone) * on,
+                        sheen * self.gloss.max(0.8) + 110.0 * on * n[2].max(0.0).powi(3),
+                    ),
                     Mat::Track(_) => (tone, 10.0 * edge * self.gloss),
                 };
                 [v.uv.0, v.uv.1, tone, gleam]
@@ -658,7 +665,7 @@ impl Canvas {
                     let paint = &paints[i];
                     self.tri(ps, l, |v| mix(paint.at(v[0], v[1]), v));
                 }
-                Mat::Flat(c) => self.tri(ps, l, |v| mix(c, v)),
+                Mat::Flat(c) | Mat::Lamp(c, _) => self.tri(ps, l, |v| mix(c, v)),
                 Mat::Track([cleat, gap]) => self.tri(ps, l, |v| {
                     let at = v[0] + roll;
                     let on = at as i32;

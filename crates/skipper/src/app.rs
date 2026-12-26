@@ -27,6 +27,7 @@ use crate::render::reactions::reaction_for;
 use crate::render::robot::{FrameKey, RobotRenderer};
 use crate::render::text::Text;
 use crate::sound::{self, Cue};
+use crate::sun;
 use crate::tray;
 use crate::watch::apps::{Scan, Tracker};
 use crate::watch::presence::Presence;
@@ -1244,6 +1245,7 @@ impl ApplicationHandler<UserEvent> for App {
                 look,
                 carry,
                 desk,
+                dark: sun::is_down(),
                 ..base
             };
             if robot.drawn_key != Some(robot.renderer.key(&robot.pose)) {
