@@ -81,11 +81,14 @@ pub fn add_from_mail(db: &Connection, text: &str, now: Timestamp) -> Result<()> 
     Ok(())
 }
 
-/// The words of every task that came from mail, which never leave the laptop.
+/// The words of every task that came from mail, and of its steps. They never leave the laptop.
 pub fn from_mail(db: &Connection) -> Result<Vec<String>> {
-    db.prepare("SELECT text FROM tasks WHERE from_mail = 1")?
-        .query_map([], |r| r.get(0))?
-        .collect()
+    db.prepare(
+        "SELECT text FROM tasks WHERE from_mail = 1 UNION
+         SELECT s.text FROM steps s JOIN tasks t ON t.id = s.task WHERE t.from_mail = 1",
+    )?
+    .query_map([], |r| r.get(0))?
+    .collect()
 }
 
 /// Add these, all or none; the first becomes the main objective.
@@ -119,6 +122,47 @@ pub fn reopen(db: &Connection, id: i64) -> Result<()> {
 
 pub fn remove(db: &Connection, id: i64) -> Result<()> {
     db.execute("DELETE FROM tasks WHERE id = ?1", [id])?;
+    db.execute("DELETE FROM steps WHERE task = ?1", [id])?;
+    Ok(())
+}
+
+/// One small step of a task.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Step {
+    pub id: i64,
+    pub text: String,
+}
+
+/// The steps of a task still to do, in order.
+pub fn steps(db: &Connection, task: i64) -> Result<Vec<Step>> {
+    db.prepare("SELECT id, text FROM steps WHERE task = ?1 AND done IS NULL ORDER BY id")?
+        .query_map([task], |r| {
+            Ok(Step {
+                id: r.get(0)?,
+                text: r.get(1)?,
+            })
+        })?
+        .collect()
+}
+
+/// These are the steps from now on. Those already done stay done.
+pub fn set_steps(db: &Connection, task: i64, steps: &[String]) -> Result<()> {
+    let change = db.unchecked_transaction()?;
+    change.execute("DELETE FROM steps WHERE task = ?1 AND done IS NULL", [task])?;
+    for text in steps {
+        change.execute(
+            "INSERT INTO steps (task, text) VALUES (?1, ?2)",
+            params![task, text],
+        )?;
+    }
+    change.commit()
+}
+
+pub fn finish_step(db: &Connection, id: i64, now: Timestamp) -> Result<()> {
+    db.execute(
+        "UPDATE steps SET done = ?2 WHERE id = ?1",
+        [id, now.as_second()],
+    )?;
     Ok(())
 }
 

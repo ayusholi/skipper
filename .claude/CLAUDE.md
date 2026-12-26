@@ -17,7 +17,7 @@ Brain: tokio + axum, rusqlite (bundled), jiff for time, keyring, tracing.
 
 ## Rules
 - The robot window never takes keyboard focus unless I open the input box.
-- CPU low at rest, up to 20% of one core while animating, never in the way of other work. RAM under 80 MB. No busy loops: sleep until the next frame or event; drop to a low frame rate when nothing animates.
+- CPU low at rest, up to 20% of one core while animating, never in the way of other work. No fixed RAM limit: keep it sensible and say so when it grows. No busy loops: sleep until the next frame or event; drop to a low frame rate when nothing animates.
 - A panic or error in any feature (watcher, sound, tray, LLM) must not kill the robot. Log it and carry on.
 - Config: `~/.config/skipper/config.toml` for the body, `~/.config/skipper/brain.toml` for the brain
   (create with defaults if missing). Quiet hours are set in both and should match. Data: `~/.local/share/skipper/`. Logs: `~/.local/state/skipper/`.
@@ -50,6 +50,7 @@ crates/skipper-brain/        the brain
   src/persona/               traits, mood, drives, behaviour picker, quip bank, LineWriter, routine.rs (activity picker)
   src/mind/                  events in, commands out
   src/mind/work.rs           the plan, focus sessions, back from a break, debrief
+  src/mind/day.rs            drifting in focus, splitting a task, the question of the day, the score
   src/mind/panel.rs          the control panel's state, the log of deeds (what and why), the talk and activity dials
   src/mind/voice.rs          fresh lines, talk and the diary: what a model is told, checking what comes back
   src/llm.rs, memory.rs      the one place that calls a model; facts, views and diary in the database
@@ -61,7 +62,8 @@ crates/skipper-brain/        the brain
   assets/                    persona.toml, appraisals.toml, quips.toml, activities.toml, character.md, panel/ (built into the binary)
   migrations/                numbered SQL files (0004_activity.sql: activity log, 0005_work.sql: tasks and focus,
                              0006_usage.sql: screen time, found tasks, 0007_deeds.sql: what he did and why,
-                             0008_memory.sql: memories and diary)
+                             0008_memory.sql: memories and diary,
+                             0009_day.sql: steps, scores, when nudges were taken)
 
 gnome-extension/             the GNOME add-on: app in front and window frames, never titles
 
@@ -113,3 +115,4 @@ quiet hours, plus a canned "brain offline" line. It queues typed text and resend
 - What is sent is put together only in `Mind::briefing` (`src/mind/voice.rs`). Never send mail or tasks from
   mail, reminders, window titles, or repository names. The test `nothing_private_is_ever_sent` guards this.
 - A model's answer can be said or remembered, never acted on. A fixed line stands by for every one.
+  One exception: suggested steps for a task are added, only after my yes.

@@ -430,6 +430,7 @@ fn screen_time_is_counted_unless_switched_off() {
         };
         BodyEvent::Usage {
             spans: vec![span("Code", 40), span("Brave", 15)],
+            front: None,
         }
     };
     let mut r = rig(10, 0);

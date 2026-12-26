@@ -9,6 +9,7 @@ use skipper_protocol::command::{Due, short_duration, split_due};
 use skipper_protocol::{BrainCommand, Mood, Place, Work};
 use tracing::warn;
 
+use super::day::Watch;
 use super::voice::Moment;
 use super::{ASK_LASTS, DAY, Delivery, Mind, Out, clip, envelope, ok, plain};
 use crate::found;
@@ -17,7 +18,8 @@ use crate::memory;
 use crate::persona::appraisal::Appraisal;
 use crate::persona::event::Event;
 use crate::persona::relationship::{self, Topic};
-use crate::tasks::{self, Session, Task};
+use crate::reminders;
+use crate::tasks::{self, Session, Step, Task};
 use crate::usage::{self, Total};
 
 const FOCUS_USUAL: Duration = Duration::from_secs(45 * 60);
@@ -28,8 +30,10 @@ const PLAN_MAX: usize = 4;
 const PLAN_HOURS: std::ops::Range<i8> = 5..17;
 /// He leaves this long after the last exchange before starting one of his own.
 const SETTLE_IN: i64 = 60;
-/// After "Plan it", this long for the answer to be typed.
-const PLAN_ANSWER: i64 = 5 * 60;
+/// The first question of the day is a full brief between these.
+const MORNING: std::ops::Range<i8> = 5..12;
+/// After he asks for something to be typed, this long for it to come.
+const TYPED_WITHIN: i64 = 5 * 60;
 /// A session that ended this long ago isn't worth asking about.
 const OVER_LONG_AGO: i64 = 30 * 60;
 const BACK_AGAIN: i64 = 30 * 60;
@@ -50,7 +54,8 @@ const PLAN_HINT: &str = "main thing, second, third";
 const PLANNED: &str = "plan_asked";
 const DEBRIEFED: &str = "debriefed";
 
-enum About {
+/// What a question with two buttons is about.
+pub(super) enum About {
     Plan,
     /// Is this done?
     Done(Task),
@@ -58,6 +63,22 @@ enum About {
     Found(Vec<Task>),
     /// Forget this memory?
     Forget(i64),
+    /// Is this step of the task done?
+    Step(Task, Step),
+    /// Split the task like this?
+    Steps(Task, Vec<String>),
+    /// Is this app part of the job?
+    Drift(String),
+    /// The question of the day, by its number.
+    Daily(usize),
+}
+
+/// What the next line that isn't a command will be.
+pub(super) enum Expect {
+    Plan,
+    Steps(Task),
+    /// To this question of the day.
+    Answer(usize),
 }
 
 struct Question {
@@ -70,8 +91,9 @@ struct Question {
 #[derive(Default)]
 pub(super) struct State {
     question: Option<Question>,
-    /// Said yes to planning here; the next line that isn't a command is the plan.
-    planning: Option<(String, Timestamp)>,
+    /// He asked for something to be typed here.
+    pub(super) expecting: Option<(String, Timestamp, Expect)>,
+    pub(super) watch: Watch,
     /// A session is under way.
     pub(super) focusing: bool,
     welcomed_back: Option<Timestamp>,
@@ -87,7 +109,7 @@ impl State {
 
     pub(super) fn disconnected(&mut self, body: &str) {
         self.question.take_if(|q| q.body == body);
-        self.planning.take_if(|(b, _)| b == body);
+        self.expecting.take_if(|(b, _, _)| b == body);
     }
 }
 
@@ -108,12 +130,14 @@ fn names(tasks: &[Task]) -> String {
 }
 
 /// "1. report (main)", one line each.
-fn numbered(tasks: &[Task], today: Date) -> String {
+fn numbered(tasks: &[Task], today: Date, step: impl Fn(&Task) -> Option<Step>) -> String {
     let lines = tasks.iter().enumerate().take(super::LIST_SHOWN);
     let mut lines: Vec<String> = lines
         .map(|(i, t)| {
             let main = if i == 0 { " (main)" } else { "" };
-            format!("{}. {}{main}{}", i + 1, shown(t), when(t, today))
+            let step = step(t).map(|s| format!(", next: {}", s.text));
+            let step = step.unwrap_or_default();
+            format!("{}. {}{main}{}{step}", i + 1, shown(t), when(t, today))
         })
         .collect();
     if tasks.len() > super::LIST_SHOWN {
@@ -149,6 +173,20 @@ fn top_apps(total: &Total) -> String {
     top.map(|(app, s)| format!("{app} {}", hours(*s)))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// "2 tasks finished, 1h20m of focus"
+pub(super) fn counted(done: usize, focused: i64) -> String {
+    let done = match done {
+        0 => "no tasks finished".to_string(),
+        1 => "1 task finished".into(),
+        n => format!("{n} tasks finished"),
+    };
+    let time = match focused {
+        0 => "no focus time".to_string(),
+        m => format!("{} of focus", hours(m * 60)),
+    };
+    format!("{done}, {time}")
 }
 
 /// Whole minutes, rounded up, in words.
@@ -196,16 +234,19 @@ impl Mind {
     /// The same, quiet hours aside.
     fn busy(&mut self, body: &str) -> Option<&'static str> {
         let now = self.now().as_second();
-        let asking = self.work.asking(body) || self.asks.values().any(|a| a.body == body);
+        let engaged = self.engaged(body);
         let device = self.device(body);
-        if device.fullscreen {
+        let away = device.away || now - device.last_active.as_second() > super::WORKING;
+        engaged.or(away.then_some("nobody at the keys"))
+    }
+
+    /// The screen is taken, or he is waiting for an answer already.
+    pub(super) fn engaged(&mut self, body: &str) -> Option<&'static str> {
+        let asking = self.work.asking(body) || self.asks.values().any(|a| a.body == body);
+        if self.device(body).fullscreen {
             Some("something is fullscreen")
-        } else if device.away || now - device.last_active.as_second() > super::WORKING {
-            Some("nobody at the keys")
-        } else if asking {
-            Some("a question is already open")
         } else {
-            None
+            asking.then_some("a question is already open")
         }
     }
 
@@ -231,7 +272,14 @@ impl Mind {
         out.push(plain(body, text.into(), mood));
     }
 
-    fn ask(&mut self, body: &str, about: About, text: String, yes: &str, no: &str) -> Out {
+    pub(super) fn ask(
+        &mut self,
+        body: &str,
+        about: About,
+        text: String,
+        yes: &str,
+        no: &str,
+    ) -> Out {
         let asked = self.now();
         self.questions += 1;
         let id = format!("work-{}-{}", asked.as_second(), self.questions);
@@ -289,6 +337,7 @@ impl Mind {
         self.ask_plan(&body, out);
         self.ask_found(&body, out);
         self.evening(&body, out);
+        self.ask_daily(&body, out);
     }
 
     /// Tell a body that has just connected about a session under way.
@@ -304,6 +353,9 @@ impl Mind {
             return;
         };
         self.release(out);
+        // Too late to ask whether that app was part of it.
+        let drift = |q: &mut Question| matches!(q.about, About::Drift(_));
+        self.work.question.take_if(drift);
         if now - session.ends > OVER_LONG_AGO {
             self.note("focus over long ago, not asked about".into());
             return self.close_session();
@@ -327,13 +379,13 @@ impl Mind {
             let text = format!("Time. {} logged.", minutes(spent));
             return self.reply(body, text, out);
         };
-        let name = shown(&task);
-        let (sass, now) = (self.sass(), self.now());
+        // One step at a time, if it has been split.
+        let (name, about) = match self.next_step(&task) {
+            Some(step) => (step.text.clone(), About::Step(task, step)),
+            None => (shown(&task), About::Done(task)),
+        };
         let vars = [("task", name.as_str())];
-        let line = self.persona.line(Event::FocusOver, sass, &vars, false, now);
-        let text = line.unwrap_or_else(|| format!("Is {name} done?"));
-        let ask = self.ask(body, About::Done(task), text, "Done", "Not yet");
-        self.deliver(Moment::of(Event::FocusOver, &vars, ""), ask, out);
+        self.ask_line(body, about, Event::FocusOver, &vars, "Done", "Not yet", out);
     }
 
     fn close_session(&mut self) {
@@ -358,7 +410,7 @@ impl Mind {
         }
     }
 
-    fn ask_plan(&mut self, body: &str, out: &mut Vec<Out>) {
+    pub(super) fn ask_plan(&mut self, body: &str, out: &mut Vec<Out>) {
         if !self.settings.ask_for_plan
             || !PLAN_HOURS.contains(&self.clock.now().hour())
             || self.done_today(PLANNED)
@@ -369,28 +421,92 @@ impl Mind {
             return self.held("plan", "plan", why);
         }
         let (sass, now) = (self.sass(), self.now());
-        let Some(mut text) = self.persona.line(Event::PlanAsk, sass, &[], false, now) else {
+        let Some(wanted) = self.persona.line(Event::PlanAsk, sass, &[], false, now) else {
             return warn!("no line for plan_ask");
         };
-        let carried = self.open_tasks();
+        self.mark_today(PLANNED);
+        let mut facts = String::new();
         let today = self.clock.now().date();
-        let (due, carried): (Vec<Task>, Vec<Task>) = carried
+        let (due, carried): (Vec<Task>, Vec<Task>) = self
+            .open_tasks()
             .into_iter()
             .partition(|t| t.due.is_some_and(|d| d <= today));
         if !due.is_empty() {
-            text.push_str(&format!("\nDue: {}.", names(&due)));
+            facts.push_str(&format!("\nDue: {}.", names(&due)));
         }
         if !carried.is_empty() {
-            text.push_str(&format!("\nStill open: {}.", names(&carried)));
+            facts.push_str(&format!("\nStill open: {}.", names(&carried)));
+        }
+        let hello = if MORNING.contains(&self.clock.now().hour()) {
+            self.persona
+                .line(Event::GreetingMorning, sass, &[], false, now)
+        } else {
+            None
+        };
+        if hello.is_some() {
+            facts.push_str(&self.reminders_today());
+            let from = self.start_of_day().as_second() - DAY;
+            let (done, focused) = self.day_in_numbers(from);
+            if !done.is_empty() || focused > 0 {
+                facts.push_str(&format!("\nYesterday: {}.", counted(done.len(), focused)));
+            }
         }
         if let Some((best, _)) = self.habits() {
-            text.push_str(&format!("\nYou work best {}.", stretch(best)));
+            facts.push_str(&format!("\nYou work best {}.", stretch(best)));
         }
-        self.mark_today(PLANNED);
-        self.note("asked for the plan".into());
-        self.deed("Asked for the day's plan", "There wasn't one yet.");
+        let (text, moment) = match hello {
+            Some(hello) => {
+                self.note("morning brief".into());
+                self.deed(
+                    "Briefed you on the day",
+                    "It was your first time here today.",
+                );
+                let facts = format!("{facts}\n{wanted}");
+                let text = format!("{hello}{facts}");
+                (text, Some(Moment::morning(facts)))
+            }
+            None => {
+                self.note("asked for the plan".into());
+                self.deed("Asked for the day's plan", "There wasn't one yet.");
+                (format!("{wanted}{facts}"), None)
+            }
+        };
         let ask = self.ask(body, About::Plan, text, "Plan it", "Not today");
-        out.push(ask);
+        self.deliver(moment, ask, out);
+    }
+
+    /// The morning's one message is still to come, so nothing else should say hello.
+    pub(super) fn brief_due(&mut self, body: &str) -> bool {
+        self.settings.ask_for_plan
+            && !self.work.focusing
+            && MORNING.contains(&self.clock.now().hour())
+            && !self.done_today(PLANNED)
+            && self.unfit(body).is_none()
+    }
+
+    /// "\nReminders: 14:30 call the bank." or nothing.
+    fn reminders_today(&self) -> String {
+        let now = self.clock.now();
+        let end = self.start_of_day().as_second() + DAY;
+        let today: Vec<String> = ok(reminders::all(&self.db))
+            .iter()
+            .filter(|r| r.due > now.timestamp() && r.due.as_second() < end)
+            .take(DEBRIEF_SHOWN)
+            .map(|r| format!("{} {}", reminders::describe(r.due, &now), clip(&r.text, 40)))
+            .collect();
+        match today.as_slice() {
+            [] => String::new(),
+            today => format!("\nReminders: {}.", today.join(", ")),
+        }
+    }
+
+    /// What was finished in the day that began at `from`, and the minutes focused.
+    pub(super) fn day_in_numbers(&self, from: i64) -> (Vec<Task>, i64) {
+        let at = |s| Timestamp::from_second(s).unwrap_or(Timestamp::MIN);
+        let until = (from + DAY).min(self.now().as_second());
+        let done = ok(tasks::done_between(&self.db, from, from + DAY));
+        let focused = ok(tasks::focused_since(&self.db, at(from), at(until)));
+        (done, focused / 60)
     }
 
     pub(super) fn is_evening(&self) -> bool {
@@ -450,8 +566,13 @@ impl Mind {
         match (in_hand, repo) {
             (Some(task), repo) => {
                 let name = shown(&task);
+                let step = self.next_step(&task);
+                let step = step.map(|s| format!("\nNext step: {}.", s.text));
                 let how = Delivery {
-                    more: repo.map(|r| format!("\n{r}")).unwrap_or_default(),
+                    more: [step, repo.map(|r| format!("\n{r}"))]
+                        .into_iter()
+                        .flatten()
+                        .collect(),
                     ..Delivery::default()
                 };
                 self.say(body, Event::WelcomeBack, &[("task", &name)], how, out);
@@ -491,16 +612,24 @@ impl Mind {
         };
         match (question.about, yes) {
             (About::Plan, true) => {
-                self.work.planning = Some((body.to_string(), self.now()));
-                out.push(Out {
-                    to: body.to_string(),
-                    command: BrainCommand::Prompt {
-                        request_id: request_id.to_string(),
-                        hint: PLAN_HINT.into(),
-                    },
-                });
+                self.expect(body, Expect::Plan);
+                let open = self.open_box(body, request_id, PLAN_HINT);
+                out.push(open);
             }
-            (About::Plan, false) => {}
+            (About::Daily(question), true) => {
+                self.expect(body, Expect::Answer(question));
+                let open = self.open_box(body, request_id, "a few words will do");
+                out.push(open);
+            }
+            (About::Plan | About::Daily(_), false) => {}
+            (About::Drift(app), yes) => self.drift_answered(body, &app, yes, out),
+            (About::Steps(task, steps), true) => self.split_into(body, &task, &steps, out),
+            (About::Steps(..), false) => self.reply(body, "Left whole.", out),
+            (About::Step(task, step), true) => self.step_done(body, &task, &step, out),
+            (About::Step(_, step), false) => {
+                let text = format!("{} stays open. Type focus 15m to go on.", step.text);
+                self.reply(body, text, out);
+            }
             (About::Found(tasks), yes) => {
                 for task in &tasks {
                     if yes {
@@ -529,13 +658,15 @@ impl Mind {
 
     // ---- typed --------------------------------------------------------------------
 
-    /// Is this line, which isn't a command, the plan he asked for?
-    pub(super) fn is_the_plan(&mut self, body: &str) -> bool {
+    /// What he asked to have typed here, unless that was too long ago.
+    pub(super) fn expected(&mut self, body: &str) -> Option<Expect> {
         let now = self.now().as_second();
-        self.work
-            .planning
+        let (_, _, what) = self
+            .work
+            .expecting
             .take()
-            .is_some_and(|(b, at)| b == body && now - at.as_second() < PLAN_ANSWER)
+            .filter(|(b, at, _)| b == body && now - at.as_second() < TYPED_WITHIN)?;
+        Some(what)
     }
 
     pub(super) fn plan(&mut self, body: &str, mut wanted: Vec<String>, out: &mut Vec<Out>) {
@@ -547,7 +678,7 @@ impl Mind {
         {
             return self.say(body, Event::Error, &[], Delivery::default(), out);
         }
-        self.work.planning = None;
+        self.work.expecting = None;
         self.mark_today(PLANNED);
         if self.is_evening() {
             // Too fresh to sum up.
@@ -589,7 +720,7 @@ impl Mind {
     }
 
     /// The task those words mean, or a reply that says why not.
-    fn meant(&mut self, body: &str, words: &str, out: &mut Vec<Out>) -> Option<Task> {
+    pub(super) fn meant(&mut self, body: &str, words: &str, out: &mut Vec<Out>) -> Option<Task> {
         match tasks::find(&self.open_tasks(), words) {
             Ok(task) => Some(task),
             Err(several) => {
@@ -609,13 +740,21 @@ impl Mind {
 
     pub(super) fn done(&mut self, body: &str, words: Option<String>, out: &mut Vec<Out>) {
         let task = match words {
-            Some(words) => self.meant(body, &words, out),
+            Some(words) => match self.step_named(&words) {
+                // A task's own name comes first.
+                Some((task, step))
+                    if tasks::find(&self.open_tasks(), &words).is_err_and(|e| e.is_empty()) =>
+                {
+                    return self.step_done(body, &task, &step, out);
+                }
+                _ => self.meant(body, &words, out),
+            },
             None => {
                 let mut open = self.open_tasks();
                 let in_hand = self.session().and_then(|s| s.task);
                 // He was just asking about this one.
                 let asked = match self.work.question.as_ref().map(|q| &q.about) {
-                    Some(About::Done(task)) => Some(task.clone()),
+                    Some(About::Done(task) | About::Step(task, _)) => Some(task.clone()),
                     _ => None,
                 };
                 let task = in_hand
@@ -628,6 +767,15 @@ impl Mind {
                         format!("Which one? Type done and its number.\n{}", self.listed())
                     };
                     self.reply(body, text, out);
+                }
+                // Just "done" means the step in hand.
+                if let Some(task) = &task
+                    && let Some(step) = self.next_step(task)
+                {
+                    self.work
+                        .question
+                        .take_if(|q| matches!(q.about, About::Step(..)));
+                    return self.step_done(body, task, &step, out);
                 }
                 task
             }
@@ -662,9 +810,10 @@ impl Mind {
 
     /// Task `id` is no longer open: end the session or question about it.
     fn settle(&mut self, id: i64, out: &mut Vec<Out>) {
-        self.work
-            .question
-            .take_if(|q| matches!(&q.about, About::Done(t) if t.id == id));
+        self.work.question.take_if(|q| {
+            matches!(&q.about,
+                About::Done(t) | About::Step(t, _) | About::Steps(t, _) if t.id == id)
+        });
         if self
             .session()
             .and_then(|s| s.task)
@@ -697,9 +846,10 @@ impl Mind {
             // Not on the list: it is now.
             Some(words) => match tasks::find(&open, &words) {
                 Ok(task) => Some(task),
-                Err(several) if several.is_empty() => {
-                    ok(tasks::add(&self.db, &words, None, now).map(Some))
-                }
+                Err(several) if several.is_empty() => match self.step_named(&words) {
+                    Some((task, _)) => Some(task),
+                    None => ok(tasks::add(&self.db, &words, None, now).map(Some)),
+                },
                 Err(_) => {
                     self.meant(body, &words, out);
                     return;
@@ -721,6 +871,7 @@ impl Mind {
         }
         self.work.question = None;
         self.work.focusing = true;
+        self.work.watch = Watch::default();
         self.note(format!("focus for {}", short_duration(length)));
         for body in self.connected_bodies() {
             out.push(focus(&body, length.as_secs() as i64));
@@ -730,12 +881,13 @@ impl Mind {
         let why = format!("You started {length} of focus on {name}.");
         self.deed("Took post by your work", &why);
         let vars = [("task", name.as_str()), ("length", length.as_str())];
+        let step = task.as_ref().and_then(|t| self.next_step(t));
+        let mut more = step.map_or(String::new(), |s| format!("\nFirst: {}.", s.text));
+        if wanted > FOCUS_MAX {
+            more.push_str("\nThree hours is the limit.");
+        }
         let how = Delivery {
-            more: if wanted > FOCUS_MAX {
-                "\nThree hours is the limit.".into()
-            } else {
-                String::new()
-            },
+            more,
             ..Delivery::default()
         };
         self.say(body, Event::FocusStart, &vars, how, out);
@@ -792,7 +944,9 @@ impl Mind {
     // ---- the list, and what might belong on it --------------------------------------
 
     fn listed(&self) -> String {
-        numbered(&self.open_tasks(), self.clock.now().date())
+        numbered(&self.open_tasks(), self.clock.now().date(), |t| {
+            self.next_step(t)
+        })
     }
 
     /// "pay rent by friday" as the task and the date.
@@ -892,12 +1046,15 @@ impl Mind {
     }
 
     pub(super) fn show_week(&mut self, body: &str, out: &mut Vec<Out>) {
-        if !self.settings.track_apps {
-            return self.reply(body, TRACKING_OFF, out);
+        let mut text = if self.settings.track_apps {
+            self.week()
+                .unwrap_or("Nothing counted yet this week.".into())
+        } else {
+            TRACKING_OFF.into()
+        };
+        if let Some(scores) = self.scores() {
+            text.push_str(&format!("\n{scores}"));
         }
-        let text = self
-            .week()
-            .unwrap_or("Nothing counted yet this week.".into());
         self.reply(body, text, out);
     }
 
@@ -959,14 +1116,20 @@ impl Mind {
             && let Some(week) = self.week()
         {
             facts.push(week);
+            facts.extend(self.scores());
         }
         (!facts.is_empty()).then(|| facts.join("\n"))
     }
 
     fn debrief(&mut self, body: &str, facts: String, out: &mut Vec<Out>) {
+        let score = if self.score_wanted() {
+            "\nHow was today, 1 to 10? Type the number."
+        } else {
+            ""
+        };
         let how = Delivery {
             sticky: true,
-            more: format!("\n{facts}"),
+            more: format!("\n{facts}{score}"),
             ..Delivery::default()
         };
         self.say(body, Event::Debrief, &[], how, out);

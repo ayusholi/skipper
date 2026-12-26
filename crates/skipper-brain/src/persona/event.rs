@@ -56,6 +56,7 @@ events! {
     TaskDone => "task_done",
     WelcomeBack => "welcome_back",
     Debrief => "debrief",
+    Drift => "drift",
 }
 
 #[cfg(test)]

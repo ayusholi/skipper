@@ -1189,3 +1189,33 @@ sass3 = [
     "Report from the field. You were the field.",
     "Debrief. Then stand down, that includes you.",
 ]
+
+[drift]
+sass0 = [
+    "{app}, {minutes} minutes. Is that part of the job?",
+    "You have been in {app} for {minutes} minutes. Is it for this task?",
+    "A gentle check: is {app} part of what you are doing?",
+    "{minutes} minutes in {app} so far. Does the work need it?",
+    "Just asking: does {app} belong to this session?",
+]
+sass1 = [
+    "{app}, {minutes} minutes. Part of the job?",
+    "{minutes} minutes in {app}. Research, I assume?",
+    "Is {app} on the task, or on its own business?",
+    "I see {app} in front. Is it helping?",
+    "{app} has had {minutes} minutes. Does it count as work?",
+]
+sass2 = [
+    "{app}, {minutes} minutes. Is that the objective?",
+    "Focus is running. So is {app}. Are they related?",
+    "{minutes} minutes in {app}. Explain it, or leave it.",
+    "I am holding the door. You are in {app}. Part of the plan?",
+    "{app} was not in the briefing. Should it be?",
+]
+sass3 = [
+    "{app}, {minutes} minutes. Is it under orders?",
+    "You have left the objective for {app}. On purpose?",
+    "Report: {minutes} minutes in {app}. Is that the mission?",
+    "{app} is off the map. Do I add it, or do you return?",
+    "The post is here. You are in {app}. Part of the job?",
+]

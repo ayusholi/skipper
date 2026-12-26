@@ -107,6 +107,7 @@ fn body_events() -> Vec<(&'static str, BodyEvent)> {
                     millis: 41_500,
                     switches: 2,
                 }],
+                front: Some("Brave".into()),
             },
         ),
         (

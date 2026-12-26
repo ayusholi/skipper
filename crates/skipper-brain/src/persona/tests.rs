@@ -265,6 +265,8 @@ fn topics_are_recognised_by_the_usual_words() {
         ("closing apps", Topic::Apps),
         ("greetings", Topic::Greetings),
         ("chatter", Topic::Chatter),
+        ("questions", Topic::Questions),
+        ("drifting", Topic::Drifting),
     ] {
         assert_eq!(Topic::parse(words), Some(topic), "{words}");
     }
@@ -280,9 +282,9 @@ fn topics_are_recognised_by_the_usual_words() {
 fn trust_rises_slowly_and_falls_faster() {
     let db = crate::db::open_in_memory().unwrap();
     let start = relationship::trust(&db).unwrap();
-    relationship::record(&db, relationship::NudgeKind::App, true).unwrap();
+    relationship::record(&db, relationship::NudgeKind::App, true, at(0)).unwrap();
     let up = relationship::trust(&db).unwrap() - start;
-    relationship::record(&db, relationship::NudgeKind::App, false).unwrap();
+    relationship::record(&db, relationship::NudgeKind::App, false, at(1)).unwrap();
     let down = start + up - relationship::trust(&db).unwrap();
     assert!(up > 0.0 && up <= 0.05 && down > up, "{up} {down}");
     assert_eq!(

@@ -32,6 +32,7 @@ use crate::reminders;
 use crate::usage;
 use voice::Moment;
 
+mod day;
 mod panel;
 mod voice;
 mod work;
@@ -55,6 +56,10 @@ const REAL_BREAK: Duration = Duration::from_secs(5 * 60);
 const NATURAL_PAUSE: Duration = Duration::from_secs(10);
 /// ...and it is waited for this many minutes.
 const BREAK_PATIENCE: u64 = 10;
+/// Each nudge ignored or taken moves the next by this many minutes, up to the longest.
+const BREAK_STEP: u32 = 10;
+const BREAK_LONGEST: u32 = 90;
+const BREAK_EXTRA: &str = "break_extra";
 /// An unanswered question is forgotten after this.
 const ASK_LASTS: i64 = 10 * 60;
 /// Wait this long after connecting, and after holding back, before an activity.
@@ -379,7 +384,6 @@ impl Mind {
 
     fn device(&mut self, body: &str) -> &mut Device {
         let now = self.now();
-        let after = self.settings.break_after_minutes;
         self.devices
             .entry(body.to_string())
             .or_insert_with(|| Device {
@@ -387,7 +391,7 @@ impl Mind {
                 quiet: false,
                 fullscreen: false,
                 away: false,
-                breaks: Breaks::new(after),
+                breaks: Breaks::default(),
                 nudged_at: None,
                 late_noted: false,
                 last_active: now,
@@ -527,9 +531,10 @@ impl Mind {
                 self.activity_ended(body, &activity, outcome)
             }
             BodyEvent::Reflex { kind } => self.reflex(body, kind),
-            BodyEvent::Usage { spans } => {
+            BodyEvent::Usage { spans, front } => {
                 if self.settings.track_apps {
                     ok(usage::record(&self.db, &spans));
+                    self.watch_apps(body, &spans, front, &mut out);
                 }
             }
             BodyEvent::Hello { .. } | BodyEvent::AppClosed { .. } => {}
@@ -1106,6 +1111,9 @@ impl Mind {
     /// The robot has just started: a greeting for the time of day, and a word
     /// about what they're working on when that's known.
     fn wake(&mut self, body: &str, work: &Work, out: &mut Vec<Out>) {
+        if self.brief_due(body) {
+            return self.ask_plan(body, out);
+        }
         let (greeting, time) = match self.clock.now().hour() {
             5..12 => (Event::GreetingMorning, "morning"),
             12..17 => (Event::GreetingAfternoon, "afternoon"),
@@ -1182,7 +1190,6 @@ impl Mind {
         if outcome.is_some() {
             device.nudged_at = None;
         }
-        let due = device.breaks.update(wall, idle);
         if let Some(taken) = outcome {
             self.persona.appraise(
                 if taken {
@@ -1192,10 +1199,13 @@ impl Mind {
                 },
                 now,
             );
-            ok(relationship::record(&self.db, NudgeKind::Break, taken));
+            ok(relationship::record(&self.db, NudgeKind::Break, taken, now));
+            self.suit_breaks(taken);
             self.outcome("break_nudge", if taken { "taken" } else { "ignored" });
         }
-        let Some(minutes) = due else {
+        let after = self.break_after();
+        let wait = Duration::from_secs(u64::from(after) * 60);
+        let Some(minutes) = self.device(body).breaks.update(wait, wall, idle) else {
             return;
         };
         let late = !(5..22).contains(&hour);
@@ -1213,18 +1223,50 @@ impl Mind {
             return self.held(&label, "break", "a focus session is on");
         }
         // Not mid-sentence, unless they never stop.
-        let patience = u64::from(self.settings.break_after_minutes) + BREAK_PATIENCE;
+        let patience = u64::from(after) + BREAK_PATIENCE;
         if idle < NATURAL_PAUSE && minutes < patience {
             return self.held(&label, "break", "waiting for a pause");
         }
         if self.react(body, Stimulus::WorkedTooLong, &label, "break") == Behaviour::Nudge {
-            self.device(body).nudged_at = Some(now);
+            let device = self.device(body);
+            device.nudged_at = Some(now);
+            device.breaks.nudged(minutes);
             let why = format!("You had gone {minutes} minutes without one.");
             self.deed("Suggested a break", &why);
             let minutes = minutes.to_string();
             let vars = [("minutes", minutes.as_str())];
             self.say(body, Event::BreakNudge, &vars, Delivery::default(), out);
         }
+    }
+
+    /// Minutes without a break before he suggests one: the setting, and more the more
+    /// often he has been ignored.
+    fn break_after(&self) -> u32 {
+        let set = self.settings.break_after_minutes;
+        match set {
+            0 => 0,
+            _ => set + self.break_extra().min(BREAK_LONGEST.saturating_sub(set)),
+        }
+    }
+
+    fn break_extra(&self) -> u32 {
+        let extra = ok(relationship::meta(&self.db, BREAK_EXTRA));
+        extra.and_then(|v| v.parse().ok()).unwrap_or(0)
+    }
+
+    /// Come later after a nudge that was ignored, and sooner after one that was taken.
+    fn suit_breaks(&self, taken: bool) {
+        let most = BREAK_LONGEST.saturating_sub(self.settings.break_after_minutes);
+        let extra = self.break_extra().min(most);
+        let extra = match taken {
+            true => extra.saturating_sub(BREAK_STEP),
+            false => (extra + BREAK_STEP).min(most),
+        };
+        ok(relationship::set_meta(
+            &self.db,
+            BREAK_EXTRA,
+            &extra.to_string(),
+        ));
     }
 
     fn app_idle(&mut self, body: &str, idle: Idle, out: &mut Vec<Out>) {
@@ -1332,7 +1374,7 @@ impl Mind {
             },
             now,
         );
-        ok(relationship::record(&self.db, NudgeKind::App, yes));
+        ok(relationship::record(&self.db, NudgeKind::App, yes, now));
         self.outcome(&label, if yes { "accepted" } else { "dismissed" });
         // Closing is always "confirm", and this is the confirmation.
         if persona::may_act(Risk::Confirm, yes) {
@@ -1469,7 +1511,11 @@ impl Mind {
             Timestamp::from_second(typed_at.timestamp().as_second() + wait.as_secs() as i64).ok()
         };
         let reply = Delivery::default();
-        match command::parse(text) {
+        let command = command::parse(text);
+        if self.takes_as_answer(body, &command, text, out) {
+            return;
+        }
+        match command {
             Command::RemindIn(wait, task, important) => {
                 self.remind(body, after(wait), &task, important, out)
             }
@@ -1548,13 +1594,11 @@ impl Mind {
             Command::Close(app) => self.order(body, true, app, age_seconds, out),
             Command::Plan(tasks) => self.plan(body, tasks, out),
             Command::Tasks => self.show_tasks(body, out),
-            // "I need to a, b", in answer to the question about the plan.
-            Command::AddTask(tasks) if self.is_the_plan(body) => {
-                self.plan(body, command::split_tasks(&tasks), out)
-            }
             Command::AddTask(task) => self.add_task(body, &task, out),
             Command::Done(task) => self.done(body, task, out),
             Command::Drop(task) => self.drop_task(body, &task, out),
+            Command::Split(task) => self.split(body, &task, age_seconds, out),
+            Command::Rate(score) => self.rate(body, score, out),
             Command::Focus(..) if age_seconds > ORDER_STALE => out.push(late(body)),
             Command::Focus(length, task) => self.focus(body, length, task, out),
             Command::StopFocus => self.stop_focus(body, out),
@@ -1562,10 +1606,6 @@ impl Mind {
             Command::Today => self.show_today(body, out),
             Command::Week => self.show_week(body, out),
             Command::Found => self.show_found(body, out),
-            Command::Unknown if self.is_the_plan(body) => match command::split_tasks(text) {
-                tasks if tasks.is_empty() => {}
-                tasks => self.plan(body, tasks, out),
-            },
             Command::Unknown if self.settings.llm => self.chat(body, text, age_seconds, out),
             Command::Unknown => {
                 let example = EXAMPLES[fastrand::usize(..EXAMPLES.len())];
@@ -1783,7 +1823,8 @@ fn sound_for(event: Event) -> SoundName {
         ReminderSet | WakeUp | Muted | SassSet | SecurityMail | GreetingMorning
         | GreetingAfternoon | GreetingEvening | GreetingNight => Rise,
         ReminderCancelled | Error => Fall,
-        NoSuchReminder | NotUnderstood | AppStillOpen | BreakNudge | AppIdle | MuteUnknown => Hmm,
+        NoSuchReminder | NotUnderstood | AppStillOpen | BreakNudge | AppIdle | MuteUnknown
+        | Drift => Hmm,
         QuietModeOn => Sleepy,
     }
 }

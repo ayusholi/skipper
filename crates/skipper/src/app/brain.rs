@@ -32,7 +32,7 @@ const QUESTION_STAYS: Duration = Duration::from_secs(60);
 const FACE: Duration = Duration::from_secs(4);
 /// Things waiting for the bubble. Beyond this the oldest goes.
 const WAITING: usize = 10;
-const MAX_TEXT: usize = 400;
+const MAX_TEXT: usize = 700;
 const MAX_LABEL: usize = 14;
 const MAX_HINT: usize = 28;
 

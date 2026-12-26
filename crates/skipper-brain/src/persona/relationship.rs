@@ -16,6 +16,10 @@ pub enum Topic {
     Apps,
     Greetings,
     Chatter,
+    /// The question he asks once a day.
+    Questions,
+    /// Being in the wrong app during focus.
+    Drifting,
 }
 
 impl Topic {
@@ -25,6 +29,10 @@ impl Topic {
             "apps" | "app" | "closing apps" | "open apps" | "idle apps" => Topic::Apps,
             "greetings" | "greeting" | "greeting me" => Topic::Greetings,
             "chatter" | "talking" | "jokes" | "quips" => Topic::Chatter,
+            "questions" | "question" | "asking questions" | "the daily question" => {
+                Topic::Questions
+            }
+            "drifting" | "drift" | "distractions" | "focus" => Topic::Drifting,
             _ => return None,
         })
     }
@@ -35,6 +43,8 @@ impl Topic {
             Topic::Apps => "apps",
             Topic::Greetings => "greetings",
             Topic::Chatter => "chatter",
+            Topic::Questions => "questions",
+            Topic::Drifting => "drifting",
         }
     }
 }
@@ -75,7 +85,11 @@ impl NudgeKind {
 }
 
 /// Count a nudge as taken up or brushed off, and adjust trust.
-pub fn record(db: &Connection, kind: NudgeKind, accepted: bool) -> Result<()> {
+pub fn record(db: &Connection, kind: NudgeKind, accepted: bool, now: Timestamp) -> Result<()> {
+    db.execute(
+        "INSERT INTO nudge_log (at, kind, accepted) VALUES (?1, ?2, ?3)",
+        params![now.as_second(), kind.name(), accepted],
+    )?;
     db.execute(
         "INSERT INTO nudges (kind, accepted, dismissed) VALUES (?1, ?2, ?3)
          ON CONFLICT (kind) DO UPDATE SET

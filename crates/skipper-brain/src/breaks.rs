@@ -8,31 +8,30 @@ const REAL_BREAK: Duration = Duration::from_secs(5 * 60);
 /// Only speak to someone who's actually there.
 const PRESENT: Duration = Duration::from_secs(60);
 
+/// A stretch gets one nudge, and one more once it is this long...
+const SECOND: Duration = Duration::from_secs(2 * 3600);
+/// ...but never this soon after the first.
+const APART: Duration = Duration::from_secs(30 * 60);
+
+#[derive(Default)]
 pub struct Breaks {
-    /// Zero = never nudge.
-    after: Duration,
     active_since: Option<SystemTime>,
     last_seen: Option<SystemTime>,
+    /// How far into this stretch each nudge came.
+    nudged: Vec<Duration>,
 }
 
 impl Breaks {
-    pub fn new(after_minutes: u32) -> Breaks {
-        Breaks {
-            after: Duration::from_secs(u64::from(after_minutes) * 60),
-            active_since: None,
-            last_seen: None,
-        }
-    }
-
-    /// Take in a reading. Some(minutes worked) while a break is overdue. How
-    /// often to mention it is the behaviour engine's business.
-    pub fn update(&mut self, now: SystemTime, idle: Duration) -> Option<u64> {
+    /// Take in a reading. Some(minutes worked) while it's time to suggest a break, which
+    /// it is after `after` without one. Zero = never.
+    pub fn update(&mut self, after: Duration, now: SystemTime, idle: Duration) -> Option<u64> {
         let slept = self
             .last_seen
             .replace(now)
             .is_some_and(|then| now.duration_since(then).is_ok_and(|gap| gap >= REAL_BREAK));
         if slept || idle >= REAL_BREAK {
             self.active_since = None;
+            self.nudged.clear();
         }
         if idle >= REAL_BREAK {
             return None;
@@ -41,8 +40,17 @@ impl Breaks {
             .active_since
             .get_or_insert_with(|| now.checked_sub(idle).unwrap_or(now));
         let worked = now.duration_since(since).unwrap_or_default();
-        (!self.after.is_zero() && worked >= self.after && idle < PRESENT)
-            .then_some(worked.as_secs() / 60)
+        let due = match self.nudged.as_slice() {
+            [] => after,
+            [first] => SECOND.max(*first + APART),
+            _ => return None,
+        };
+        (!after.is_zero() && worked >= due && idle < PRESENT).then_some(worked.as_secs() / 60)
+    }
+
+    /// It was suggested, `minutes` into the stretch.
+    pub fn nudged(&mut self, minutes: u64) {
+        self.nudged.push(Duration::from_secs(minutes * 60));
     }
 }
 
@@ -54,6 +62,7 @@ mod tests {
 
     struct Day {
         breaks: Breaks,
+        after: Duration,
         secs: u64,
         due: bool,
     }
@@ -61,12 +70,13 @@ mod tests {
     impl Day {
         fn new(after: u32) -> Day {
             let mut day = Day {
-                breaks: Breaks::new(after),
+                breaks: Breaks::default(),
+                after: Duration::from_secs(u64::from(after) * 60),
                 secs: 1_000_000,
                 due: false,
             };
             let now = day.now();
-            day.breaks.update(now, Duration::ZERO);
+            day.breaks.update(day.after, now, Duration::ZERO);
             day
         }
 
@@ -83,7 +93,7 @@ mod tests {
                 let now = self.now();
                 let due = self
                     .breaks
-                    .update(now, Duration::from_secs(idle(t)))
+                    .update(self.after, now, Duration::from_secs(idle(t)))
                     .is_some();
                 if due && !self.due {
                     at.push(t / 60);
@@ -98,7 +108,26 @@ mod tests {
     fn due_after_fifty_minutes_and_stays_due() {
         let mut day = Day::new(50);
         assert_eq!(day.run(115, |_| 1), [50]);
-        assert!(day.breaks.update(day.now(), Duration::ZERO).is_some());
+        let now = day.now();
+        assert!(day.breaks.update(day.after, now, Duration::ZERO).is_some());
+    }
+
+    #[test]
+    fn a_stretch_gets_one_nudge_and_one_more_at_two_hours() {
+        let mut day = Day::new(50);
+        assert_eq!(day.run(50, |_| 1), [50]);
+        day.breaks.nudged(50);
+        assert_eq!(day.run(75, |_| 1), [70], "at two hours");
+        day.breaks.nudged(120);
+        assert_eq!(day.run(240, |_| 1), [] as [u64; 0]);
+        // After a break it starts over.
+        day.run(6, |t| t);
+        assert_eq!(day.run(55, |_| 1), [50]);
+        // One that came late isn't followed at once.
+        let mut late = Day::new(110);
+        assert_eq!(late.run(110, |_| 1), [110]);
+        late.breaks.nudged(110);
+        assert_eq!(late.run(40, |_| 1), [30]);
     }
 
     #[test]

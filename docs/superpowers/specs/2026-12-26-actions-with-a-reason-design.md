@@ -55,7 +55,7 @@ matter: a task finished, focus over, the debrief. `corner = false` in `config.to
   become tasks, only after your yes.
 - **Sent to Claude, new:** the name of a task you ask him to split, your 1 to 10, and what is in the crate if you
   typed it (never the page behind a link). Drift is decided on the laptop.
-- The CPU and memory limits stay. The corner is drawn once and not again until it changes.
+- The CPU limit stays; the 80 MB memory limit is gone (your decision), so memory is only reported. The corner is drawn once and not again until it changes.
 
 ## Not in it
 Calendar and weather in the brief (needs the Google connection), judging websites, blocking apps, jobs

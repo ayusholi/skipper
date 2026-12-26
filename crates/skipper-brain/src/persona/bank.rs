@@ -122,6 +122,7 @@ mod tests {
                 Event::WorkRepo => &["repo", "branch", "last"],
                 Event::WorkApp => &["app"],
                 Event::FocusStart => &["task", "length"],
+                Event::Drift => &["app", "minutes"],
                 Event::FocusOver | Event::TaskDone | Event::WelcomeBack => &["task"],
                 _ => &[],
             };
@@ -138,7 +139,7 @@ mod tests {
                     let must = match e {
                         Event::ReminderDue => "{task}",
                         Event::AppIdle => "{mb}",
-                        Event::AppClosed | Event::AppStillOpen => "{app}",
+                        Event::AppClosed | Event::AppStillOpen | Event::Drift => "{app}",
                         Event::ReminderOverdue | Event::ReminderSet | Event::ReminderCancelled => {
                             "{task}"
                         }

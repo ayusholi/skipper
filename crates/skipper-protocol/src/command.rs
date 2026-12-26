@@ -44,6 +44,10 @@ pub enum Command {
     /// A task's number, or words from it; None = the one in hand.
     Done(Option<String>),
     Drop(String),
+    /// Cut this task into small steps.
+    Split(String),
+    /// How the day went, 1 to 10.
+    Rate(u8),
     /// How long, and on what, when said.
     Focus(Option<Duration>, Option<String>),
     StopFocus,
@@ -144,6 +148,8 @@ fn recognise(input: &str) -> Option<Command> {
         ["done"] => Some(Command::Done(None)),
         ["done", _, ..] => Some(Command::Done(Some(words[1..].join(" ")))),
         ["drop", _, ..] => Some(Command::Drop(words[1..].join(" "))),
+        ["split", "the", _, ..] => Some(Command::Split(words[2..].join(" "))),
+        ["split", _, ..] => Some(Command::Split(words[1..].join(" "))),
         ["stop"] | ["stop" | "end", "focus"] => Some(Command::StopFocus),
         ["debrief"] | ["wrap", "up"] => Some(Command::Debrief),
         ["today"] | ["screen", "time"] | ["my", "day"] => Some(Command::Today),
@@ -187,6 +193,12 @@ fn recognise(input: &str) -> Option<Command> {
                 let time = TimeOfDay::try_from(time.to_string()).ok()?;
                 Some(Command::RemindAt(time, task, important))
             }
+        }
+        // Last: a lone word may be any of the commands above.
+        [n] | ["rate" | "today:", n] | [n, "out", "of", "10"] => {
+            let score = n.strip_suffix("/10").unwrap_or(n).trim_end_matches('.');
+            let score = score.parse().ok().filter(|n| (1..=10).contains(n));
+            score.map(Command::Rate)
         }
         _ => None,
     }
@@ -408,6 +420,20 @@ mod tests {
         );
         assert_eq!(parse("WAKE   UP"), Command::WakeUp);
         assert_eq!(parse("cancel #2"), Command::Cancel(2));
+    }
+
+    #[test]
+    fn splitting_a_task_and_scoring_a_day() {
+        for text in ["split the Q4 report", "Split Q4 report"] {
+            assert_eq!(parse(text), Command::Split("Q4 report".into()), "{text}");
+        }
+        for text in ["7", "7/10", "7.", "rate 7", "7 out of 10"] {
+            assert_eq!(parse(text), Command::Rate(7), "{text}");
+        }
+        for text in ["split", "0", "11", "7/12", "-3", "rate it"] {
+            assert_eq!(parse(text), Command::Unknown, "{text}");
+        }
+        assert_eq!(parse("stop"), Command::StopFocus);
     }
 
     #[test]

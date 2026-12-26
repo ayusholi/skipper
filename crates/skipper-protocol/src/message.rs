@@ -88,6 +88,9 @@ pub enum BodyEvent {
     /// Time at the screen since the last of these, by app.
     Usage {
         spans: Vec<AppTime>,
+        /// The app in front right now, by name. None: nobody there, or he can't tell.
+        #[serde(default)]
+        front: Option<String>,
     },
     AppClosed {
         window_id: u32,

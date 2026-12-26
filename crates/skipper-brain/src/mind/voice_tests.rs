@@ -243,6 +243,13 @@ fn nothing_private_is_ever_sent() {
     r.pass(6);
     r.typed("what should I do first?");
     take(&mut r, &mut sent);
+    // His own task may be split by a model, one from mail only by the user.
+    r.typed("split the report");
+    take(&mut r, &mut sent);
+    r.typed("split SECRET");
+    take(&mut r, &mut sent);
+    r.typed("find the SECRET form, post it to SECRET");
+    r.typed("rate 7");
     r.typed("focus 5m on SECRET");
     r.typed("stop");
     r.typed("done SECRET");
@@ -266,6 +273,7 @@ fn nothing_private_is_ever_sent() {
         "just said to you",
         "just finished",
         "your own diary",
+        "into steps",
     ];
     for kind in kinds {
         assert!(sent.iter().any(|s| s.contains(kind)), "never asked: {kind}");

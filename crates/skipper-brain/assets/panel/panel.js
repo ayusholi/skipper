@@ -163,9 +163,9 @@ function memory({ facts, views, diary }) {
   const fill = (id, rows, none) => $(id).replaceChildren(...(rows.length ? rows : [el("p", none)]));
   fill("facts", facts.map(note), $("find").value.trim() ? "Nothing matches that." : "Nothing yet. Tell him something worth keeping.");
   fill("views", views.map(note), "None yet. He forms them as the days go by.");
-  fill("diary", diary.map(([day, text]) => {
+  fill("diary", diary.map(([day, text, score]) => {
     const li = el("li"), date = new Date(`${day}T12:00`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }), row = el("div");
-    row.append(el("small", date), remover(`diary for ${date}`, { forget_day: day })); li.append(el("span", text), row);
+    row.append(el("small", score ? `${date}, ${score} of 10` : date), remover(`diary for ${date}`, { forget_day: day })); li.append(el("span", text), row);
     return li;
   }), "The first entry comes this evening.");
 }

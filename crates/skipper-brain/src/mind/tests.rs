@@ -34,6 +34,9 @@ fn rig(hour: u8, minute: u8) -> Rig {
         7,
     )
     .unwrap();
+    // The question of the day has its own tests, in `day_tests`.
+    let never = Timestamp::from_second(4_000_000_000).unwrap();
+    relationship::mute(&mind.db, Topic::Questions, never).unwrap();
     mind.connected(BODY);
     Rig { mind, clock }
 }
@@ -67,6 +70,12 @@ impl Rig {
             all.extend(commands(self.mind.tick()));
         }
         all
+    }
+
+    /// Six minutes away from the keys.
+    fn rest(&mut self) {
+        self.clock.advance(Duration::from_secs(6 * 60));
+        self.send(BodyEvent::UserIdle { seconds: 360 });
     }
 
     fn click(&mut self) -> Vec<BrainCommand> {
@@ -179,20 +188,49 @@ fn three_ignored_break_nudges_raise_irritation_and_change_the_lines() {
     let mut r = rig(9, 0);
     let before = r.mind.mood().irritation;
 
-    // Nudges come at 50, 80 and 110 minutes; each is ignored 15 minutes later.
-    let first = lines(&r.work(51));
-    assert_eq!(first.len(), 1, "{first:?}");
-    assert!(from(plain, &first[0]), "calm: {first:?}");
-
-    let rest = lines(&r.work(76));
-    assert_eq!(rest.len(), 2, "{rest:?}");
+    // One in each stretch, 10 minutes later each time, and ignored 15 minutes later.
+    let mut said = Vec::new();
+    for minutes in [51, 61, 71] {
+        let nudge = lines(&r.work(minutes));
+        assert_eq!(nudge.len(), 1, "after {minutes}: {nudge:?}");
+        said.extend(nudge);
+        assert!(lines(&r.work(16)).is_empty());
+        r.rest();
+    }
+    assert!(from(plain, &said[0]), "calm: {said:?}");
     let after = r.mind.mood().irritation;
-    assert!(after > before + 0.3, "{before} -> {after}");
+    assert!(after > before + 0.2, "{before} -> {after}");
     assert_eq!(r.mind.tally(NudgeKind::Break), (0, 3));
-
-    let fourth = lines(&r.work(20));
-    assert_eq!(fourth.len(), 1, "{fourth:?}");
+    // Three close together, as they used to be, still sharpen him.
+    for _ in 0..3 {
+        r.mind
+            .persona
+            .appraise(Appraisal::BreakNudgeIgnored, r.mind.now());
+    }
+    let fourth = lines(&r.work(82));
     assert!(from(sharp, &fourth[0]), "irritated: {fourth:?}");
+}
+
+#[test]
+fn a_break_that_was_taken_brings_the_next_one_forward_again() {
+    let mut r = rig(9, 0);
+    r.work(51);
+    r.work(16);
+    assert_eq!(r.mind.break_after(), 60, "ignored");
+    r.rest();
+    assert!(lines(&r.work(58)).is_empty());
+    assert_eq!(lines(&r.work(3)).len(), 1);
+    r.rest();
+    assert_eq!(r.mind.break_after(), 50, "taken");
+    for _ in 0..9 {
+        r.mind.suit_breaks(false);
+    }
+    assert_eq!(r.mind.break_after(), 90, "never later than this");
+    r.mind.settings.break_after_minutes = 0;
+    assert_eq!(r.mind.break_after(), 0, "off is off");
+    let logged = "SELECT count(*), sum(accepted) FROM nudge_log WHERE kind = 'break' AND at > 0";
+    let row = |r: &rusqlite::Row<'_>| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?));
+    assert_eq!(r.mind.db.query_row(logged, [], row).unwrap(), (2, 1));
 }
 
 #[test]
@@ -545,11 +583,12 @@ fn the_greeting_follows_the_time_of_day() {
 }
 
 #[test]
-fn break_nudges_wait_out_the_engines_cooldown() {
+fn a_long_stretch_gets_a_second_nudge_at_two_hours_and_no_more() {
     let mut r = rig(9, 0);
     assert_eq!(lines(&r.work(51)).len(), 1);
-    assert!(lines(&r.work(28)).is_empty());
-    assert_eq!(lines(&r.work(3)).len(), 1);
+    assert!(lines(&r.work(67)).is_empty());
+    assert_eq!(lines(&r.work(4)).len(), 1);
+    assert!(lines(&r.work(90)).is_empty());
 }
 
 #[test]
@@ -1614,3 +1653,6 @@ mod panel_tests;
 
 #[path = "voice_tests.rs"]
 mod voice_tests;
+
+#[path = "day_tests.rs"]
+mod day_tests;

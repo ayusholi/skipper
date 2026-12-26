@@ -27,6 +27,8 @@ impl App {
         let left = Duration::from_secs(seconds_left);
         // A time too far off to express is no session either.
         self.focus_until = (seconds_left > 0).then(|| now.checked_add(left)).flatten();
+        // The brain counts the app in front as part of the job.
+        self.usage.report_soon();
         self.show_focus(now);
     }
 

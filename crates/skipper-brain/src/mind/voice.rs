@@ -7,16 +7,15 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use jiff::civil::Date;
-use skipper_protocol::command::short_duration;
 use skipper_protocol::{BrainCommand, Mood};
 use tracing::{info, warn};
 
-use super::work::{hours, shown, when};
-use super::{DAY, Delivery, Mind, Out, clip, late, ok, plain};
+use super::work::{counted, hours, shown, when};
+use super::{DAY, Delivery, Mind, Out, clip, late, ok, plain, sentence};
 use crate::memory::{self, Kind};
 use crate::persona::event::Event;
 use crate::persona::relationship;
-use crate::tasks;
+use crate::tasks::{self, Task};
 
 /// Who he is. The same for every request.
 const CHARACTER: &str = include_str!("../../assets/character.md");
@@ -30,6 +29,10 @@ const CHAT_MAX: usize = 600;
 /// Longest thing said to him that is passed on.
 const HEARD_MAX: usize = 1000;
 const RECALLED: usize = 8;
+/// Most steps taken from an answer, fewest worth offering, and the longest one.
+const STEPS_MAX: usize = 5;
+const STEPS_MIN: usize = 2;
+const STEP_MAX: usize = 80;
 /// What was said lately, for him to follow the thread and not repeat himself.
 const LATELY: usize = 10;
 /// Things he may keep from one answer.
@@ -55,6 +58,8 @@ enum What {
         more: String,
     },
     Chat,
+    /// Small steps for this task.
+    Steps(Task),
     Diary(Date),
 }
 
@@ -96,7 +101,7 @@ impl Moment {
             let found = vars.iter().find(|(n, _)| *n == name);
             found.map_or("", |(_, value)| *value)
         };
-        let (task, minutes) = (var("task"), var("minutes"));
+        let (task, minutes, app) = (var("task"), var("minutes"), var("app"));
         let what = match event {
             Event::GreetingMorning
             | Event::GreetingAfternoon
@@ -116,15 +121,27 @@ impl Moment {
             Event::FocusOver => format!(
                 "Their focus session on {task} is over. Ask whether it is done. Two buttons follow: Done and Not yet."
             ),
+            Event::Drift => format!(
+                "They are in a focus session but have been in {app} for {minutes} minutes. Ask whether it is part of the job. Two buttons follow: It is and Back to it."
+            ),
             Event::Debrief => "It is the end of the working day. Open the debrief. The figures are listed after your line, so give none.".into(),
             _ => return None,
         };
-        let must = [task, minutes].into_iter().filter(|m| !m.is_empty());
+        let must = [task, minutes, app].into_iter().filter(|m| !m.is_empty());
         Some(Moment {
             what,
             must: must.map(String::from).collect(),
             more: more.to_string(),
         })
+    }
+
+    /// The first word of the day. `facts` and the question about the plan come after it.
+    pub(super) fn morning(facts: String) -> Moment {
+        Moment {
+            what: "They have just sat down and this is your first word to them today. Greet them. The day's figures and a question about the plan are listed after your line, so give no figures and ask nothing.".into(),
+            must: Vec::new(),
+            more: facts,
+        }
     }
 }
 
@@ -210,6 +227,31 @@ impl Mind {
         );
     }
 
+    /// Ask for steps for `task`. False: that isn't open to him, and the user has to name them.
+    pub(super) fn ask_for_split(&mut self, body: &str, task: &Task) -> bool {
+        let paused = self.voice.paused_until;
+        if !self.settings.llm
+            || self.private(std::slice::from_ref(&task.text))
+            || !self.allowed()
+            || paused.is_some_and(|until| self.now() < until)
+        {
+            return false;
+        }
+        let prompt = format!(
+            "{}\n\nThey have asked you to split one of their tasks into steps: {}\n\n\
+             Write three to five small steps, in order. The first must be small enough to start \
+             this minute. Begin each with a verb, use at most 60 characters, and don't invent \
+             names, dates or details. Write them in exactly this form and nothing else:\n\
+             STEP: Open last month's report\n\
+             STEP: List what has changed since",
+            self.briefing(&task.text, false),
+            clip(&task.text, HEARD_MAX),
+        );
+        let waiting = plain(body, String::new(), Mood::Idle);
+        self.ask_model(What::Steps(task.clone()), waiting, CHAT_WAIT, prompt);
+        true
+    }
+
     fn ask_model(&mut self, what: What, fallback: Out, patience: i64, prompt: String) {
         self.count_call();
         self.voice.asked += 1;
@@ -223,7 +265,7 @@ impl Mind {
         };
         // Someone is waiting for an answer; the rest can stand behind it.
         match pending.what {
-            What::Chat => self.voice.pending.push_front(pending),
+            What::Chat | What::Steps(_) => self.voice.pending.push_front(pending),
             _ => self.voice.pending.push_back(pending),
         }
     }
@@ -279,7 +321,7 @@ impl Mind {
     /// He is working out an answer for `body`.
     pub(super) fn pondering(&self, body: &str) -> bool {
         let mut pending = self.voice.pending.iter();
-        pending.any(|p| matches!(p.what, What::Chat) && p.fallback.to == body)
+        pending.any(|p| matches!(p.what, What::Chat | What::Steps(_)) && p.fallback.to == body)
     }
 
     // ---- what is sent -------------------------------------------------------------
@@ -348,6 +390,9 @@ impl Mind {
                 listed.join("; ")
             ),
         });
+        if let Some(score) = ok(memory::score(&self.db, &today.to_string())) {
+            facts.push(format!("They have given today {score} of 10."));
+        }
         if self.work.focusing
             && let Some(session) = self.session()
         {
@@ -375,6 +420,9 @@ impl Mind {
         }
         if let Some((day, entry)) = ok(memory::diary(&self.db, 1)).first() {
             facts.push(format!("\nYour last diary entry, {day}: {entry}"));
+            if let Some(score) = ok(memory::score(&self.db, day)) {
+                facts.push(format!("They gave that day {score} of 10."));
+            }
         }
         if !self.voice.lately.is_empty() {
             facts.push("\nSaid lately, oldest first:".into());
@@ -473,6 +521,16 @@ impl Mind {
                     }
                 }
             }
+            What::Steps(task) => {
+                let steps = answer.as_deref().map(read_steps).unwrap_or_default();
+                let body = fallback.to.clone();
+                if steps.len() >= STEPS_MIN {
+                    fallback = self.offer_steps(&body, task, steps);
+                } else {
+                    let text = self.steps_wanted(&body, task);
+                    set_text(&mut fallback.command, text);
+                }
+            }
             What::Diary(day) => {
                 let entry = fit(&said, CHAT_MAX, &[]);
                 if entry.is_some() {
@@ -535,28 +593,13 @@ impl Mind {
     }
 
     fn write_diary(&mut self, day: Date, from: i64) {
-        let done = ok(tasks::done_between(&self.db, from, from + DAY));
-        let until = (from + DAY).min(self.now().as_second());
-        let at = |s| Timestamp::from_second(s).unwrap_or(Timestamp::MIN);
-        let focused = ok(tasks::focused_since(&self.db, at(from), at(until))) / 60;
+        let (done, focused) = self.day_in_numbers(from);
         let screen = self.screen_time(from, from + DAY);
         // A day with nothing in it gets no entry.
         if done.is_empty() && focused == 0 && screen.is_none() {
             return;
         }
-        let count = |n: usize| match n {
-            0 => "No tasks finished".to_string(),
-            1 => "1 task finished".into(),
-            n => format!("{n} tasks finished"),
-        };
-        let time = match focused {
-            0 => "no focus time".to_string(),
-            m => format!(
-                "{} of focus",
-                short_duration(Duration::from_secs(m as u64 * 60))
-            ),
-        };
-        let numbers = format!("{}, {time}.", count(done.len()));
+        let numbers = sentence(&counted(done.len(), focused));
         let screen = screen.map(|s| format!(" {s}")).unwrap_or_default();
         let fallback = plain("", format!("{numbers}{screen}"), Mood::Idle);
         if !self.settings.llm || !self.allowed() {
@@ -655,6 +698,15 @@ fn read_answer(answer: &str) -> (String, Vec<Keep>) {
         .partition(|l| l.trim_start().starts_with("KEEP"));
     let kept = kept.into_iter().filter_map(read_keep).collect();
     (said.join(" "), kept)
+}
+
+/// The steps in an answer. Anything else in it is dropped.
+fn read_steps(answer: &str) -> Vec<String> {
+    let steps = answer
+        .lines()
+        .filter_map(|l| fit(l.trim().strip_prefix("STEP:")?, STEP_MAX, &[]));
+    let steps = steps.map(|s| s.trim_end_matches('.').to_string());
+    steps.filter(|s| !s.is_empty()).take(STEPS_MAX).collect()
 }
 
 /// The text as he'd say it, or None if it won't do.

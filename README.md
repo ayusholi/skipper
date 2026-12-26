@@ -77,16 +77,18 @@ Only the command box ever takes the keyboard.
 | `tasks` | What's open, numbered |
 | `add email Dr. Rao` / `drop 2` | One more; one less (by number or words) |
 | `done` / `done 2` / `done report` | Finished: the one in hand, or that one |
+| `split the report` | Three to five small steps, added if you say yes. `done` then ticks them off one by one |
 | `focus 45m on the report` | A focus session (45m if you give no time, 3h at most) |
 | `stop` | End the session early |
 | `debrief` | The day so far |
 | `add pay rent by friday` | A task with a day: `today`, `tomorrow`, `by friday`, `by 2026-12-25` |
 | `I need to call the bank` | Added to the list (also `don't forget to ...`, `todo ...`) |
 | `pending` | What he has found in your mail that looks like a task |
-| `today` / `week` | Screen time, most used apps and, after a week, your best hours |
+| `today` / `week` | Screen time, most used apps and, after a week, your best hours; how you scored the days |
+| `7` | In the evening: how the day was, 1 to 10. Goes with that day's diary page |
 | `list` / `cancel 2` | Pending reminders and their numbers; drop one |
 | `quiet` / `wake up` | Stand down on and off |
-| `stop nagging about breaks for 7 days` | Mute `breaks`, `apps`, `greetings` or `chatter` (7 days if you give none) |
+| `stop nagging about breaks for 7 days` | Mute `breaks`, `apps`, `greetings`, `chatter`, `questions` or `drifting` (7 days if you give none) |
 | `status` | How he feels; the numbers go to the brain's log |
 | `sass 0` … `sass 3` | Plain and polite … full commander |
 | `talk 0` … `talk 3` | How much he says unasked: only reminders and breaks … a fact with every other activity |
@@ -137,8 +139,8 @@ counts against that account. If an answer is late, wrong or over the limit he us
 | Sent to Claude | Never sent |
 | --- | --- |
 | What you type that isn't a command, and the last 10 things said | Mail, and tasks he found in it |
-| Up to 8 memories, his views, the last diary entry | Window titles, websites, files |
-| Open tasks you typed, focus state, screen time by app | Reminders, repository and branch names |
+| Up to 8 memories, his views, the last diary entry, your 1 to 10 for the day | Window titles, websites, files |
+| Tasks you typed and their steps, focus state, screen time by app | Reminders, repository and branch names |
 | His mood, the sass dial, the time | Tokens and passwords he holds |
 
 Claude Code adds the folder it runs in (`/tmp/skipper`), the Linux version, the date and a device number.
@@ -148,18 +150,30 @@ A mistyped command counts as talk, so it is sent too. His character is in
 
 ## Your working day
 
-- **Plan.** Once a day before 17:00 he asks for your main objective and up to three more tasks.
+- **Morning brief.** The first time you sit down between 5:00 and 12:00, one message has what is due, what
+  is still open, today's reminders and how yesterday went, and asks for the plan.
+- **Plan.** If you first sit down later, up to 17:00, he only asks for your main objective and up to three more tasks.
   **Plan it** opens the command box; separate them with commas. Unfinished tasks stay open until you
   finish or drop them.
 - **Focus.** He takes up a post beside your work with the minutes left on his screen, and holds mail,
   break nudges, app offers and wandering until the time is up. Your reminders still ring. Click him
   for the time left. Then he asks if it's done.
+- **Drifting.** After 4 minutes of focus time in an app that isn't part of the job he asks about it. The app
+  you started in always counts. **It is** and he remembers that it counts as work (`forget Figma` undoes it);
+  **Back to it** and he leaves it for 10 minutes. He knows app names only, so all of a browser is one app.
+  Needs the GNOME add-on for Wayland apps, and `track_apps` on.
+- **Steps.** `split the report` offers small steps, written by the model with fresh lines on. Without them, or
+  for a task from your mail, he asks you to type them. He then brings up the next step instead of the whole task.
 - **Back from a break** (5 minutes or more, or the lid shut), he says where you left off, at most every
   half hour. `stop nagging about greetings` mutes it.
-- **Debrief.** Once in the evening: done, time focused, carried over.
-- Break nudges wait for a 10-second pause in your typing, for up to 10 minutes.
+- **Debrief.** Once in the evening: done, time focused, carried over. He asks how the day was, 1 to 10.
+- **A question a day**, between 10:00 and 20:00 once you've been left alone for an hour, so he gets to know you.
+  The answer goes in his memory. After three in a row without an answer he asks weekly.
+- **Breaks.** Nudges wait for a 10-second pause in your typing, for up to 10 minutes. Each one you ignore makes
+  the next stretch 10 minutes longer, up to 90; each one you take brings it back. One nudge per stretch, and
+  one more at 2 hours.
 
-In `brain.toml`: `ask_for_plan = false` stops the daily question; `debrief_at = "21:00"` sets the time.
+In `brain.toml`: `ask_for_plan = false` stops the morning brief and the question about the plan; `debrief_at = "21:00"` sets the time.
 Tasks and sessions are in `brain.db`. They stay on the laptop unless [fresh lines](#memory-and-talk) are on.
 
 ### Tasks from your mail
@@ -225,8 +239,8 @@ by the time of day and his mood, plus a word on what you're working on: the git 
 in `work_dirs` (`config.toml`, default `["~/Developer"]`; name, branch and last commit subject,
 read from `.git`), else the app in front. Not in quiet hours or stand down, or with greetings
 muted. `skipper --sleep` (or Quit) lets him nod off and switch off to a dot first. After `break_after_minutes` (in
-`brain.toml`) of work without a 5-minute gap he suggests a break; how soon he may say it again is
-`nudge` under `[cooldown_seconds]` in `persona.toml` (30 minutes). 0 minutes switches this off. Idle time
+`brain.toml`) of work without a 5-minute gap he suggests a break, later if you keep ignoring him
+(see [Your working day](#your-working-day)). 0 minutes switches this off. Idle time
 comes from the X11 ScreenSaver extension, or from GNOME where that's missing (Wayland).
 
 ## What he reacts to

@@ -47,6 +47,11 @@ impl Usage {
         self.now = Some((at, app.into()));
     }
 
+    /// Let the next report go out without waiting for its minute.
+    pub(super) fn report_soon(&mut self) {
+        self.sent = None;
+    }
+
     fn take(&mut self, at: Instant) -> Vec<AppTime> {
         let due = self
             .sent
@@ -79,7 +84,7 @@ impl App {
         if self.brain.online() {
             let spans = self.usage.take(now);
             if !spans.is_empty() {
-                self.brain.send(BodyEvent::Usage { spans });
+                self.brain.send(BodyEvent::Usage { spans, front: app });
             }
         }
     }
@@ -113,5 +118,9 @@ mod tests {
         };
         assert_eq!(u.take(t), [row("Brave", 10, 1), row("Code", 35, 1)]);
         assert!(u.take(t + s(30)).is_empty());
+        u.note(t + s(4001), wall, Some("Code"));
+        u.note(t + s(4005), wall, Some("Code"));
+        u.report_soon();
+        assert_eq!(u.take(t + s(30)).len(), 1, "focus has just begun");
     }
 }

@@ -99,7 +99,8 @@ pub struct MemoryView {
     /// Newest first, or the best matches.
     pub facts: Vec<Memory>,
     pub views: Vec<Memory>,
-    pub diary: Vec<(String, String)>,
+    /// Day, entry, and the score the user gave it.
+    pub diary: Vec<(String, String, Option<u8>)>,
 }
 
 impl Mind {
@@ -165,7 +166,8 @@ impl Mind {
     /// Asked not to raise this, or not to talk unasked at all. Breaks are for his health,
     /// so only muting stops those.
     pub(super) fn muted(&self, topic: Topic) -> bool {
-        let hushed = self.talk() == 0 && matches!(topic, Topic::Apps | Topic::Greetings);
+        let hushed =
+            self.talk() == 0 && matches!(topic, Topic::Apps | Topic::Greetings | Topic::Questions);
         hushed || ok(relationship::is_muted(&self.db, topic, self.now()))
     }
 
@@ -256,10 +258,15 @@ impl Mind {
         let in_hand = session.as_ref().and_then(|s| s.task.as_ref()).map(|t| t.id);
         let note = |t: &tasks::Task| {
             let when = super::work::when(t, today);
-            match (in_hand == Some(t.id), when.trim_start_matches(", ")) {
-                (true, _) => format!("in hand{when}"),
-                (false, when) => when.to_string(),
-            }
+            let step = self.next_step(t).map(|s| format!(", next: {}", s.text));
+            let step = step.unwrap_or_default();
+            let hand = if in_hand == Some(t.id) {
+                ", in hand"
+            } else {
+                ""
+            };
+            let note = format!("{hand}{when}{step}");
+            note.trim_start_matches(", ").to_string()
         };
         let show = |t: &tasks::Task, note: String| TaskView {
             id: t.id,
@@ -406,7 +413,13 @@ impl Mind {
         MemoryView {
             facts,
             views,
-            diary: ok(memory::diary(&self.db, DIARY_SHOWN)),
+            diary: ok(memory::diary(&self.db, DIARY_SHOWN))
+                .into_iter()
+                .map(|(day, text)| {
+                    let score = ok(memory::score(&self.db, &day));
+                    (day, text, score)
+                })
+                .collect(),
         }
     }
 

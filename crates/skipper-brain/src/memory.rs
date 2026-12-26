@@ -209,7 +209,26 @@ pub fn diary(db: &Connection, limit: usize) -> Result<Vec<(String, String)>> {
         .collect()
 }
 
+/// What the user gave a day, 1 to 10. A new score replaces the old one.
+pub fn set_score(db: &Connection, day: Date, score: u8) -> Result<()> {
+    db.execute(
+        "INSERT INTO scores (day, score) VALUES (?1, ?2)
+         ON CONFLICT (day) DO UPDATE SET score = ?2",
+        params![day.to_string(), score],
+    )?;
+    Ok(())
+}
+
+pub fn score(db: &Connection, day: &str) -> Result<Option<u8>> {
+    db.query_row("SELECT score FROM scores WHERE day = ?1", [day], |r| {
+        r.get(0)
+    })
+    .optional()
+}
+
+/// The page, and the score given to that day.
 pub fn remove_diary(db: &Connection, day: &str) -> Result<bool> {
+    db.execute("DELETE FROM scores WHERE day = ?1", [day])?;
     Ok(db.execute("UPDATE diary SET text = '' WHERE day = ?1", [day])? > 0)
 }
 
