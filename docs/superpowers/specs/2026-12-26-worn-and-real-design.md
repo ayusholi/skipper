@@ -4,7 +4,8 @@
 professional model, told apart by paint and badge.
 
 Status: approved and built on 2026-12-26. The pictures agreed on are `all.png`, `skipper-turning.png`, `moods.png` and
-`any-paint.png` in `../mockups/worn-and-real/`; what came of them is `built.png`.
+`any-paint.png` in `../mockups/worn-and-real/`; what came of them is `built.png`. The things beside him followed the same
+day, on request: `things.png`.
 
 Tried before this and turned down: four bodies with a power each, drawn with ink lines. Too much like a game.
 
@@ -41,6 +42,15 @@ Tried before this and turned down: four bodies with a power each, drawn with ink
 - The badge goes in the message that says who is at work. An older message without one gets the gear.
 - The panel gets new pictures of all of them. No change to the database.
 
+## The things beside him
+- Same places, sizes and meanings as before; made in the same painter (`render/props.rs`), and seen from a little above.
+- Cubes are old sheet pressed together with a steel band round it, and no two stand quite alike. A main task's is clean
+  teal enamel. The one he carries is the same cube.
+- A rusting tin with a plant in it, a slatted crate with what you kept, a linen canvas on an easel with the week
+  brushed on, and a plank desk with an enamel mug and his laptop.
+- Drawn once and kept until one of them changes: 28 ms for all of them at once, 14 ms for the desk. At his desk he takes
+  about 2% of a core, as before.
+
 ## Limits
 - 20% of a core while he moves, as now. Drawing only, at twice his size, best of several runs (`bench_draw`):
 
@@ -68,8 +78,7 @@ Tried before this and turned down: four bodies with a power each, drawn with ink
 - What shows at half his size counts.
 
 ## Left out
-Fire, stretching and the other powers; new activities or voices for the crew; crew who walk about; a new look for his
-cubes, plant and crate.
+Fire, stretching and the other powers; new activities or voices for the crew; crew who walk about.
 
 ## Checks
 Every face of his is readable; every paint with every badge; nothing cut off at the edge of a picture; an older message

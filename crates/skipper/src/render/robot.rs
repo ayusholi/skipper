@@ -13,9 +13,9 @@ use tiny_skia::{
 };
 
 use super::arm::{ArmPose, Side};
-use super::corner;
 use super::figure::{Figure, GRILLE, Stance, TRACK_LOOP};
 use super::paint::*;
+use super::props;
 use crate::render::animation::{Body, Expression, Facing, Pose, Turn};
 
 /// The window, logical px.
@@ -246,7 +246,7 @@ impl RobotRenderer {
     pub fn render(&mut self, pm: &mut Pixmap, pose: &Pose) {
         self.render_figure(pm, pose);
         if pose.desk {
-            corner::desk(pm, self.scale);
+            props::desk(pm, self.scale);
         }
     }
 
@@ -290,7 +290,17 @@ pub(super) fn draw_shadow(pm: &mut Pixmap, pose: &Pose, scale: f32) {
     let (s, c) = pose.turn.body.to_radians().sin_cos();
     let standing = (38.0 * c).hypot(25.0 * s) + 3.0;
     let rx = standing + (54.0 - standing) * pose.body.lie + pose.bob;
-    if let Some(r) = tiny_skia::Rect::from_xywh(60.0 - rx, 108.0, rx * 2.0, 11.2)
+    soft_shadow(pm, (60.0, 113.6), (rx, 5.6), figure_ts(scale));
+}
+
+/// A shadow on the floor, behind what's drawn: its middle, and half its width and height.
+pub(super) fn soft_shadow(
+    pm: &mut Pixmap,
+    (x, y): (f32, f32),
+    (rx, ry): (f32, f32),
+    ts: Transform,
+) {
+    if let Some(r) = tiny_skia::Rect::from_xywh(x - rx, y - ry, rx * 2.0, ry * 2.0)
         && let Some(p) = PathBuilder::from_oval(r)
     {
         let at = Point::from_xy(0.0, 0.0);
@@ -300,14 +310,14 @@ pub(super) fn draw_shadow(pm: &mut Pixmap, pose: &Pose, scale: f32) {
             GradientStop::new(0.62, dark(0.46)),
             GradientStop::new(1.0, dark(0.0)),
         ];
-        let flat = Transform::from_translate(60.0, 113.6).pre_scale(1.0, 5.6 / rx);
+        let flat = Transform::from_translate(x, y).pre_scale(1.0, ry / rx);
         let paint = Paint {
             shader: RadialGradient::new(at, 0.0, at, rx, stops, SpreadMode::Pad, flat).unwrap(),
             anti_alias: true,
             blend_mode: BlendMode::DestinationOver,
             ..Paint::default()
         };
-        pm.fill_path(&p, &paint, FillRule::Winding, figure_ts(scale), None);
+        pm.fill_path(&p, &paint, FillRule::Winding, ts, None);
     }
 }
 
@@ -1208,6 +1218,7 @@ mod tests {
     #[test]
     #[ignore = "measures"]
     fn bench_draw() {
+        use crate::render::corner;
         let t = Instant::now();
         let mut r = RobotRenderer::new(2.0);
         eprintln!(
@@ -1215,6 +1226,28 @@ mod tests {
             t.elapsed().as_secs_f64() * 1000.0
         );
         let mut pm = Pixmap::new(320, 280).unwrap();
+        let things = corner::Stands {
+            cubes: vec![false; 10],
+            plant: 4,
+            kept: 3,
+            painting: vec![90, 45, 130, 0, 60, 20, 0],
+            crew: vec![],
+        };
+        let mut all = Pixmap::new(600, 200).unwrap();
+        for what in ["once", "kept"] {
+            let t = Instant::now();
+            things.draw(&mut all, 0, 2.0);
+            eprintln!(
+                "his things, {what}: {:.2} ms",
+                t.elapsed().as_secs_f64() * 1000.0
+            );
+            let t = Instant::now();
+            props::desk(&mut pm, 2.0);
+            eprintln!(
+                "his desk, {what}: {:.2} ms",
+                t.elapsed().as_secs_f64() * 1000.0
+            );
+        }
         let mut time = |what: &str, pose: fn(f32) -> Pose| {
             r.render(&mut pm, &pose(-1.0));
             // The best of a few, as other programs only ever slow it down.

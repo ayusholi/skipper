@@ -14,6 +14,7 @@ mod matrix;
 pub mod menu;
 mod paint;
 pub mod power;
+mod props;
 pub mod reactions;
 pub mod robot;
 mod solid;

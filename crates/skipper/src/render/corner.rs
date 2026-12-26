@@ -1,21 +1,14 @@
-//! What stands beside him: the crew at work, cubes, the plant, the crate and Sunday's painting. And his desk.
-//! Shapes as in `docs/superpowers/mockups/yard`, drawn up from the floor at y = 0.
+//! What stands beside him, and where: the crew at work, Sunday's painting, the plant, the crate and cubes.
+
+use std::cell::RefCell;
+use std::rc::Rc;
 
 use skipper_protocol::{Hand, Mood};
-use tiny_skia::{Color, Path, PathBuilder, Pixmap, PixmapPaint, Transform};
+use tiny_skia::{Color, Pixmap, PixmapPaint, Transform};
 
 use super::crew;
-use super::paint::{dot, fill, line, poly, rgb, solid, stroke};
-use super::robot::{FIGURE, INSET, figure_ts};
-
-const INK: Color = rgb(0x2b, 0x2a, 0x2e);
-const WOOD: Color = rgb(0xb2, 0x86, 0x55);
-const WOOD_DARK: Color = rgb(0x7d, 0x5a, 0x35);
-const PAPER: Color = rgb(0xf7, 0xf3, 0xdf);
-const GREEN: Color = rgb(0x2f, 0xb3, 0x9b);
-const STEM: Color = rgb(0x3f, 0x7d, 0x31);
-const PETAL: Color = rgb(0xff, 0x7a, 0x5c);
-const SUN: Color = rgb(0xff, 0xc9, 0x3c);
+use super::props::Scene;
+use super::robot::{FIGURE, INSET};
 
 /// Between one thing and the next, logical px.
 const GAP: f32 = 7.0;
@@ -112,257 +105,71 @@ impl Stands {
     pub fn draw(&self, pm: &mut Pixmap, beat: u8, scale: f32) {
         pm.fill(Color::TRANSPARENT);
         let floor = self.size().1 - UNDER;
-        let at = |x: f32| Transform::from_scale(scale, scale).pre_translate(x, floor);
+        let (paint, ts) = (PixmapPaint::default(), Transform::identity());
         let mut x = 0.0;
         for hand in self.crew() {
             let picture = crew::drawn(*hand, beat, scale);
             let left = ((x - INSET.0 * crew::SIZE) * scale).round() as i32;
             let top = ((floor - HAND_FEET) * scale).round() as i32;
-            let (paint, ts) = (PixmapPaint::default(), Transform::identity());
             pm.draw_pixmap(left, top, (*picture).as_ref(), &paint, ts, None);
             x += HAND_W + GAP;
         }
-        if !self.painting.is_empty() {
-            easel(pm, &self.painting, at(x + 8.0));
-            x += EASEL_W + GAP;
-        }
-        plant(pm, self.plant(), at(x + PLANT_W / 2.0));
-        x += PLANT_W + GAP;
-        if self.kept > 0 {
-            crate_box(pm, self.kept, at(x + 1.0));
-            x += CRATE_W + GAP;
-        }
-        let mut cubes = self.cubes().iter();
-        for (row, wide) in (1..=self.base()).rev().enumerate() {
-            let inset = row as f32 * CUBE_W / 2.0 + 1.0;
-            for (i, main) in cubes.by_ref().take(wide).enumerate() {
-                let up = row as f32 * CUBE_UP;
-                let ts = at(x + inset + i as f32 * CUBE_W).pre_translate(0.0, -up);
-                cube(pm, *main, ts);
+        let still = Stands {
+            crew: vec![],
+            ..self.clone()
+        };
+        let picture = still.kept_still(scale);
+        let top = pm.height() as i32 - picture.height() as i32;
+        let left = (x * scale).round() as i32;
+        pm.draw_pixmap(left, top, (*picture).as_ref(), &paint, ts, None);
+    }
+
+    /// All but the crew. Drawn once and kept, as they look about all day beside it.
+    fn kept_still(self, scale: f32) -> Rc<Pixmap> {
+        thread_local!(static KEPT: RefCell<Option<(Stands, f32, Rc<Pixmap>)>> =
+            const { RefCell::new(None) });
+        KEPT.with_borrow_mut(|kept| match kept {
+            Some((stands, at, picture)) if *at == scale && *stands == self => picture.clone(),
+            _ => {
+                let picture = Rc::new(self.draw_still(scale));
+                *kept = Some((self, scale, picture.clone()));
+                picture
             }
+        })
+    }
+
+    fn draw_still(&self, scale: f32) -> Pixmap {
+        let (w, h) = self.size();
+        let px = |v: f32| ((v * scale).ceil() as u32).max(1);
+        let mut pm = Pixmap::new(px(w), px(h)).expect("never zero");
+        let mut scene = Scene::new(pm.width(), pm.height(), scale);
+        let floor = h - UNDER;
+        let mut x = 0.0;
+        // Each stands in the middle of its room.
+        let mut next = |wide: f32| {
+            x += wide + GAP;
+            (x - GAP - wide / 2.0, floor)
+        };
+        if !self.painting.is_empty() {
+            scene.easel(&self.painting, next(EASEL_W));
         }
-    }
-}
-
-/// 24 wide, its top corner 25 up and its front one 5 below.
-fn cube(pm: &mut Pixmap, main: bool, ts: Transform) {
-    let [left, top, right] = match main {
-        true => [GREEN, rgb(0x72, 0xf5, 0xd6), rgb(0x1f, 0x85, 0x73)],
-        false => [
-            rgb(0xc9, 0x8f, 0x1d),
-            rgb(0xf2, 0xbf, 0x45),
-            rgb(0xa8, 0x73, 0x14),
-        ],
-    };
-    let sides = [
-        ([(0.0, -20.0), (12.0, -15.0), (12.0, 5.0), (0.0, 0.0)], left),
-        (
-            [(12.0, -15.0), (24.0, -20.0), (24.0, 0.0), (12.0, 5.0)],
-            right,
-        ),
-        (
-            [(0.0, -20.0), (12.0, -15.0), (24.0, -20.0), (12.0, -25.0)],
-            top,
-        ),
-    ];
-    for (side, color) in sides {
-        shape(pm, &poly(&side, true), color, INK, 1.3, ts);
-    }
-    if !main {
-        // Dents: it's pressed scrap.
-        let dent = rgb(0x7a, 0x53, 0x10);
-        stroke(pm, &line(3.0, -12.0, 9.0, -9.5), dent, 1.3, ts);
-        stroke(pm, &line(3.0, -7.0, 7.0, -5.4), dent, 1.3, ts);
-    }
-}
-
-fn shape(pm: &mut Pixmap, path: &Path, inside: Color, edge: Color, width: f32, ts: Transform) {
-    fill(pm, path, solid(inside), ts);
-    stroke(pm, path, edge, width, ts);
-}
-
-/// Where it joins, how big (below 0: to the left), and turned by how much.
-type Leaf = (f32, f32, f32, f32);
-
-fn plant(pm: &mut Pixmap, size: usize, ts: Transform) {
-    let (top, bend, leaves): (f32, f32, &[Leaf]) = match size {
-        0 => (0.0, 0.0, &[]),
-        1 => (
-            -24.0,
-            0.0,
-            &[(0.0, -23.0, 0.55, 0.0), (0.0, -23.0, -0.55, 0.0)],
-        ),
-        2 => (
-            -38.0,
-            1.0,
-            &[
-                (0.0, -27.0, 0.75, 0.0),
-                (0.0, -32.0, -0.75, 0.0),
-                (0.0, -37.0, 0.5, -40.0),
-            ],
-        ),
-        _ => (
-            -54.0,
-            2.0,
-            &[
-                (1.0, -26.0, 1.0, 0.0),
-                (1.0, -33.0, -1.0, 0.0),
-                (1.0, -42.0, 0.8, 0.0),
-                (0.0, -48.0, -0.7, 0.0),
-                (0.0, -53.0, 0.5, -50.0),
-            ],
-        ),
-    };
-    let curve = |from: (f32, f32), mid: (f32, f32), to: (f32, f32)| {
-        let mut pb = PathBuilder::new();
-        pb.move_to(from.0, from.1);
-        pb.quad_to(mid.0, mid.1, to.0, to.1);
-        pb.finish()
-    };
-    if size > 0
-        && let Some(stem) = curve((0.0, -17.0), (bend, (top - 17.0) / 2.0), (0.0, top))
-    {
-        stroke(pm, &stem, STEM, 2.5, ts);
-    }
-    for &(x, y, grown, turned) in leaves {
-        let leaf_ts = ts
-            .pre_translate(x, y)
-            .pre_scale(grown, grown.abs())
-            .pre_concat(Transform::from_rotate(turned));
-        let mut pb = PathBuilder::new();
-        pb.move_to(0.0, 0.0);
-        pb.cubic_to(3.0, -9.0, 12.0, -11.0, 17.0, -8.0);
-        pb.cubic_to(14.0, -1.0, 7.0, 2.0, 0.0, 0.0);
-        pb.close();
-        if let Some(leaf) = pb.finish() {
-            let edge = rgb(0x24, 0x40, 0x1f);
-            shape(pm, &leaf, rgb(0x5f, 0xb5, 0x48), edge, 1.3, leaf_ts);
+        scene.plant(self.plant(), next(PLANT_W));
+        if self.kept > 0 {
+            scene.crate_box(self.kept, next(CRATE_W));
         }
-    }
-    if size >= 4 {
-        let middle = ts.pre_translate(0.0, -60.0);
-        for (x, y) in [
-            (0.0, -6.0),
-            (6.0, -1.5),
-            (3.6, 5.0),
-            (-3.6, 5.0),
-            (-6.0, -1.5),
-        ] {
-            dot(pm, x, y, 5.1, rgb(0x7a, 0x2a, 0x1a), middle);
-            dot(pm, x, y, 4.1, PETAL, middle);
+        if let base @ 1.. = self.base() {
+            let foot = next(base as f32 * CUBE_W + 2.0);
+            scene.cubes(self.cubes(), base, (CUBE_W, CUBE_UP), foot);
         }
-        dot(pm, 0.0, 0.0, 4.1, rgb(0x7a, 0x53, 0x10), middle);
-        dot(pm, 0.0, 0.0, 3.1, SUN, middle);
+        scene.onto(&mut pm);
+        pm
     }
-    let pot = poly(
-        &[(-11.0, -13.0), (11.0, -13.0), (8.0, 1.0), (-8.0, 1.0)],
-        true,
-    );
-    shape(pm, &pot, rgb(0x7d, 0x8b, 0x99), INK, 1.6, ts);
-    let rim = poly(
-        &[(-12.5, -17.0), (12.5, -17.0), (12.5, -12.0), (-12.5, -12.0)],
-        true,
-    );
-    shape(pm, &rim, rgb(0xa5, 0xb2, 0xbd), INK, 1.6, ts);
-    if let Some(soil) = curve((-8.0, -17.0), (0.0, -22.0), (8.0, -17.0)) {
-        fill(pm, &soil, solid(rgb(0x4a, 0x3a, 0x2c)), ts);
-    }
-    for x in [-6.0, 6.0] {
-        dot(pm, x, -6.0, 1.1, INK, ts);
-    }
-}
-
-/// The more is in it, up to three things, the more sticks out.
-fn crate_box(pm: &mut Pixmap, kept: u32, ts: Transform) {
-    let note = poly(
-        &[(5.0, -18.0), (5.0, -31.0), (14.0, -33.0), (14.0, -18.0)],
-        true,
-    );
-    shape(pm, &note, PAPER, INK, 1.1, ts);
-    if kept > 1 {
-        let card = poly(
-            &[(15.0, -18.0), (18.0, -30.0), (27.0, -27.0), (25.0, -18.0)],
-            true,
-        );
-        shape(pm, &card, rgb(0x72, 0xc7, 0xf5), INK, 1.1, ts);
-    }
-    if kept > 2 {
-        dot(pm, 32.0, -23.0, 6.0, INK, ts);
-        dot(pm, 32.0, -23.0, 5.0, PETAL, ts);
-    }
-    let slat = |top: f32, bottom: f32| {
-        let corners = [(0.0, top), (40.0, top), (40.0, bottom), (0.0, bottom)];
-        poly(&corners, true)
-    };
-    shape(pm, &slat(-20.0, 0.0), rgb(0x9a, 0x71, 0x46), INK, 1.6, ts);
-    stroke(
-        pm,
-        &line(1.0, -6.5, 39.0, -6.5),
-        rgb(0x5d, 0x42, 0x26),
-        1.2,
-        ts,
-    );
-    shape(pm, &slat(-20.0, -13.0), WOOD, INK, 1.6, ts);
-}
-
-fn easel(pm: &mut Pixmap, week: &[u32], ts: Transform) {
-    for (x0, y0, x1, y1) in [
-        (10.0, 0.0, 24.0, -72.0),
-        (38.0, 0.0, 24.0, -72.0),
-        (24.0, -4.0, 24.0, -60.0),
-    ] {
-        stroke(pm, &line(x0, y0, x1, y1), WOOD_DARK, 3.4, ts);
-    }
-    let canvas = poly(
-        &[(-6.0, -66.0), (54.0, -66.0), (54.0, -22.0), (-6.0, -22.0)],
-        true,
-    );
-    shape(pm, &canvas, PAPER, INK, 1.8, ts);
-    dot(pm, 46.0, -58.0, 4.5, SUN, ts);
-    let most = week.iter().copied().max().unwrap_or(0).max(1) as f32;
-    for (i, minutes) in week.iter().take(7).enumerate() {
-        let x = -2.0 + i as f32 * 7.6;
-        // A day without focus still has its place.
-        let high = (30.0 * *minutes as f32 / most).max(1.0);
-        let bar = [
-            (x, -27.0),
-            (x + 5.4, -27.0),
-            (x + 5.4, -27.0 - high),
-            (x, -27.0 - high),
-        ];
-        fill(pm, &poly(&bar, true), solid(GREEN), ts);
-    }
-}
-
-/// The desk he sits at in focus, in front of the figure in his own window.
-pub fn desk(pm: &mut Pixmap, scale: f32) {
-    let ts = figure_ts(scale).pre_translate(15.0, 118.5);
-    for x in [7.0, 110.0] {
-        stroke(pm, &line(x, -24.0, x, -2.0), INK, 5.6, ts);
-        stroke(pm, &line(x, -24.0, x, -2.4), WOOD_DARK, 3.0, ts);
-    }
-    // The laptop's back, and a cup.
-    let lid = poly(
-        &[(79.0, -30.0), (107.0, -30.0), (110.0, -45.0), (82.0, -45.0)],
-        true,
-    );
-    shape(pm, &lid, rgb(0x33, 0x40, 0x4d), INK, 1.6, ts);
-    dot(pm, 94.5, -37.5, 1.8, rgb(0x72, 0xf5, 0xd6), ts);
-    let cup = poly(
-        &[(5.0, -30.0), (5.0, -40.0), (14.0, -40.0), (14.0, -30.0)],
-        true,
-    );
-    shape(pm, &cup, rgb(0xe8, 0xee, 0xf1), INK, 1.4, ts);
-    let top = poly(
-        &[(0.0, -31.0), (117.0, -31.0), (117.0, -23.5), (0.0, -23.5)],
-        true,
-    );
-    shape(pm, &top, WOOD, INK, 1.6, ts);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render::paint::rgb;
 
     fn stands(cubes: usize, plant: u8, kept: u32, painted: bool) -> Stands {
         Stands {
@@ -411,6 +218,38 @@ mod tests {
     }
 
     #[test]
+    fn each_thing_shows_at_the_smallest_size() {
+        let (plain, mut other) = (stands(5, 2, 1, true), vec![]);
+        for plant in [0, 1, 3, 4] {
+            other.push(Stands {
+                plant,
+                ..plain.clone()
+            });
+        }
+        for kept in [0, 2, 3] {
+            other.push(Stands {
+                kept,
+                ..plain.clone()
+            });
+        }
+        other.push(stands(5, 2, 1, false));
+        other.push(stands(6, 2, 1, true));
+        // Another task was the main one, and another day the busiest.
+        let mut s = plain.clone();
+        s.cubes.reverse();
+        other.push(s);
+        let mut s = plain.clone();
+        s.painting.reverse();
+        other.push(s);
+        for (i, s) in other.iter().enumerate() {
+            assert!(drawn(s, 1.0) != drawn(&plain, 1.0), "{i}");
+        }
+        // The same again, after others: what is kept is never the wrong one.
+        assert!(drawn(&plain, 1.0) == drawn(&plain, 1.0));
+        assert!(drawn(&plain, 2.0) == plain.draw_still(2.0));
+    }
+
+    #[test]
     fn cubes_stack_up_from_a_full_row() {
         let base = |n| stands(n, 0, 0, false).base();
         assert_eq!(
@@ -429,7 +268,7 @@ mod tests {
         use crate::render::robot::{BOX, draw_robot};
         use skipper_protocol::{Duty, Paint};
         let path = std::env::var("SKIPPER_PREVIEW").expect("set SKIPPER_PREVIEW");
-        let mut sheet = Pixmap::new(720, 1230).unwrap();
+        let mut sheet = Pixmap::new(1040, 1230).unwrap();
         sheet.fill(rgb(0x5b, 0x7f, 0xa6));
         let mut y = 10;
         for (scale, s, face, carry, desk) in [
@@ -443,7 +282,7 @@ mod tests {
             ),
             (
                 2.0,
-                stands(5, 3, 3, false),
+                stands(5, 4, 3, false),
                 Expression::Pleased,
                 Some(true),
                 false,
@@ -484,7 +323,7 @@ mod tests {
             }
             draw_robot(&mut him, &pose, scale);
             if desk {
-                super::desk(&mut him, scale);
+                crate::render::props::desk(&mut him, scale);
             }
             let base = y + him.height() as i32;
             let paint = tiny_skia::PixmapPaint::default();

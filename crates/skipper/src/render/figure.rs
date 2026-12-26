@@ -16,8 +16,8 @@ use super::solid::{
 };
 
 /// The middle of him, and the floor under him.
-const MIDDLE: f32 = 60.0;
-const FLOOR: f32 = 114.0;
+pub(super) const MIDDLE: f32 = 60.0;
+pub(super) const FLOOR: f32 = 114.0;
 /// Where the head nods and tilts from.
 const NECK: f32 = 86.0;
 /// We look at him from a little below, degrees.
@@ -218,8 +218,8 @@ impl Stance {
 }
 
 /// The cube he carries: how big, and where its middle is.
-const CUBE: f32 = 21.0;
-const HELD: V3 = [60.0, 99.0, 34.0];
+pub(super) const CUBE: f32 = 21.0;
+pub(super) const HELD: V3 = [60.0, 99.0, 34.0];
 
 /// Foot, bend and tip of the antenna, in the head. `sway`: how far it whips, logical px.
 fn stalk(antenna: &Antenna, sway: f32) -> [V3; 3] {
@@ -240,7 +240,7 @@ fn colour(c: Color) -> [f32; 3] {
     [c.red(), c.green(), c.blue()].map(|v| v * 255.0)
 }
 
-fn flat(c: Color) -> Mat {
+pub(super) fn flat(c: Color) -> Mat {
     Mat::Flat(colour(c))
 }
 
@@ -257,10 +257,10 @@ const FACE: usize = 7;
 /// The areas they cover: left, top, right, bottom.
 const HEAD_AREA: [f32; 4] = [14.0, 24.0, 106.0, 92.0];
 const TORSO_AREA: [f32; 4] = [26.0, 84.0, 94.0, 116.0];
-const CUBE_AREA: [f32; 4] = [0.0, 0.0, CUBE, CUBE];
+pub(super) const CUBE_AREA: [f32; 4] = [0.0, 0.0, CUBE, CUBE];
 const FACE_AREA: [f32; 4] = [25.0, 39.0, 95.0, 81.0];
 
-fn painted(area: [f32; 4], fine: f32, draw: impl Fn(&mut Pixmap, Transform)) -> Pixmap {
+pub(super) fn painted(area: [f32; 4], fine: f32, draw: impl Fn(&mut Pixmap, Transform)) -> Pixmap {
     let [x0, y0, x1, y1] = area;
     let side = |a: f32, b: f32| (((b - a) * fine).ceil() as u32).max(1);
     let mut pm = Pixmap::new(side(x0, x1), side(y0, y1)).expect("never zero");
@@ -309,7 +309,7 @@ impl Figure {
             (HEAD_AREA, paint_head_back),
             (TORSO_AREA, paint_torso),
             (TORSO_AREA, paint_torso_side),
-            (CUBE_AREA, paint_scrap),
+            (CUBE_AREA, |pm, ts| paint_scrap(pm, 71, ts)),
             (CUBE_AREA, paint_main),
             (FACE_AREA, |_, _| ()),
         ];
@@ -480,7 +480,7 @@ pub(super) fn sideways(m: Vec<Mesh>, at: V3) -> Vec<Mesh> {
 }
 
 pub(super) fn upward(m: Vec<Mesh>, at: V3) -> Vec<Mesh> {
-    solid::moved(m, |[x, y, z]| [x, z, -y], at)
+    solid::moved(m, |[x, y, z]| [x, -z, y], at)
 }
 
 /// Sides are painted by depth and height, not round the outline.
@@ -610,7 +610,7 @@ fn track(x: f32) -> Vec<Mesh> {
     merged(sideways(all, [MIDDLE + x, 107.0, 0.0]))
 }
 
-fn cube() -> Vec<Mesh> {
+pub(super) fn cube() -> Vec<Mesh> {
     let [x, y, z] = HELD;
     let half = CUBE / 2.0;
     let o = round_box(x - half, y - half, CUBE, CUBE, 1.6, 2);
@@ -956,31 +956,68 @@ fn paint_grille(pm: &mut Pixmap, ts: Transform) {
     );
 }
 
-/// Pressed scrap: creased, with a dent on every side.
-fn paint_scrap(pm: &mut Pixmap, ts: Transform) {
-    let all = rrect(-2.0, -2.0, CUBE + 4.0, CUBE + 4.0, 1.0);
-    let (light, deep) = (rgb(0xe0, 0xa8, 0x2e), rgb(0x7a, 0x53, 0x10));
-    fill(pm, &all, vgrad(0.0, CUBE, light, rgb(0xb8, 0x80, 0x1a)), ts);
-    for (x0, y0, x1, y1) in [
-        (3.0, 6.0, 12.0, 8.5),
-        (8.0, 12.5, 17.5, 11.0),
-        (4.0, 16.0, 10.0, 17.5),
+/// Pressed scrap: old sheet crumpled into a block, with a steel band round it. `seed` makes
+/// one unlike the next.
+pub(super) fn paint_scrap(pm: &mut Pixmap, seed: u32, ts: Transform) {
+    let all = rrect(-2.0, -2.0, CUBE + 4.0, CUBE + 4.0, 0.1);
+    fill(pm, &all, vgrad(0.0, CUBE, PAINT, PAINT_SHADE), ts);
+    let half = CUBE / 2.0;
+    let round = ts.pre_concat(Transform::from_rotate_at(90.0 * seed as f32, half, half));
+    // Bits of something else that went in with it.
+    for (bit, color) in [
+        (
+            [(-3.0, 14.5), (6.5, 12.0), (9.0, 24.0), (-3.0, 24.0)],
+            rgb(0x86, 0x8e, 0x90),
+        ),
+        (
+            [(11.0, -3.0), (24.0, -3.0), (24.0, 5.0), (13.5, 7.0)],
+            rgb(0x9c, 0x54, 0x30),
+        ),
     ] {
-        stroke(pm, &line(x0, y0, x1, y1), deep, 1.3, ts);
+        fill(pm, &poly(&bit, true), solid(color), round);
     }
-    dot(pm, 16.0, 5.0, 1.4, BARE, ts);
-}
-
-/// A main task's: clean, with a panel let into every side.
-fn paint_main(pm: &mut Pixmap, ts: Transform) {
-    let all = rrect(-2.0, -2.0, CUBE + 4.0, CUBE + 4.0, 1.0);
+    aged(pm, ts, seed, |x, y| {
+        let edge = x.min(y).min(CUBE - x).min(CUBE - y);
+        0.16 + near(edge, 2.4) * 0.5
+    });
+    // Folds: each a flank in the light and one out of it, meeting in a sharp crease.
+    for (a, b, wide) in [
+        ((-2.0, 6.0), (9.0, 8.5), 3.4),
+        ((9.0, 8.5), (23.0, 5.0), 2.8),
+        ((9.0, 8.5), (6.0, -2.0), 2.4),
+        ((-2.0, 14.0), (12.0, 16.0), 3.0),
+        ((12.0, 16.0), (23.0, 13.0), 3.2),
+        ((12.0, 16.0), (15.0, 23.0), 2.6),
+    ] {
+        let flank = |far: f32| poly(&[a, b, (b.0, b.1 + far), (a.0, a.1 + far * 0.6)], true);
+        let (lit, dark) = (Color::WHITE, rgb(0x1c, 0x12, 0x0a));
+        fill(pm, &flank(-wide), solid(with_alpha(dark, 0.26)), round);
+        fill(pm, &flank(wide), solid(with_alpha(lit, 0.13)), round);
+        let crease = line(a.0, a.1, b.0, b.1);
+        stroke(pm, &crease, with_alpha(dark, 0.5), 0.35, round);
+    }
+    let band = rrect(-2.0, 9.4, CUBE + 4.0, 2.2, 0.1);
     fill(
         pm,
-        &all,
-        vgrad(0.0, CUBE, rgb(0x3f, 0xcf, 0xb4), rgb(0x27, 0x9c, 0x87)),
-        ts,
+        &band,
+        solid(with_alpha(GAP, 0.45)),
+        ts.pre_translate(0.0, 0.6),
     );
-    let panel = rrect(4.5, 4.5, CUBE - 9.0, CUBE - 9.0, 2.0);
-    fill(pm, &panel, solid(GLOW), ts);
-    stroke(pm, &panel, rgb(0x1f, 0x85, 0x73), 1.4, ts);
+    fill(pm, &band, vgrad(9.4, 11.6, PLATE[0], PLATE[1]), ts);
+}
+
+/// A main task's: clean enamel, with a plate screwed to every side.
+pub(super) fn paint_main(pm: &mut Pixmap, ts: Transform) {
+    let all = rrect(-2.0, -2.0, CUBE + 4.0, CUBE + 4.0, 0.1);
+    let (light, deep) = (rgb(0x3c, 0xa8, 0x96), rgb(0x24, 0x78, 0x6a));
+    fill(pm, &all, vgrad(0.0, CUBE, light, deep), ts);
+    let panel = rrect(3.6, 3.6, CUBE - 7.2, CUBE - 7.2, 1.6);
+    let (light, deep) = (rgb(0x74, 0xd8, 0xc2), rgb(0x46, 0xac, 0x98));
+    fill(pm, &panel, vgrad(3.0, CUBE - 3.0, light, deep), ts);
+    super::crew::grain(pm, ts, 33);
+    groove(pm, &panel, 0.45, ts);
+    for (x, y) in [(6.2, 6.2), (14.8, 6.2), (6.2, 14.8), (14.8, 14.8)] {
+        dot(pm, x + 0.15, y + 0.3, 1.1, with_alpha(GAP, 0.5), ts);
+        dot(pm, x, y, 0.85, BARE, ts);
+    }
 }

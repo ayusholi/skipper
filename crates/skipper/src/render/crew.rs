@@ -11,7 +11,7 @@ use tiny_skia::{
 
 use super::age::{cloud, noise};
 use super::animation::{Pose, Turn};
-use super::figure::{Stance, groove, plate, sideways, upward};
+use super::figure::{Stance, flat, groove, plate, sideways, upward};
 use super::paint::*;
 use super::robot::{BOX, INSET, draw_shadow, figure_ts};
 use super::solid::{self, Canvas, Mat, Mesh, P2, Paint, Place, Slab, project, round_box};
@@ -86,11 +86,7 @@ fn coat(c: Coat) -> [Color; 3] {
     }
 }
 
-fn flat(c: Color) -> Mat {
-    Mat::Flat([c.red(), c.green(), c.blue()].map(|v| v * 255.0))
-}
-
-fn mixed(a: Color, b: Color, t: f32) -> Color {
+pub(super) fn mixed(a: Color, b: Color, t: f32) -> Color {
     let m = |a: f32, b: f32| a + (b - a) * t;
     Color::from_rgba(
         m(a.red(), b.red()),
@@ -128,7 +124,7 @@ fn picture(fine: f32, draw: impl Fn(&mut Pixmap, Transform)) -> Paint {
 }
 
 /// Fresh paint isn't quite even: a fine grain, and faint smudges.
-fn grain(pm: &mut Pixmap, ts: Transform, seed: u32) {
+pub(super) fn grain(pm: &mut Pixmap, ts: Transform, seed: u32) {
     let w = pm.width() as usize;
     for (i, px) in pm.pixels_mut().iter_mut().enumerate() {
         let x = ((i % w) as f32 + 0.5) / ts.sx;
@@ -142,7 +138,7 @@ fn grain(pm: &mut Pixmap, ts: Transform, seed: u32) {
     }
 }
 
-fn screw(pm: &mut Pixmap, x: f32, y: f32, ts: Transform) {
+pub(super) fn screw(pm: &mut Pixmap, x: f32, y: f32, ts: Transform) {
     dot(pm, x + 0.2, y + 0.4, 1.8, with_alpha(Color::BLACK, 0.4), ts);
     dot(pm, x, y, 1.45, rgb(0x8e, 0x96, 0x9e), ts);
     dot(
