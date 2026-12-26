@@ -1014,9 +1014,8 @@ mod tests {
     }
 
     #[test]
-    fn he_is_yellow_with_rust_on_him() {
+    fn he_is_yellow_with_a_little_rust() {
         let pm = render_at(Pose::rest(), 2.0);
-        // The front of his torso, half of it grille, slots and plate; his head above the screen.
         let area = |x: std::ops::Range<u32>, y: std::ops::Range<u32>| {
             let all = y.flat_map(|y| x.clone().map(move |x| (x, y)));
             let all: Vec<_> = all.map(|(x, y)| pm.pixel(x, y).unwrap()).collect();
@@ -1027,11 +1026,19 @@ mod tests {
                 all.iter().filter(is).count() as f32 / all.len() as f32
             };
             let yellow = part(|r, g, b| r > b + 60 && g > 100);
-            (yellow, part(|r, g, b| r > b + 25 && g < 90))
+            (yellow, part(|r, g, b| r > b + 25 && g < 70))
         };
-        let (torso, brow) = (area(106..256, 222..246), area(90..230, 100..114));
-        assert!(torso.0 > 0.2 && torso.1 > 0.05, "{torso:?}");
-        assert!(brow.0 > 0.6, "{brow:?}");
+        // Over his screen; the lower corner that has rusted; the one that has not.
+        let (brow, old, good) = (
+            area(90..230, 100..108),
+            area(80..94, 200..212),
+            area(228..242, 200..212),
+        );
+        assert!(brow.0 > 0.6 && brow.1 < 0.1, "{brow:?}");
+        assert!(old.1 > 0.3 && good.1 < 0.1, "{old:?} {good:?}");
+        // Looked after, all in all.
+        let whole = area(0..320, 80..280);
+        assert!((0.002..0.05).contains(&whole.1), "{whole:?}");
     }
 
     #[test]
