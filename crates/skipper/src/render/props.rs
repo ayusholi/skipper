@@ -506,7 +506,7 @@ fn paint_pot(pm: &mut Pixmap, ts: Transform) {
         tin,
         ts,
     );
-    aged(pm, ts, 83, |_, y| {
+    aged(pm, ts, 83, 1.0, |_, y| {
         near(tall - y, 3.0) * 0.85 + near(y, 2.0) * 0.3
     });
     for y in [4.6, 8.4] {

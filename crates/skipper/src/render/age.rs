@@ -93,18 +93,18 @@ fn place(i: usize, wide: usize, ts: Transform) -> (f32, f32) {
 }
 
 /// The paint in `pm`, weathered. `wear`: how hard the weather is on a spot, about 0
-/// (sheltered) to 1 (rusted through).
-pub fn aged(pm: &mut Pixmap, ts: Transform, seed: u32, wear: impl Fn(f32, f32) -> f32) {
+/// (sheltered) to 1 (rusted through). `age`: from 0, looked after, to 1, left outside for years.
+pub fn aged(pm: &mut Pixmap, ts: Transform, seed: u32, age: f32, wear: impl Fn(f32, f32) -> f32) {
     let (wide, fine) = (pm.width() as usize, ts.sx);
     // How far the rust has got, 0 being the lip of the paint.
     let eaten = Field::new(pm, ts, |_, x, y| {
         let rough = 0.62 * cloud(x * 0.085, y * 0.07, seed);
         let rough = rough + 0.38 * cloud(x * 0.3, y * 0.26, seed + 9);
-        rough + 0.62 * wear(x, y) - 0.86
+        rough + 0.62 * wear(x, y) - 0.98 + 0.12 * age
     });
     // How high the surface is: paint, pitted rust below it, and shallow dents in both.
     let high = Field::new(pm, ts, |i, x, y| {
-        let dents = 2.3 * cloud(x * 0.045, y * 0.05, seed + 95);
+        let dents = (0.9 + 1.4 * age) * cloud(x * 0.045, y * 0.05, seed + 95);
         match step(-0.02, 0.012, eaten.of[i]) {
             0.0 => 1.0 + dents,
             into => {
@@ -119,13 +119,13 @@ pub fn aged(pm: &mut Pixmap, ts: Transform, seed: u32, wear: impl Fn(f32, f32) -
         let mut now = [c.red(), c.green(), c.blue()].map(f32::from);
         // Bleached by the sun, more in some places.
         let sun = step(0.4, 0.8, cloud(x * 0.05, y * 0.05, seed + 20));
-        now = mix(now, CHALK, 0.26 + 0.4 * sun);
+        now = mix(now, CHALK, (0.26 + 0.4 * sun) * age);
         // Dirt the rain has drawn down.
         let run = noise(x * 0.55, y * 0.045, seed + 30) * 0.65;
         let run = run + noise(x * 1.3, y * 0.08, seed + 31) * 0.35;
-        now = mix(now, GRIME, 0.34 * step(0.52, 0.85, run));
+        now = mix(now, GRIME, 0.34 * age * step(0.52, 0.85, run));
         let grain = noise(x * 2.3, y * 2.3, seed + 40) - 0.5;
-        now = now.map(|v| v + grain * 12.0);
+        now = now.map(|v| v + grain * (5.0 + 7.0 * age));
 
         // Rust the rain has washed down from what's above.
         let wander = (noise(x * 0.9, y * 0.12, seed + 80) - 0.5) * 1.6;
@@ -168,7 +168,9 @@ mod tests {
         let rusty = |wear: f32| {
             let mut pm = Pixmap::new(160, 160).unwrap();
             pm.fill(Color::from_rgba8(217, 165, 49, 255));
-            aged(&mut pm, Transform::from_scale(2.0, 2.0), 7, |_, _| wear);
+            aged(&mut pm, Transform::from_scale(2.0, 2.0), 7, 1.0, |_, _| {
+                wear
+            });
             // Paint is far lighter than rust.
             let dark = pm.pixels().iter().filter(|p| p.red() < 170).count();
             assert!(pm.pixels().iter().all(|p| p.alpha() == 255));
@@ -185,7 +187,7 @@ mod tests {
             let mut pm = Pixmap::new(40, 30).unwrap();
             pm.fill(Color::from_rgba8(217, 165, 49, 255));
             let ts = Transform::from_scale(2.0, 2.0).pre_translate(-18.0, -28.0);
-            aged(&mut pm, ts, 7, |x, _| near(x - 18.0, 5.0));
+            aged(&mut pm, ts, 7, 0.5, |x, _| near(x - 18.0, 5.0));
             pm
         };
         assert!(side() == side());
