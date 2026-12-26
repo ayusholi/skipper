@@ -10,6 +10,8 @@ use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::screensaver::{self, ConnectionExt as _};
 use x11rb::rust_connection::RustConnection;
 
+use crate::window::x11::open_display;
+
 /// Call `send` with the idle time every `every`, until it returns false.
 pub fn spawn(every: Duration, mut send: impl FnMut(Duration) -> bool + Send + 'static) {
     let spawned = std::thread::Builder::new()
@@ -58,7 +60,7 @@ struct X11Idle {
 impl X11Idle {
     /// None when the server doesn't have the extension.
     fn open() -> Option<X11Idle> {
-        let (conn, screen) = RustConnection::connect(None).ok()?;
+        let (conn, screen) = open_display(None).ok()?;
         conn.extension_information(screensaver::X11_EXTENSION_NAME)
             .ok()??;
         let root = conn.setup().roots.get(screen)?.root;

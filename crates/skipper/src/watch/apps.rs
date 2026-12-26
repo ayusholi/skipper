@@ -10,6 +10,7 @@ use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, Window};
 use x11rb::rust_connection::RustConnection;
 
 use super::shell;
+use crate::window::x11::open_display;
 
 /// Less than this unused isn't worth mentioning.
 const UNUSED: Duration = Duration::from_secs(60);
@@ -271,7 +272,7 @@ pub struct Reader {
 
 impl Reader {
     pub fn open(never: Vec<String>) -> Result<Reader, Box<dyn Error>> {
-        let (conn, screen) = RustConnection::connect(None)?;
+        let (conn, screen) = open_display(None)?;
         let root = conn.setup().roots[screen].root;
         let atoms = Atoms::new(&conn)?.reply()?;
         Ok(Reader {

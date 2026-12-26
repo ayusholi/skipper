@@ -13,6 +13,8 @@ use x11rb::protocol::xproto::{
 };
 use x11rb::rust_connection::RustConnection;
 
+use crate::window::x11::open_display;
+
 x11rb::atom_manager! {
     Atoms: AtomsCookie {
         _NET_ACTIVE_WINDOW,
@@ -45,7 +47,7 @@ pub fn spawn(send: impl FnMut(Change) -> bool + Send + 'static) {
 }
 
 fn watch(mut send: impl FnMut(Change) -> bool) -> Result<(), Box<dyn Error>> {
-    let (conn, screen) = RustConnection::connect(None)?;
+    let (conn, screen) = open_display(None)?;
     let root = conn.setup().roots[screen].root;
     let atoms = Atoms::new(&conn)?.reply()?;
     listen(&conn, root, EventMask::PROPERTY_CHANGE)?;

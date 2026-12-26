@@ -5,10 +5,13 @@
 
 use std::cell::RefCell;
 use std::error::Error;
+use std::os::linux::net::SocketAddrExt;
+use std::os::unix::net::{SocketAddr, UnixStream};
 
 use tiny_skia::Pixmap;
 use x11rb::CURRENT_TIME;
 use x11rb::connection::{Connection, RequestConnection};
+use x11rb::errors::ConnectError;
 use x11rb::properties::WmHints;
 use x11rb::protocol::randr::ConnectionExt as _;
 use x11rb::protocol::shape::{ConnectionExt as _, SK, SO};
@@ -16,7 +19,9 @@ use x11rb::protocol::xproto::{
     AtomEnum, ClientMessageEvent, ClipOrdering, ConnectionExt as _, CreateGCAux, EventMask,
     Gcontext, ImageFormat, KeyButMask, PropMode, Rectangle, Window,
 };
-use x11rb::rust_connection::RustConnection;
+use x11rb::reexports::x11rb_protocol::parse_display::parse_display;
+use x11rb::reexports::x11rb_protocol::xauth::get_auth;
+use x11rb::rust_connection::{DefaultStream, RustConnection};
 use x11rb::wrapper::ConnectionExt as _;
 
 use crate::window::geometry::Rect;
@@ -43,6 +48,35 @@ x11rb::atom_manager! {
     }
 }
 
+/// Open the display called `name`, or the one in `DISPLAY`.
+///
+/// x11rb knows only the socket file in `/tmp`, which another X server can replace or leave
+/// dead. Asking the abstract socket first, as winit's Xlib does, reaches the same server.
+pub fn open_display(
+    name: Option<&str>,
+) -> std::result::Result<(RustConnection, usize), ConnectError> {
+    let display = parse_display(name)?;
+    let local = display.host.is_empty() && display.protocol.is_none();
+    let Some(stream) = local.then(|| abstract_socket(display.display)).flatten() else {
+        return RustConnection::connect(name);
+    };
+    let (stream, (family, address)) = DefaultStream::from_unix_stream(stream)?;
+    // Without a readable cookie, try without one: the server says no if it needs it.
+    let (auth_name, auth_data) = get_auth(family, &address, display.display)
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let screen = display.screen.into();
+    let conn =
+        RustConnection::connect_to_stream_with_auth_info(stream, screen, auth_name, auth_data)?;
+    Ok((conn, screen))
+}
+
+fn abstract_socket(display: u16) -> Option<UnixStream> {
+    let name = SocketAddr::from_abstract_name(format!("/tmp/.X11-unix/X{display}")).ok()?;
+    UnixStream::connect_addr(&name).ok()
+}
+
 pub struct X11 {
     conn: RustConnection,
     root: Window,
@@ -54,7 +88,7 @@ pub struct X11 {
 
 impl X11 {
     pub fn connect() -> Result<X11> {
-        let (conn, screen_num) = RustConnection::connect(None)?;
+        let (conn, screen_num) = open_display(None)?;
         let root = conn.setup().roots[screen_num].root;
         let atoms = Atoms::new(&conn)?.reply()?;
         Ok(X11 {
@@ -521,5 +555,37 @@ mod live {
             Presenter::new(&x, make()).unwrap(),
         );
         assert_eq!(a.gc, b.gc);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+    use std::os::unix::net::UnixListener;
+
+    use super::*;
+
+    /// A test desktop can leave a dead socket file, or none, where the real one was.
+    #[test]
+    fn a_display_is_reached_without_its_socket_file() {
+        let display = 40_000 + std::process::id() % 20_000;
+        let name = SocketAddr::from_abstract_name(format!("/tmp/.X11-unix/X{display}")).unwrap();
+        let server = UnixListener::bind_addr(&name).unwrap();
+        // Turns every client away, which is enough to show it was asked.
+        let turned_away = std::thread::spawn(move || {
+            let (mut client, _) = server.accept().unwrap();
+            // Refused, 4 letters of reason, version 11.0, 1 word to follow.
+            let [major, words] = [11u16, 1].map(u16::to_ne_bytes);
+            let reply = [&[0, 4], &major[..], &[0, 0], &words, b"busy"].concat();
+            client.write_all(&reply).unwrap();
+            client
+        });
+        let answer = open_display(Some(&format!(":{display}")));
+        assert!(
+            matches!(answer, Err(ConnectError::SetupFailed(_))),
+            "{:?}",
+            answer.err()
+        );
+        turned_away.join().unwrap();
     }
 }
