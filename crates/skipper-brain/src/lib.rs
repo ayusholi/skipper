@@ -5,6 +5,7 @@
 pub mod breaks;
 pub mod clock;
 pub mod config;
+pub mod crew;
 pub mod db;
 pub mod found;
 pub mod gmail;

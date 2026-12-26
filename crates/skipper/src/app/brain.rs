@@ -293,7 +293,7 @@ impl App {
                 no: clip(&no_label, MAX_LABEL),
             }),
             BrainCommand::SetMood { mood } => {
-                self.mood = expression(mood);
+                self.mood = mood.into();
                 // Quietly: whatever changed it came with its own sound.
                 self.shown_mood = self.mood;
                 self.apply_mood(Instant::now());
@@ -336,9 +336,11 @@ impl App {
                     plant,
                     kept,
                     painting,
+                    crew: Vec::new(),
                 };
                 self.corner.tell(stands, show, Instant::now());
             }
+            BrainCommand::Crew { members } => self.corner.crew(members),
             BrainCommand::RunAction { request_id, action } => self.run_action(request_id, action),
             BrainCommand::Perform {
                 activity,
@@ -583,7 +585,7 @@ impl App {
                 sticky,
                 ..
             } => {
-                if let (Some(robot), face) = (self.robot.as_mut(), expression(*mood))
+                if let (Some(robot), face) = (self.robot.as_mut(), (*mood).into())
                     && face != Expression::Idle
                 {
                     robot.animator.react(Instant::now(), face, FACE);
@@ -887,17 +889,6 @@ fn refusal(label: &str) -> &'static str {
         "desktop" => "that's part of the desktop. It stays",
         "never_flag" => "that one is on your leave-alone list",
         _ => "that isn't a window I can close",
-    }
-}
-
-fn expression(mood: Mood) -> Expression {
-    match mood {
-        Mood::Idle => Expression::Idle,
-        Mood::Alert => Expression::Alert,
-        Mood::Pleased => Expression::Pleased,
-        Mood::Annoyed => Expression::Annoyed,
-        Mood::Sleeping => Expression::Sleeping,
-        Mood::Thinking => Expression::Thinking,
     }
 }
 

@@ -3,8 +3,8 @@
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use skipper_protocol::{
-    Action, AppTime, BodyEvent, BrainCommand, DeviceKind, Envelope, IconKind, Mood, Outcome,
-    PROTOCOL_VERSION, Place, ReflexKind, Repo, SoundName, Work,
+    Action, AppTime, BodyEvent, BrainCommand, DeviceKind, Envelope, Hand, IconKind, Mood, Outcome,
+    PROTOCOL_VERSION, Paint, Place, ReflexKind, Repo, SoundName, Work,
 };
 
 fn body_events() -> Vec<(&'static str, BodyEvent)> {
@@ -279,6 +279,15 @@ fn brain_commands() -> Vec<(&'static str, BrainCommand)> {
             },
         ),
         (
+            "crew",
+            Crew {
+                members: vec![Hand {
+                    paint: Paint::Blue,
+                    mood: Mood::Thinking,
+                }],
+            },
+        ),
+        (
             "nudge",
             Nudge {
                 text: "Mail from A: b.".into(),
@@ -362,9 +371,10 @@ fn no_message_type_is_left_untested() {
             BrainCommand::Focus { .. } => 10,
             BrainCommand::Prompt { .. } => 11,
             BrainCommand::Corner { .. } => 12,
+            BrainCommand::Crew { .. } => 13,
         })
         .collect();
-    assert_eq!(brain.len(), 13);
+    assert_eq!(brain.len(), 14);
 }
 
 /// The wire format itself, so a rename can't slip through unnoticed.

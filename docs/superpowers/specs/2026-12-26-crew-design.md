@@ -3,7 +3,7 @@
 **Goal:** several Skippers, each with a name, a colour, a role, allowed repositories and a spending limit, working at
 the same time. Skipper stays the one you talk to: he hands out the jobs and brings the results.
 
-Status: **waiting for approval.** Pictures: `../mockups/crew/desktop.png` (his real drawing, repainted) and
+Status: **built.** Pictures, from before it was: `../mockups/crew/desktop.png` (his real drawing, repainted) and
 `../mockups/crew/crew-page.png`.
 
 ## What you get
@@ -47,6 +47,12 @@ their own copy and their own branch. **New to Claude:** a member's standing orde
 
 ## Left out for now
 Jobs on a schedule, members passing work to each other, running tests, and voices or memories of their own.
+
+## Settled while building
+- Skipper takes a job without a name when everyone who does that kind is busy, too, without their standing orders. He
+  doesn't when they are out of money: that would get round their limit.
+- A stopped job never says what it cost, so it counts in full. Deleting a job doesn't bring its money back.
+- Less than 5 cents left counts as nothing left.
 
 ## Checks
 Fake-clock tests for handing out, limits and midnight; the runner with several jobs at once on real git repositories;

@@ -10,7 +10,7 @@ use skipper_brain::clock::SystemClock;
 use skipper_brain::config::JobsConfig;
 use skipper_brain::db;
 use skipper_brain::jobs::Stage;
-use skipper_brain::jobs::run::{Runner, worker};
+use skipper_brain::jobs::run::{Runner, start};
 use skipper_brain::mind::{Mind, Settings};
 use skipper_brain::panel::Wish;
 use skipper_brain::server::{State, Timing};
@@ -63,7 +63,7 @@ fn shop(name: &str, does: &str, time: Duration) -> Shop {
     let program = dir.join("claude");
     let out = dir.display();
     let script = format!(
-        "#!/bin/sh\nprintf '%s\\n' \"$@\" > {out}/args\npwd > {out}/pwd\nls -A > {out}/files\ncat > {out}/input\n{does}\n{ANSWER}"
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > {out}/args\npwd > {out}/pwd\nls -A > {out}/files\nasked=$(cat); printf %s \"$asked\" > {out}/input\n{does}\n{ANSWER}"
     );
     std::fs::write(&program, script).unwrap();
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -79,7 +79,7 @@ fn shop(name: &str, does: &str, time: Duration) -> Shop {
     let mut runner = Runner::new(program.display().to_string(), &JobsConfig::default());
     runner.scratch = dir.join("scratch");
     runner.time = time;
-    tokio::spawn(worker(state.clone(), runner));
+    start(&state, runner, 3);
     Shop { dir, state }
 }
 
@@ -100,7 +100,7 @@ impl Shop {
         for _ in 0..1000 {
             let job = self
                 .state
-                .jobs_view(Some(id))
+                .jobs_view(Some(id), "")
                 .open
                 .map(|o| (o.job.state, o.report));
             if job.as_ref().is_some_and(|(state, _)| *state == wanted) {
@@ -147,7 +147,7 @@ async fn a_fix_is_made_in_a_copy_and_kept_only_on_a_yes() {
     assert!(shop.read("input").contains("the typo in the notes"));
     assert!(shop.swept());
 
-    let open = shop.state.jobs_view(Some(1)).open.unwrap();
+    let open = shop.state.jobs_view(Some(1), "").open.unwrap();
     assert_eq!(
         (open.report.as_str(), open.job.dollars),
         ("All done.", Some(0.04))
@@ -200,7 +200,7 @@ async fn a_fix_can_be_thrown_away_or_come_to_nothing() {
     shop.say("fix the end in thing").await;
     shop.reaches(2, Stage::Done).await;
     shop.state.panel_wish(Wish::DeleteJob(2)).await;
-    assert!(shop.state.jobs_view(Some(2)).open.is_none());
+    assert!(shop.state.jobs_view(Some(2), "").open.is_none());
 }
 
 #[tokio::test]
@@ -230,13 +230,10 @@ async fn a_catch_up_reads_and_research_gets_no_files() {
 
 #[tokio::test]
 async fn stopping_one_ends_it_and_the_next_begins() {
-    let shop = shop(
-        "stop",
-        "[ -e ../../../once ] || { touch ../../../once; exec sleep 30; }",
-        LONG,
-    );
-    shop.say("research one").await;
-    shop.say("research two").await;
+    let does = r#"case "$asked" in one) touch ../../../once; exec sleep 30;; esac"#;
+    let shop = shop("stop", does, LONG);
+    shop.say("scout: research one").await;
+    shop.say("scout: research two").await;
     while !shop.dir.join("once").exists() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
@@ -252,4 +249,44 @@ async fn too_long_is_a_failure() {
     shop.say("research one").await;
     shop.reaches(1, Stage::Failed).await;
     assert!(shop.swept());
+}
+
+#[tokio::test]
+async fn three_at_once_each_in_a_copy_of_their_own() {
+    // Each waits until all three have begun.
+    let does = r#"echo "$asked" >> notes.txt; touch "../../../in-$$"
+        until [ "$(ls -d ../../../in-* | wc -l)" -ge 3 ]; do sleep 0.02; done"#;
+    let shop = shop("three", does, LONG);
+    shop.say("fix the floor in thing").await;
+    shop.say("fix the roof in thing").await;
+    shop.say("scout: research walls").await;
+    for (id, end) in [(1, Stage::Ready), (2, Stage::Ready), (3, Stage::Done)] {
+        shop.reaches(id, end).await;
+    }
+    assert!(shop.swept());
+    for (id, word, other) in [(1, "floor", "roof"), (2, "roof", "floor")] {
+        shop.state.panel_wish(Wish::KeepJob(id)).await;
+        let notes = format!("skipper/job-{id}:notes.txt");
+        let notes = git(&shop.repo(), &["show", &notes]);
+        assert!(notes.contains(word) && !notes.contains(other), "{notes}");
+    }
+    let view = shop.state.crew_view();
+    assert!((view.used - 0.12).abs() < 1e-9, "{}", view.used);
+    assert!(view.members.iter().all(|m| m.on.is_none()));
+}
+
+#[tokio::test]
+async fn standing_orders_and_the_limit_reach_the_model() {
+    let shop = shop("orders", "", LONG);
+    let mut scout = shop.state.crew_view().members.remove(0).member;
+    scout.orders = "Prices in dollars.".into();
+    scout.dollars = 0.3;
+    shop.state.panel_wish(Wish::SaveMember(scout)).await;
+    shop.say("research desks").await;
+    shop.reaches(1, Stage::Done).await;
+    let input = shop.read("input");
+    assert!(input.contains("Prices in dollars.") && input.ends_with("desks"));
+    let args = shop.read("args");
+    assert!(args.contains("--max-budget-usd\n0.3\n"), "{args}");
+    assert!(!args.contains("Prices"), "others can see those");
 }

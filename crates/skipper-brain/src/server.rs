@@ -2,7 +2,6 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -22,8 +21,8 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tracing::{info, warn};
 
 use crate::gmail::Check;
-use crate::jobs::{self, End, Job};
-use crate::mind::{JobsView, MemoryView, Mind, Out, Request, View};
+use crate::jobs::{self, Assignment, End};
+use crate::mind::{CrewView, JobsView, MemoryView, Mind, Out, Request, View};
 use crate::panel::{self, Wish};
 use crate::registry::{Body, Registry};
 use crate::token::{self, Token};
@@ -132,7 +131,7 @@ impl State {
         }
         // Whether or not there is anything to ask: the worker looks for itself.
         self.asking.notify_one();
-        self.jobs.notify_one();
+        self.jobs.notify_waiters();
     }
 
     fn attach(&self, body: &str, connection: u64, outbox: UnboundedSender<BrainCommand>) {
@@ -181,22 +180,29 @@ impl State {
 
     // ---- jobs -----------------------------------------------------------------------
 
-    /// Waits for a job, and says where its repository is.
-    pub async fn next_job(&self) -> (Job, PathBuf) {
+    /// Waits for the mind to have this, looking again whenever something has happened.
+    async fn once<T>(&self, mut had: impl FnMut(&mut Mind) -> Option<T>) -> T {
         loop {
-            let next = self.mind().next_job();
-            if let Some(next) = next {
-                return next;
+            // Before looking, so that nothing happening meanwhile is missed.
+            let happened = self.jobs.notified();
+            let has = had(&mut self.mind());
+            if let Some(has) = has {
+                return has;
             }
-            self.jobs.notified().await;
+            happened.await;
         }
+    }
+
+    /// Waits for a job someone can do now.
+    pub async fn next_job(&self) -> Assignment {
+        let given = self.once(Mind::next_job).await;
+        self.think(Mind::job_begun);
+        given
     }
 
     /// Waits until the user has stopped this one.
     pub async fn job_called_off(&self, id: i64) {
-        while self.mind().on_job(id) {
-            self.jobs.notified().await;
-        }
+        self.once(|mind| (!mind.on_job(id)).then_some(())).await;
     }
 
     pub fn job_step(&self, id: i64, text: String) {
@@ -240,8 +246,12 @@ impl State {
         self.mind().memory_view(find)
     }
 
-    pub fn jobs_view(&self, open: Option<i64>) -> JobsView {
-        self.mind().jobs_view(open)
+    pub fn jobs_view(&self, open: Option<i64>, of: &str) -> JobsView {
+        self.mind().jobs_view(open, of)
+    }
+
+    pub fn crew_view(&self) -> CrewView {
+        self.mind().crew_view()
     }
 
     pub fn panel_view(&self) -> View {
@@ -269,6 +279,8 @@ impl State {
                 Wish::KeepJob(id) => mind.panel_keep_job(id, brought_in),
                 Wish::DropJob(id) => mind.panel_drop_job(id),
                 Wish::DeleteJob(id) => mind.panel_delete_job(id),
+                Wish::SaveMember(member) => mind.panel_save_member(member),
+                Wish::LetGo(id) => mind.panel_let_go(id),
             };
             reply = said;
             out

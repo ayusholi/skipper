@@ -1,6 +1,6 @@
-//! Doing a job. All that is sent for one is put together here: what the user asked and, for a
-//! repository, a fresh copy of it, so nothing git doesn't track is in reach. Nothing in a copy
-//! is ever run.
+//! Doing a job. All that is sent for one is put together here: what the user asked, their
+//! standing orders for whoever is on it and, for a repository, a fresh copy of it, so nothing
+//! git doesn't track is in reach. Nothing in a copy is ever run.
 
 use std::ffi::OsStr;
 use std::os::unix::fs::DirBuilderExt;
@@ -12,7 +12,7 @@ use std::time::Duration;
 use tokio::process::Command;
 use tracing::{info, warn};
 
-use super::{End, Job, Kind, Stage};
+use super::{Assignment, End, Job, Kind, Stage};
 use crate::config::JobsConfig;
 use crate::llm::{self, Errand, Model, Reach};
 use crate::server::State;
@@ -52,7 +52,6 @@ Write plain text without any markdown. Nobody is there to answer questions, so a
 
 pub struct Runner {
     pub model: Model,
-    pub dollars: f64,
     pub time: Duration,
     /// Where copies are made. On disk, and its name says nothing about the user, as the model is told.
     pub scratch: PathBuf,
@@ -65,19 +64,26 @@ impl Runner {
                 program,
                 name: config.model.clone(),
             },
-            dollars: config.dollars_per_job,
             time: Duration::from_secs(60 * u64::from(config.minutes_per_job)),
             scratch: "/var/tmp".into(),
         }
     }
 }
 
-/// Does the jobs in line, one at a time, for as long as the server runs.
-pub async fn worker(state: Arc<State>, runner: Runner) {
+/// Does the jobs in line, so many side by side, for as long as the server runs.
+pub fn start(state: &Arc<State>, runner: Runner, at_once: u32) {
+    let runner = Arc::new(runner);
+    for _ in 0..at_once.max(1) {
+        tokio::spawn(worker(state.clone(), runner.clone()));
+    }
+}
+
+async fn worker(state: Arc<State>, runner: Arc<Runner>) {
     loop {
-        let (job, repo) = state.next_job().await;
-        info!("job {}: begun", job.id);
-        let doing = tokio::time::timeout(runner.time, perform(&state, &runner, &job, &repo));
+        let given = state.next_job().await;
+        let job = &given.job;
+        info!("job {}: begun by {}", job.id, job.worker);
+        let doing = tokio::time::timeout(runner.time, perform(&state, &runner, &given));
         let end = tokio::select! {
             end = doing => end.unwrap_or_else(|_| {
                 let minutes = runner.time.as_secs() / 60;
@@ -93,19 +99,20 @@ pub async fn worker(state: Arc<State>, runner: Runner) {
     }
 }
 
-async fn perform(state: &State, runner: &Runner, job: &Job, repo: &Path) -> End {
-    let mut dollars = None;
-    let done = attempt(state, runner, job, repo, &mut dollars).await;
+async fn perform(state: &State, runner: &Runner, given: &Assignment) -> End {
+    // Nothing, until the model has been asked.
+    let mut dollars = Some(0.0);
+    let done = attempt(state, runner, given, &mut dollars).await;
     done.unwrap_or_else(|why| End::new(Stage::Failed, why, dollars))
 }
 
 async fn attempt(
     state: &State,
     runner: &Runner,
-    job: &Job,
-    repo: &Path,
+    given: &Assignment,
     dollars: &mut Option<f64>,
 ) -> Result<End, String> {
+    let Assignment { job, repo, .. } = given;
     let name = format!("skipper-{}-job-{}", std::process::id(), job.id);
     let folder = Folder::new(runner.scratch.join(name))?;
     let copy = Copy {
@@ -131,12 +138,18 @@ async fn attempt(
     if job.kind != Kind::Research {
         state.job_step(job.id, "Made a copy of the repository.".into());
     }
+    let prompt = match given.orders.as_str() {
+        "" => prompt,
+        orders => format!(
+            "Standing orders from the person you do this for:\n{orders}\n\nThe job:\n{prompt}"
+        ),
+    };
     let errand = Errand {
         system,
         prompt: &prompt,
         folder: &copy.tree,
         reach,
-        dollars: runner.dollars,
+        dollars: given.dollars,
     };
     let step = |text| state.job_step(job.id, text);
     let (cost, said) = llm::work(&runner.model, errand, step).await;
@@ -257,7 +270,7 @@ pub fn branch(id: i64) -> String {
 /// Put a finished change into the user's repository as a branch of its own. Their files and the
 /// branch they are on stay as they are.
 pub async fn keep(repo: &Path, id: i64, bundle: &[u8]) -> Result<(), String> {
-    let name = format!("skipper-{}-keep-{id}", std::process::id());
+    let name = format!("skipper-keep-{:016x}", fastrand::u64(..));
     let folder = Folder::new(PathBuf::from("/var/tmp").join(name))?;
     let file = folder.0.join("change.bundle");
     std::fs::write(&file, bundle).map_err(|e| e.to_string())?;

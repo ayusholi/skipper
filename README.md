@@ -102,7 +102,9 @@ Only the command box ever takes the keyboard.
 | `research which desk is quietest` | A [job](#jobs): he searches the web and brings a short report |
 | `catch me up on skipper` | A job: what changed in that repository lately, and what looks unfinished |
 | `fix the typo in the notes in skipper` | A job: he makes the change in a copy, and you decide |
-| `jobs` / `stop job` / `stop job 3` | What's running and waiting; stop the one running, or that one |
+| `scout: research which desk is quietest` | The same, for one of [the crew](#the-crew) by name |
+| `jobs` / `crew` | What's running and waiting; who is on what, and today's spending |
+| `stop job` / `stop job 3` / `stop all jobs` | Stop the one running, that one, or all of them and the line |
 | `thanks` | He appreciates it |
 | anything else | A real answer, with [fresh lines](#memory-and-talk) switched on |
 
@@ -202,7 +204,7 @@ also counts as covering the spot.
 
 ### Jobs
 
-Work he does by himself, one at a time, while you get on with yours. Off until you switch it on in
+Work he and his crew do by themselves while you get on with yours. Off until you switch it on in
 `~/.config/skipper/brain.toml`, then `systemctl --user restart skipper-brain`:
 
 ```toml
@@ -211,6 +213,8 @@ enabled = true
 model = "sonnet"
 dollars_per_job = 1.0
 minutes_per_job = 15
+dollars_per_day = 5.0
+at_once = 3
 folder = "~/Developer"
 ```
 
@@ -221,10 +225,31 @@ report. On a subscription the cost is what it would be at API prices.
 - **Nothing is changed without your yes.** A fix is made in a fresh copy. **Keep as a branch** puts it in your
   repository as `skipper/job-3`; your files and the branch you're on stay as they are, and merging is up to you.
 - **A fix is not tested.** He gets no shell, so nothing in a repository is ever run. He says what to run.
-- **What is sent to Claude**, only when you start a job: what you asked and, for a repository, the files he reads and
+- **What is sent to Claude**, only when you start a job: what you asked, the standing orders of whoever does it and, for a repository, the files he reads and
   the recent commit messages of every branch. The copy holds only what is committed on the branch you're on, so not `.env` files that
   git ignores, nor changes you haven't committed. A secret that *is* committed can be read.
 - If the brain stops during a job, that job counts as failed. It isn't begun again by itself.
+
+### The crew
+
+Smaller robots in other colours that do the jobs while Skipper keeps you company. To begin with there are Scout
+(research), Ledger (catching up) and Wrench (fixes). On the panel's **Crew** page you add, rename, repaint or let go of
+any of them, and set for each:
+
+- **what they take**, and which repositories they may work on
+- **standing orders**: a few lines that go to Claude with each of their jobs, such as "Prefer official sources"
+- **a limit in dollars a day**, 2 unless you change it
+
+A job goes to someone free who takes it. If there's nobody like that, or they are all busy, Skipper does it himself,
+without their standing orders. `scout:` before a job gives it to Scout and nobody else. Up to `at_once` jobs run side by
+side, each in a copy of its own and at about 165 MB of memory.
+
+While they work they stand beside [his corner](#his-corner), four at most, and leave half a minute after they're done.
+Clicks go through them, and only Skipper talks.
+
+**Spending.** A job may cost what is left of its own limit, of the member's day and of `dollars_per_day`, whichever is
+least. With nothing left it waits until tomorrow; he doesn't step in for one who has run out. A job that is stopped never
+says what it cost, so it counts in full. Limits are checked between steps, so a job can go over by the step it is on.
 
 ### Tasks from your mail
 

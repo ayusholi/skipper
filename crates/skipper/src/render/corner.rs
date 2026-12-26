@@ -1,10 +1,12 @@
-//! What stands beside him: cubes, the plant, the crate and Sunday's painting. And his desk.
+//! What stands beside him: the crew at work, cubes, the plant, the crate and Sunday's painting. And his desk.
 //! Shapes as in `docs/superpowers/mockups/yard`, drawn up from the floor at y = 0.
 
-use tiny_skia::{Color, Path, PathBuilder, Pixmap, Transform};
+use skipper_protocol::{Hand, Mood};
+use tiny_skia::{Color, Path, PathBuilder, Pixmap, PixmapPaint, Transform};
 
+use super::crew;
 use super::paint::{dot, fill, line, poly, rgb, solid, stroke};
-use super::robot::figure_ts;
+use super::robot::{FIGURE, INSET, figure_ts};
 
 const INK: Color = rgb(0x2b, 0x2a, 0x2e);
 const WOOD: Color = rgb(0xb2, 0x86, 0x55);
@@ -31,6 +33,13 @@ const PLANT_H: [f32; 5] = [20.0, 31.0, 45.0, 62.0, 72.0];
 const CRATE_W: f32 = 43.0;
 const EASEL_W: f32 = 64.0;
 const EASEL_H: f32 = 74.0;
+/// shortcut: four of the crew stand there at most; the panel shows all.
+const CREW_MAX: usize = 4;
+const HAND_W: f32 = FIGURE.0 * crew::SIZE;
+/// Up to the tip of the antenna.
+const HAND_H: f32 = 60.0;
+/// From the top of a member's picture to where their treads stand.
+const HAND_FEET: f32 = 67.0;
 
 /// What stands there, as the brain told it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -41,6 +50,7 @@ pub struct Stands {
     pub kept: u32,
     /// Minutes of focus by day, or empty.
     pub painting: Vec<u32>,
+    pub crew: Vec<Hand>,
 }
 
 impl Stands {
@@ -58,6 +68,15 @@ impl Stands {
         usize::from(self.plant).min(PLANT_H.len() - 1)
     }
 
+    fn crew(&self) -> &[Hand] {
+        &self.crew[..self.crew.len().min(CREW_MAX)]
+    }
+
+    /// Someone's reels are turning.
+    pub fn moves(&self) -> bool {
+        self.crew().iter().any(|h| h.mood == Mood::Thinking)
+    }
+
     /// Logical size of all of it.
     pub fn size(&self) -> (f32, f32) {
         let mut wide = PLANT_W;
@@ -66,6 +85,9 @@ impl Stands {
             wide += GAP + w;
             high = high.max(h);
         };
+        for _ in self.crew() {
+            add(HAND_W, HAND_H);
+        }
         if !self.painting.is_empty() {
             add(EASEL_W, EASEL_H);
         }
@@ -85,12 +107,21 @@ impl Stands {
         (wide, high + UNDER + OVER)
     }
 
-    /// From left to right: painting, plant, crate, and the cubes nearest to him.
-    pub fn draw(&self, pm: &mut Pixmap, scale: f32) {
+    /// From left to right: crew, painting, plant, crate, and the cubes nearest to him.
+    /// `reel`: how far the crew's reels have turned, 0 to 3.
+    pub fn draw(&self, pm: &mut Pixmap, reel: u8, scale: f32) {
         pm.fill(Color::TRANSPARENT);
         let floor = self.size().1 - UNDER;
         let at = |x: f32| Transform::from_scale(scale, scale).pre_translate(x, floor);
         let mut x = 0.0;
+        for hand in self.crew() {
+            let picture = crew::drawn(*hand, hand.mood.into(), reel, scale);
+            let left = ((x - INSET.0 * crew::SIZE) * scale).round() as i32;
+            let top = ((floor - HAND_FEET) * scale).round() as i32;
+            let (paint, ts) = (PixmapPaint::default(), Transform::identity());
+            pm.draw_pixmap(left, top, picture.as_ref(), &paint, ts, None);
+            x += HAND_W + GAP;
+        }
         if !self.painting.is_empty() {
             easel(pm, &self.painting, at(x + 8.0));
             x += EASEL_W + GAP;
@@ -342,22 +373,29 @@ mod tests {
                 true => vec![90, 45, 130, 0, 60, 20, 0],
                 false => vec![],
             },
+            crew: vec![],
         }
     }
 
     fn drawn(s: &Stands, scale: f32) -> Pixmap {
         let (w, h) = s.size();
         let mut pm = Pixmap::new((w * scale).ceil() as u32, (h * scale).ceil() as u32).unwrap();
-        s.draw(&mut pm, scale);
+        s.draw(&mut pm, 0, scale);
         pm
     }
+
+    const HAND: Hand = Hand {
+        paint: skipper_protocol::Paint::Blue,
+        mood: Mood::Thinking,
+    };
 
     #[test]
     fn everything_fits_its_window() {
         for cubes in 0..=12 {
             for plant in 0..=5 {
                 for (kept, painted) in [(0, false), (1, true), (9, true)] {
-                    let s = stands(cubes, plant, kept, painted);
+                    let mut s = stands(cubes, plant, kept, painted);
+                    s.crew = vec![HAND; cubes % 6];
                     let pm = drawn(&s, 1.0);
                     let (w, h) = (pm.width(), pm.height());
                     let clear = |x, y| pm.pixel(x, y).unwrap().alpha() == 0;
@@ -388,6 +426,7 @@ mod tests {
     fn corner_sheet() {
         use crate::render::animation::{Expression, Pose};
         use crate::render::robot::{BOX, draw_robot};
+        use skipper_protocol::Paint;
         let path = std::env::var("SKIPPER_PREVIEW").expect("set SKIPPER_PREVIEW");
         let mut sheet = Pixmap::new(720, 1230).unwrap();
         sheet.fill(rgb(0x5b, 0x7f, 0xa6));
@@ -417,6 +456,12 @@ mod tests {
                 false,
             ),
         ] {
+            let mut s = s;
+            let all = [Paint::Blue, Paint::Green, Paint::Red, Paint::Violet];
+            let moods = [Mood::Thinking, Mood::Pleased, Mood::Alert, Mood::Thinking];
+            let hands = all.into_iter().zip(moods);
+            s.crew = hands.map(|(paint, mood)| Hand { paint, mood }).collect();
+            s.crew.truncate(s.cubes.len().min(4) - 1);
             let corner = drawn(&s, scale);
             let size = BOX.0.max(BOX.1) * scale;
             let mut him = Pixmap::new(size as u32, (BOX.1 * scale) as u32).unwrap();

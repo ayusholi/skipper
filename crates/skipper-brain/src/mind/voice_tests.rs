@@ -222,8 +222,13 @@ fn nothing_private_is_ever_sent() {
     r.typed("keep Pay SECRET invoice to a firm with a very long name indeed, by post");
     // What a job is about goes out with that job only, and not through here.
     r.mind.settings.jobs = true;
+    let mut scout = r.mind.member("Scout").unwrap();
+    scout.orders = "SECRET orders".into();
+    scout.repos = Some(vec!["SECRET-repo".into()]);
+    r.mind.panel_save_member(scout);
     r.typed("research SECRET illness");
-    let (job, _) = r.mind.next_job().unwrap();
+    r.typed("crew");
+    let job = r.mind.next_job().unwrap().job;
     let end = crate::jobs::End::new(crate::jobs::Stage::Done, "SECRET report", None);
     r.mind.job_ended(job.id, &end);
     r.typed("jobs");

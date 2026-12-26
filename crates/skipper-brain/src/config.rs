@@ -87,6 +87,10 @@ pub struct JobsConfig {
     /// A job is stopped when it has cost this much, or taken this long.
     pub dollars_per_job: f64,
     pub minutes_per_job: u32,
+    /// All jobs of a day together. Each of the crew has a limit of their own, set on the panel.
+    pub dollars_per_day: f64,
+    /// Jobs done side by side. Each takes about 165 MB while it runs.
+    pub at_once: u32,
     /// He takes repositories from here and nowhere else. `~/` means the home folder.
     pub folder: String,
 }
@@ -98,6 +102,8 @@ impl Default for JobsConfig {
             model: "sonnet".into(),
             dollars_per_job: 1.0,
             minutes_per_job: 15,
+            dollars_per_day: 5.0,
+            at_once: 3,
             folder: "~/Developer".into(),
         }
     }

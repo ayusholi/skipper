@@ -40,7 +40,8 @@
 
   <article class="tv plan" data-page="jobs" hidden>
     <div class="screen">
-      <h2>Jobs for him</h2>
+      <h2 id="jobs-title"></h2>
+      <button type="button" id="all-jobs" hidden>Show all jobs</button>
       <ul id="jobs"></ul>
       <form id="give">
         <label><span>What kind</span>
@@ -56,9 +57,17 @@
     </div>
   </article>
 
+  <article class="tv plan crew" data-page="crew" hidden>
+    <div class="screen">
+      <h2>The crew</h2>
+      <ul id="crew"></ul>
+      <div class="foot"><button type="button" id="hire">Add one</button><span id="spent"></span></div>
+    </div>
+  </article>
+
   <article class="tv him">
     <div class="screen">
-      <img src="/panel/skipper.png" alt="Skipper, a yellow robot with a dot-matrix face">
+      <img id="face" src="/panel/skipper.png" alt="Skipper, a yellow robot with a dot-matrix face">
       <p id="doing"></p>
       <p id="why"></p>
       <p id="reply" role="status"></p>
@@ -89,6 +98,22 @@
         <ul class="notes plants" id="plants"></ul>
       </div>
       <p id="calls"></p>
+    </div>
+  </article>
+
+  <article class="tv day member" data-page="crew" hidden>
+    <div class="screen">
+      <form class="scroll" id="member" autocomplete="off">
+        <h2 id="member-title"></h2>
+        <label><span>Name</span><input id="m-name" required minlength="2" maxlength="16"></label>
+        <div role="group" aria-labelledby="l-paint"><span id="l-paint">Paint</span><div id="m-paint"></div></div>
+        <div role="group" aria-labelledby="l-takes"><span id="l-takes">Takes</span><div id="m-takes"></div></div>
+        <label><span>Standing orders</span><textarea id="m-orders" rows="2" maxlength="500" placeholder="Sent with each of their jobs, such as: prefer official sources."></textarea></label>
+        <label><span>Limit</span><div><input id="m-dollars" type="number" min="0" max="100" step="0.5" required> <span id="m-used"></span></div></label>
+        <label><span>Repositories</span><select id="m-all"><option value="all">All of them</option><option value="some">Only those I tick</option></select></label>
+        <div role="group" aria-label="Repositories they may work on" id="m-repos"></div>
+        <div class="acts" id="m-acts"></div>
+      </form>
     </div>
   </article>
 
@@ -132,8 +157,7 @@
     <button class="key" data-open="today">Today</button>
     <button class="key" data-open="memory">Memory</button>
     <button class="key" data-open="jobs">Jobs</button>
-    <button class="key crew-key" disabled>Crew</button>
-    <span>Crew switches on when it is built.</span>
+    <button class="key" data-open="crew">Crew</button>
   </nav>
 </section>
 </main>

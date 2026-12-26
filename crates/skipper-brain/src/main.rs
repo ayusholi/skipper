@@ -175,8 +175,11 @@ fn run() -> Result<(), String> {
             }
             if config.jobs.enabled {
                 let runner = Runner::new("claude".into(), &config.jobs);
-                info!("jobs: on, with {}", config.jobs.model);
-                tokio::spawn(run_jobs::worker(state.clone(), runner));
+                info!(
+                    "jobs: on, with {}, {} at once",
+                    config.jobs.model, config.jobs.at_once
+                );
+                run_jobs::start(&state, runner, config.jobs.at_once);
             }
             serve(config.listen, state).await
         })

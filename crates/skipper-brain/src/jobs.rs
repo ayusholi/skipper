@@ -1,7 +1,7 @@
-//! Jobs: work he does by himself, one at a time. This is the line they wait in and what came
-//! of each. Doing them is in `jobs/run.rs`.
+//! Jobs: work he and the crew do by themselves. This is the line they wait in and what came
+//! of each. Who gets which is decided in `mind/crew.rs`; doing them is in `jobs/run.rs`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
@@ -60,6 +60,10 @@ words!(Stage {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Job {
     pub id: i64,
+    /// Who did it, once it has begun.
+    pub worker: String,
+    /// Who it was given to by name. Empty: whoever is free.
+    pub asked: String,
     pub kind: Kind,
     pub what: String,
     pub repo: String,
@@ -68,6 +72,8 @@ pub struct Job {
     pub started: Option<i64>,
     pub ended: Option<i64>,
     pub dollars: Option<f64>,
+    /// What it counts for against the limits.
+    pub counted: Option<f64>,
     #[serde(skip)]
     pub report: String,
     #[serde(skip)]
@@ -107,7 +113,20 @@ impl End {
     }
 }
 
-const COLUMNS: &str = "id, kind, what, repo, state, at, started, ended, dollars, report, diff";
+/// A job begun, with all it takes to do it.
+#[derive(Debug)]
+pub struct Assignment {
+    pub job: Job,
+    pub repo: PathBuf,
+    /// The user's standing orders for whoever is on it.
+    pub orders: String,
+    /// The most it may cost.
+    pub dollars: f64,
+}
+
+const COLUMNS: &str =
+    "id, kind, what, repo, state, at, started, ended, dollars, report, diff, worker, asked,
+    (SELECT dollars FROM job_costs WHERE job = id)";
 
 fn read(r: &rusqlite::Row<'_>) -> Result<Job> {
     Ok(Job {
@@ -122,14 +141,25 @@ fn read(r: &rusqlite::Row<'_>) -> Result<Job> {
         dollars: r.get(8)?,
         report: r.get(9)?,
         diff: r.get(10)?,
+        worker: r.get(11)?,
+        asked: r.get(12)?,
+        counted: r.get(13)?,
     })
 }
 
-pub fn add(db: &Connection, kind: Kind, what: &str, repo: &str, now: Timestamp) -> Result<i64> {
+/// `asked`: who it is for, or empty.
+pub fn add(
+    db: &Connection,
+    kind: Kind,
+    what: &str,
+    repo: &str,
+    asked: &str,
+    now: Timestamp,
+) -> Result<i64> {
     let what: String = what.trim().chars().take(MAX_WHAT).collect();
     db.execute(
-        "INSERT INTO jobs (kind, what, repo, at) VALUES (?1, ?2, ?3, ?4)",
-        params![kind, what, repo, now.as_second()],
+        "INSERT INTO jobs (kind, what, repo, asked, at) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![kind, what, repo, asked, now.as_second()],
     )?;
     Ok(db.last_insert_rowid())
 }
@@ -139,10 +169,20 @@ pub fn one(db: &Connection, id: i64) -> Result<Option<Job>> {
     db.query_row(&sql, [id], read).optional()
 }
 
-/// Newest first.
-pub fn latest(db: &Connection, most: usize) -> Result<Vec<Job>> {
-    let sql = format!("SELECT {COLUMNS} FROM jobs ORDER BY id DESC LIMIT ?1");
-    db.prepare(&sql)?.query_map([most as i64], read)?.collect()
+/// Newest first. `of`: only those this worker has begun; empty for all.
+pub fn latest(db: &Connection, of: &str, most: usize) -> Result<Vec<Job>> {
+    let sql = format!(
+        "SELECT {COLUMNS} FROM jobs WHERE ?1 = '' OR (worker = ?1 AND started IS NOT NULL)
+         ORDER BY id DESC LIMIT ?2"
+    );
+    db.prepare(&sql)?
+        .query_map(params![of, most as i64], read)?
+        .collect()
+}
+
+pub fn count(db: &Connection, of: &str) -> Result<u32> {
+    let sql = "SELECT COUNT(*) FROM jobs WHERE worker = ?1 AND started IS NOT NULL";
+    db.query_row(sql, [of], |r| r.get(0))
 }
 
 /// Oldest first.
@@ -151,19 +191,40 @@ pub fn in_state(db: &Connection, state: Stage) -> Result<Vec<Job>> {
     db.prepare(&sql)?.query_map([state], read)?.collect()
 }
 
-/// The first in line, which he is now working on.
-pub fn start_next(db: &Connection, now: Timestamp) -> Result<Option<Job>> {
-    let Some(first) = in_state(db, Stage::Waiting)?.into_iter().next() else {
-        return Ok(None);
-    };
-    db.execute(
-        "UPDATE jobs SET state = 'working', started = ?2 WHERE id = ?1",
-        [first.id, now.as_second()],
+/// `worker` begins this one, which may cost `dollars`.
+pub fn start(
+    db: &Connection,
+    id: i64,
+    worker: &str,
+    dollars: f64,
+    now: Timestamp,
+) -> Result<Option<Job>> {
+    let tx = db.unchecked_transaction()?;
+    let begun = tx.execute(
+        "UPDATE jobs SET state = 'working', worker = ?2, started = ?3 WHERE id = ?1 AND state = 'waiting'",
+        params![id, worker, now.as_second()],
     )?;
-    one(db, first.id)
+    if begun == 0 {
+        return Ok(None);
+    }
+    tx.execute(
+        "INSERT INTO job_costs (job, worker, at, dollars) VALUES (?1, ?2, ?3, ?4)",
+        params![id, worker, now.as_second(), dollars],
+    )?;
+    tx.commit()?;
+    one(db, id)
 }
 
-/// False: he wasn't on it any more, and nothing was changed.
+/// What the jobs begun since then count for: of one worker, or of all.
+pub fn spent(db: &Connection, since: Timestamp, worker: Option<&str>) -> Result<f64> {
+    db.query_row(
+        "SELECT TOTAL(dollars) FROM job_costs WHERE at >= ?1 AND (?2 IS NULL OR worker = ?2)",
+        params![since.as_second(), worker],
+        |r| r.get(0),
+    )
+}
+
+/// False: nobody was on it any more, and nothing was changed.
 pub fn end(db: &Connection, id: i64, end: &End, now: Timestamp) -> Result<bool> {
     let changed = db.execute(
         "UPDATE jobs SET state = ?2, report = ?3, diff = ?4, bundle = ?5, dollars = ?6, ended = ?7
@@ -178,6 +239,10 @@ pub fn end(db: &Connection, id: i64, end: &End, now: Timestamp) -> Result<bool> 
             now.as_second()
         ],
     )?;
+    if changed > 0 && end.dollars.is_some() {
+        let sql = "UPDATE job_costs SET dollars = ?2 WHERE job = ?1";
+        db.execute(sql, params![id, end.dollars])?;
+    }
     Ok(changed > 0)
 }
 
@@ -191,11 +256,11 @@ pub fn call_off(db: &Connection, id: i64, now: Timestamp) -> Result<bool> {
     Ok(changed > 0)
 }
 
-/// After a restart nobody is on the job that was under way. It isn't begun again: that would
-/// cost twice.
+/// After a restart nobody is on the jobs that were under way. They aren't begun again: that
+/// would cost twice.
 pub fn cut_off(db: &Connection, now: Timestamp) -> Result<()> {
     db.execute(
-        "UPDATE jobs SET state = 'failed', ended = ?1, report = 'The brain was stopped while he was on it.'
+        "UPDATE jobs SET state = 'failed', ended = ?1, report = 'The brain was stopped while it was being done.'
          WHERE state = 'working'",
         [now.as_second()],
     )?;
@@ -232,7 +297,7 @@ pub fn decide(db: &Connection, id: i64, state: Stage) -> Result<bool> {
     Ok(changed > 0)
 }
 
-/// Not while he is on it.
+/// Not while someone is on it. What it cost still counts.
 pub fn remove(db: &Connection, id: i64) -> Result<bool> {
     let gone = db.execute(
         "DELETE FROM jobs WHERE id = ?1 AND state != 'working'",
@@ -307,18 +372,25 @@ mod tests {
     #[test]
     fn a_job_goes_through_the_line() {
         let db = crate::db::open_in_memory().unwrap();
-        let first = add(&db, Kind::Research, " desks ", "", at(1)).unwrap();
-        let second = add(&db, Kind::Fix, "the typo", "skipper", at(2)).unwrap();
-        let job = start_next(&db, at(3)).unwrap().unwrap();
+        let first = add(&db, Kind::Research, " desks ", "", "", at(1)).unwrap();
+        let second = add(&db, Kind::Fix, "the typo", "skipper", "Wrench", at(2)).unwrap();
+        let job = start(&db, first, "Scout", 1.0, at(3)).unwrap().unwrap();
+        assert!(
+            start(&db, first, "Ada", 1.0, at(3)).unwrap().is_none(),
+            "once"
+        );
+        assert_eq!(spent(&db, at(3), None).unwrap(), 1.0, "all it may cost");
         assert_eq!((job.id, job.what.as_str()), (first, "desks"));
         assert!(!remove(&db, first).unwrap(), "he's on it");
         let done = End::new(Stage::Done, "Get the oak one.", Some(0.02));
         assert!(end(&db, first, &done, at(9)).unwrap());
         assert!(!end(&db, first, &done, at(9)).unwrap(), "only once");
+        assert_eq!(spent(&db, at(3), Some("scout")).unwrap(), 0.02);
+        assert_eq!(spent(&db, at(4), None).unwrap(), 0.0, "another day's");
         assert_eq!(untold(&db).unwrap().unwrap().id, first);
         told(&db, first).unwrap();
 
-        start_next(&db, at(10)).unwrap().unwrap();
+        start(&db, second, "Wrench", 0.5, at(10)).unwrap().unwrap();
         let fix = End {
             bundle: Some(vec![1, 2]),
             ..End::new(Stage::Ready, "Fixed.", None)
@@ -328,23 +400,25 @@ mod tests {
         assert!(decide(&db, second, Stage::Dropped).unwrap());
         assert_eq!(bundle(&db, second).unwrap(), None);
         assert!(!decide(&db, second, Stage::Kept).unwrap(), "decided");
-        assert!(start_next(&db, at(12)).unwrap().is_none());
+        assert_eq!(latest(&db, "Wrench", 9).unwrap().len(), 1);
 
         // A number is never used again: it may name a branch.
         assert!(remove(&db, second).unwrap());
-        assert!(add(&db, Kind::Research, "x", "", at(13)).unwrap() > second);
+        assert!(add(&db, Kind::Research, "x", "", "", at(13)).unwrap() > second);
+        // Nor does deleting a job, or its cost never being known, bring the money back.
+        assert_eq!(spent(&db, at(3), None).unwrap(), 0.52);
     }
 
     #[test]
     fn a_job_cut_off_or_called_off_is_not_begun_again() {
         let db = crate::db::open_in_memory().unwrap();
-        let first = add(&db, Kind::Research, "a", "", at(1)).unwrap();
-        let second = add(&db, Kind::Research, "b", "", at(1)).unwrap();
-        start_next(&db, at(2)).unwrap();
+        let first = add(&db, Kind::Research, "a", "", "", at(1)).unwrap();
+        let second = add(&db, Kind::Research, "b", "", "", at(1)).unwrap();
+        start(&db, first, "Scout", 1.0, at(2)).unwrap();
         cut_off(&db, at(3)).unwrap();
         assert_eq!(one(&db, first).unwrap().unwrap().state, Stage::Failed);
         assert!(call_off(&db, second, at(4)).unwrap());
-        assert!(start_next(&db, at(5)).unwrap().is_none());
+        assert!(start(&db, second, "Scout", 1.0, at(5)).unwrap().is_none());
         assert_eq!(untold(&db).unwrap().unwrap().id, first);
     }
 

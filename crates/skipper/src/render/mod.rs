@@ -5,6 +5,7 @@ pub mod arm;
 pub mod badge;
 pub mod bubble;
 pub mod corner;
+pub mod crew;
 mod face;
 pub mod input;
 mod matrix;

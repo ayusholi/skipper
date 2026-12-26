@@ -253,6 +253,11 @@ pub enum BrainCommand {
         #[serde(default)]
         show: bool,
     },
+    /// The crew beside his corner, all of it, each time any of it changes. Empty: nobody.
+    Crew {
+        #[serde(default)]
+        members: Vec<Hand>,
+    },
     /// Go and do a named activity; answered with `activity_ended`.
     Perform {
         /// An activity id such as `sweep_dust`. The body skips ids it doesn't know.
@@ -316,6 +321,25 @@ pub enum ReflexKind {
     WavedHello,
     WavedGoodbye,
     Flinched,
+}
+
+/// One of the crew as it stands there: `thinking` is at work.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hand {
+    pub paint: Paint,
+    pub mood: Mood,
+}
+
+/// What a member of the crew is painted. Yellow is Skipper's own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Paint {
+    Blue,
+    Green,
+    Red,
+    Violet,
+    Orange,
+    Silver,
 }
 
 /// The robot's lasting moods.

@@ -3,18 +3,20 @@
 use std::path::PathBuf;
 
 use serde::Serialize;
-use skipper_protocol::Place;
+use skipper_protocol::{Mood, Place};
 use tracing::warn;
 
+use super::crew::Turn;
 use super::work::About;
 use super::{Mind, Out, clip, ok, sentence};
+use crate::crew::{SKIPPER, same};
 use crate::jobs::{self, End, Job, Kind, Stage, run::branch};
 
 const TITLE_SHOWN: usize = 60;
 const JOBS_SHOWN: usize = 50;
 /// Repositories named when the one asked for isn't there.
 const REPOS_NAMED: usize = 6;
-const OFF: &str =
+pub(super) const OFF: &str =
     "Jobs are switched off. Set enabled = true under [jobs] in brain.toml, then restart the brain.";
 
 /// The jobs page.
@@ -24,6 +26,8 @@ pub struct JobsView {
     pub repos: Vec<String>,
     /// Newest first.
     pub jobs: Vec<Job>,
+    /// Why those in line haven't begun, by number.
+    pub waits: Vec<(i64, String)>,
     pub open: Option<Opened>,
 }
 
@@ -41,6 +45,25 @@ fn title(job: &Job) -> String {
     clip(&job.title(), TITLE_SHOWN)
 }
 
+/// How the job of one of the crew went.
+fn told_of(job: &Job, what: &str) -> String {
+    let Job { worker, repo, .. } = job;
+    match (job.state, job.kind) {
+        (Stage::Failed, _) => {
+            let why = clip(&sentence(&job.report), 2 * TITLE_SHOWN);
+            let line = format!("{worker} failed at job {}: {}", job.id, title(job));
+            format!("{} {why}", sentence(&line))
+        }
+        (Stage::Ready, _) => format!(
+            "{} Not tested, and yours is as it was.",
+            sentence(&format!("{worker} has the change in {repo} ready: {what}"))
+        ),
+        (_, Kind::Research) => sentence(&format!("{worker} is back with the report: {what}")),
+        (_, Kind::CatchUp) => format!("{worker} has read up on {repo}."),
+        (_, Kind::Fix) => format!("{worker} changed nothing in {repo}. The report says why."),
+    }
+}
+
 impl Mind {
     /// Where he may take repositories from.
     pub fn set_repos(&mut self, folder: PathBuf) {
@@ -49,10 +72,11 @@ impl Mind {
 
     // ---- typed --------------------------------------------------------------------
 
-    /// `repo` as typed; empty for research.
+    /// `to` and `repo` as typed; empty for whoever is free, and for research.
     pub(super) fn take_job(
         &mut self,
         body: &str,
+        to: &str,
         kind: Kind,
         what: &str,
         repo: &str,
@@ -61,6 +85,13 @@ impl Mind {
         if !self.settings.jobs {
             return self.reply(body, OFF, out);
         }
+        let member = match to.is_empty() || same(to, SKIPPER) {
+            true => None,
+            false => match self.member(to) {
+                Ok(member) => Some(member),
+                Err(why) => return self.reply(body, why, out),
+            },
+        };
         let mut name = String::new();
         if kind != Kind::Research {
             let all = jobs::repos(&self.repos);
@@ -78,24 +109,41 @@ impl Mind {
             };
             name = found;
         }
-        let ahead = ok(jobs::in_state(&self.db, Stage::Waiting)).len()
-            + ok(jobs::in_state(&self.db, Stage::Working)).len();
-        let id = match jobs::add(&self.db, kind, what, &name, self.now()) {
-            Ok(id) => id,
-            Err(e) => {
-                warn!("database: {e}");
+        let asked = match (&member, to) {
+            (Some(member), _) => member.name.as_str(),
+            (None, "") => "",
+            (None, _) => SKIPPER,
+        };
+        let added = jobs::add(&self.db, kind, what, &name, asked, self.now())
+            .and_then(|id| jobs::one(&self.db, id));
+        let job = match added {
+            Ok(Some(job)) => job,
+            failed => {
+                warn!("database: {failed:?}");
                 return self.reply(body, "That didn't go in. See the brain's log.", out);
             }
         };
+        let id = job.id;
+        if let Some(why) = member.and_then(|m| m.refuses(&job)) {
+            ok(jobs::remove(&self.db, id));
+            return self.reply(
+                body,
+                format!("{why} You can change that on the panel."),
+                out,
+            );
+        }
         self.note(format!("job {id} taken on"));
-        let line = match ahead {
-            0 => format!("Job {id}, on it."),
-            n => format!("Job {id}, in line behind {n}."),
+        let line = match self.who_can(&job) {
+            Turn::Now { worker, .. } if worker == SKIPPER => format!("Job {id}, on it."),
+            Turn::Now { worker, .. } => format!("Job {id}. {worker} is on it."),
+            Turn::Later(why) => format!("Job {id}, in line. {why}"),
         };
         let promise = match kind {
             Kind::Research => "I'll bring you the report.".into(),
-            Kind::CatchUp => format!("I'll read up on {name}."),
-            Kind::Fix => format!("I work on a copy of {name}. Yours changes only if you say so."),
+            Kind::CatchUp => format!("I'll tell you when {name} is read up on."),
+            Kind::Fix => {
+                format!("It's done on a copy of {name}. Yours changes only if you say so.")
+            }
         };
         self.reply(body, format!("{line} {promise}"), out);
     }
@@ -109,7 +157,8 @@ impl Mind {
             let line = |j: &Job| format!("{}. {} ({word})", j.id, title(j));
             jobs.iter().map(line).collect()
         };
-        let mut lines = list(self, Stage::Working, "on it");
+        let on_it = |j: &Job| format!("{}. {} ({} is on it)", j.id, title(j), j.worker);
+        let mut lines: Vec<String> = self.at_work.iter().map(on_it).collect();
         lines.extend(list(self, Stage::Waiting, "in line"));
         lines.extend(list(self, Stage::Ready, "waits for your yes"));
         lines.truncate(super::LIST_SHOWN);
@@ -120,35 +169,48 @@ impl Mind {
         self.reply(body, lines.join("\n"), out);
     }
 
-    /// None: the one he is on.
+    /// None: the one under way, if there's only one.
     pub(super) fn stop_job(&mut self, body: &str, number: Option<u32>, out: &mut Vec<Out>) {
-        let id = number.map(i64::from).or(self.job.as_ref().map(|j| j.id));
-        let Some(id) = id else {
-            return self.reply(body, "I'm not on a job.", out);
+        let id = match (number, self.at_work.as_slice()) {
+            (Some(number), _) => i64::from(number),
+            (None, [job]) => job.id,
+            (None, []) => return self.reply(body, "Nobody is on a job.", out),
+            (None, several) => {
+                let line = |j: &Job| format!("stop job {}: {}", j.id, title(j));
+                let which: Vec<String> = several.iter().map(line).collect();
+                let text = format!("Which one?\n{}\nOr: stop all jobs", which.join("\n"));
+                return self.reply(body, text, out);
+            }
         };
         if !ok(jobs::call_off(&self.db, id, self.now())) {
             return self.reply(body, format!("Job {id} isn't running."), out);
         }
-        self.job.take_if(|j| j.id == id);
+        self.off_job(id, None);
         self.note(format!("job {id} called off"));
         self.reply(body, format!("Job {id} stopped."), out);
     }
 
-    // ---- doing them -----------------------------------------------------------------
-
-    /// The first in line, now under way, and where its repository is.
-    pub fn next_job(&mut self) -> Option<(Job, PathBuf)> {
-        if !self.settings.jobs {
-            return None;
+    /// Those in line too.
+    pub(super) fn stop_jobs(&mut self, body: &str, out: &mut Vec<Out>) {
+        let mut all = ok(jobs::in_state(&self.db, Stage::Waiting));
+        all.extend(ok(jobs::in_state(&self.db, Stage::Working)));
+        all.retain(|j| ok(jobs::call_off(&self.db, j.id, self.now())));
+        for job in &all {
+            self.off_job(job.id, None);
+            self.note(format!("job {} called off", job.id));
         }
-        let job = ok(jobs::start_next(&self.db, self.now()))?;
-        self.job = Some(job.clone());
-        let repo = self.repos.join(&job.repo);
-        Some((job, repo))
+        let text = match all.len() {
+            0 => "There are no jobs to stop.".into(),
+            1 => "One job stopped.".into(),
+            n => format!("{n} jobs stopped."),
+        };
+        self.reply(body, text, out);
     }
 
+    // ---- doing them -----------------------------------------------------------------
+
     pub fn on_job(&self, id: i64) -> bool {
-        self.job.as_ref().is_some_and(|j| j.id == id)
+        self.at_work.iter().any(|j| j.id == id)
     }
 
     pub fn job_step(&mut self, id: i64, text: &str) {
@@ -158,20 +220,21 @@ impl Mind {
     pub fn job_ended(&mut self, id: i64, end: &End) -> Vec<Out> {
         let mut out = Vec::new();
         if ok(jobs::end(&self.db, id, end, self.now())) {
-            let job = self.job.take_if(|j| j.id == id);
-            let what = match end.state {
-                Stage::Failed => "Failed at a job",
-                _ => "Finished a job",
+            let (did, mood) = match end.state {
+                Stage::Failed => ("failed at a job", Mood::Alert),
+                _ => ("finished a job", Mood::Pleased),
             };
-            if let Some(job) = job {
-                self.deed(
-                    what,
-                    &sentence(&format!("You asked him to {}", title(&job))),
-                );
+            if let Some(job) = self.off_job(id, Some(mood)) {
+                let what = match job.worker.as_str() {
+                    SKIPPER => sentence(did).trim_end_matches('.').to_string(),
+                    worker => format!("{worker} {did}"),
+                };
+                self.deed(&what, &sentence(&format!("You asked: {}", title(&job))));
             }
             self.note(format!("job {id}: {:?}", end.state));
         }
         self.faces(&mut out);
+        self.crews(&mut out);
         out
     }
 
@@ -186,6 +249,7 @@ impl Mind {
         ok(jobs::told(&self.db, job.id));
         let what = clip(&job.what, TITLE_SHOWN);
         let text = match (job.state, job.kind) {
+            _ if job.worker != SKIPPER => told_of(&job, &what),
             (Stage::Failed, _) => {
                 let why = clip(&sentence(&job.report), 2 * TITLE_SHOWN);
                 format!(
@@ -211,7 +275,13 @@ impl Mind {
 
     // ---- the panel --------------------------------------------------------------------
 
-    pub fn jobs_view(&self, open: Option<i64>) -> JobsView {
+    /// `of`: only the jobs of this worker, or empty for all.
+    pub fn jobs_view(&self, open: Option<i64>, of: &str) -> JobsView {
+        let waits = ok(jobs::in_state(&self.db, Stage::Waiting)).into_iter();
+        let waits = waits.filter_map(|job| match self.who_can(&job) {
+            Turn::Later(why) => Some((job.id, why)),
+            Turn::Now { .. } => None,
+        });
         let open = open.and_then(|id| ok(jobs::one(&self.db, id)));
         JobsView {
             on: self.settings.jobs,
@@ -219,7 +289,8 @@ impl Mind {
                 true => jobs::repos(&self.repos),
                 false => Vec::new(),
             },
-            jobs: ok(jobs::latest(&self.db, JOBS_SHOWN)),
+            jobs: ok(jobs::latest(&self.db, of, JOBS_SHOWN)),
+            waits: waits.collect(),
             open: open.map(|job| Opened {
                 report: job.report.clone(),
                 diff: job.diff.clone(),

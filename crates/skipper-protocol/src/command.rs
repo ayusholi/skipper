@@ -73,6 +73,14 @@ pub enum Command {
     Jobs,
     /// Stop the job with this number, or the one under way.
     StopJob(Option<u32>),
+    StopJobs,
+    /// Who is in the crew, and on what.
+    Crew,
+    /// "scout: research desks": a job for the one with this name.
+    Give {
+        to: String,
+        job: Box<Command>,
+    },
     /// Didn't catch that.
     Unknown,
 }
@@ -192,6 +200,8 @@ fn recognise(input: &str) -> Option<Command> {
             })
         }
         ["jobs"] => Some(Command::Jobs),
+        ["crew"] => Some(Command::Crew),
+        ["stop", "jobs"] | ["stop", "all", "jobs"] => Some(Command::StopJobs),
         ["stop", "job"] => Some(Command::StopJob(None)),
         ["stop", "job", n] => {
             let n = n.trim_start_matches('#').parse().ok().filter(|&n| n > 0);
@@ -233,6 +243,15 @@ fn recognise(input: &str) -> Option<Command> {
                 let time = TimeOfDay::try_from(time.to_string()).ok()?;
                 Some(Command::RemindAt(time, task, important))
             }
+        }
+        [_, _, ..] if words[0].len() > 1 && words[0].ends_with(':') => {
+            let job = recognise(&words[1..].join(" "))?;
+            let to = words[0].trim_end_matches(':').to_string();
+            use Command::{CatchUp, Fix, Research};
+            matches!(job, Research(_) | CatchUp(_) | Fix { .. }).then(|| Command::Give {
+                to,
+                job: Box::new(job),
+            })
         }
         // Last: a lone word may be any of the commands above.
         [n] | ["rate" | "today:", n] | [n, "out", "of", "10"] => {
@@ -826,6 +845,21 @@ mod tests {
                 fix("the Typo in the README", "skipper"),
             ),
             ("jobs", Command::Jobs),
+            ("crew", Command::Crew),
+            ("stop all jobs", Command::StopJobs),
+            (
+                "Scout: research Best desk under 300?",
+                Command::Give {
+                    to: "Scout".into(),
+                    job: Box::new(Command::Research("Best desk under 300?".into())),
+                },
+            ),
+            (
+                "todo: research desks",
+                Command::AddTask("research desks".into()),
+            ),
+            ("scout: open firefox", Command::Unknown),
+            ("scout: ada: research desks", Command::Unknown),
             ("stop job", Command::StopJob(None)),
             ("stop job #3", Command::StopJob(Some(3))),
             ("stop", Command::StopFocus),

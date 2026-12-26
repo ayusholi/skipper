@@ -2,6 +2,8 @@
 
 use std::time::{Duration, Instant};
 
+use skipper_protocol::Mood;
+
 use super::arm::{self, ArmPose, Move, Side};
 
 /// Everything the renderer needs to know about how Skipper looks right now.
@@ -257,6 +259,19 @@ impl Pose {
     }
 }
 
+impl From<Mood> for Expression {
+    fn from(mood: Mood) -> Expression {
+        match mood {
+            Mood::Idle => Expression::Idle,
+            Mood::Alert => Expression::Alert,
+            Mood::Pleased => Expression::Pleased,
+            Mood::Annoyed => Expression::Annoyed,
+            Mood::Sleeping => Expression::Sleeping,
+            Mood::Thinking => Expression::Thinking,
+        }
+    }
+}
+
 /// Bob amplitude (logical px) and period.
 const BOB_PX: f32 = 2.0;
 const BOB_PERIOD_S: f32 = 3.0;
@@ -279,7 +294,7 @@ const MAX_FRAME: u8 = 63;
 /// Cross-fade between two faces.
 const BLEND: Duration = Duration::from_millis(200);
 /// Thinking: the tape reels turn an eighth this often.
-const REEL_STEP: Duration = Duration::from_millis(240);
+pub const REEL_STEP: Duration = Duration::from_millis(240);
 /// Unplugged: a little startled hop.
 const HOP_PX: f32 = 4.0;
 const HOP_S: f32 = 0.4;

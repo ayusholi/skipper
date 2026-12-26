@@ -97,7 +97,8 @@ function show({ up_seconds, him }) {
   const h = Math.floor(up_seconds / 3600), days = Math.floor(h / 24);
   const up = h < 1 ? "under an hour" : days ? `${plural(days, "day")} ${h % 24} h` : `${h} h`;
   link(him.connected, him.connected ? `Skipper is here, brain up ${up}` : `The robot isn't running, brain up ${up}`);
-  $("doing").textContent = him.doing; $("why").textContent = him.why;
+  // On the crew page that screen shows whoever is picked.
+  if (page !== "crew") { $("doing").textContent = him.doing; $("why").textContent = him.why; }
   document.body.classList.toggle("busy", him.busy || pressing > 0);
   if (changed("tasks", [him.tasks, him.done])) tasks(him.tasks, him.done);
   if (changed("day", [him.tracking, him.hours, him.minutes, him.apps])) day(him);
@@ -119,8 +120,9 @@ function link(on, words) { $("lamp").classList.toggle("on", on); $("link").textC
 
 let page = "today", editing = false;
 function open(name) {
-  page = name; editing = false; delete seen.memory;
-  document.body.classList.toggle("on-jobs", name === "jobs");
+  page = name; editing = false; delete seen.memory; delete seen.member;
+  document.body.classList.toggle("on-jobs", name === "jobs" || name === "crew");
+  if (name !== "crew") $("face").src = "/panel/skipper.png";
   for (const part of document.querySelectorAll("[data-page]")) part.hidden = part.dataset.page !== name;
   for (const key of document.querySelectorAll("[data-open]")) {
     const on = key.dataset.open === name;
@@ -128,7 +130,7 @@ function open(name) {
   }
   look();
 }
-for (const key of document.querySelectorAll("[data-open]")) key.onclick = () => open(key.dataset.open);
+for (const key of document.querySelectorAll("[data-open]")) key.onclick = () => { whose = ""; open(key.dataset.open); };
 
 function press(words, label, act) {
   const b = el("button", words); b.type = "button"; b.setAttribute("aria-label", label); b.onclick = () => act(b);
@@ -202,6 +204,7 @@ $("find").oninput = () => look();
 
 // ---- jobs ----
 
+let whose = "";
 let job = Number((location.hash.match(/^#job-(\d+)$/) || [])[1]) || 0;
 const STATES = { waiting: "In line", working: "On it", done: "Done", ready: "Waits for your yes", kept: "Kept as a branch", dropped: "Thrown away", failed: "Failed", stopped: "Stopped" };
 const KINDS = {
@@ -212,10 +215,14 @@ const KINDS = {
 const titled = (j) => ({ research: j.what.charAt(0).toUpperCase() + j.what.slice(1), catch_up: `Catch up on ${j.repo}`, fix: `Fix ${j.what} in ${j.repo}` })[j.kind];
 function facts(j) {
   const ran = j.started && j.ended ? j.ended - j.started : 0, parts = [STATES[j.state]];
+  if (j.started && j.worker !== "Skipper") parts.unshift(j.worker);
   if (ran) parts.push(ran < 90 ? plural(ran, "second") : span(Math.round(ran / 60)));
   if (j.dollars != null) parts.push(j.dollars < 0.01 ? "under a cent" : `$${j.dollars.toFixed(2)}`);
+  // Stopped before it said what it cost: the limits count all it might have.
+  else if (j.ended && j.counted) parts.push(`counted as ${dollars(j.counted)}`);
   return parts.join(", ");
 }
+const dollars = (n) => `$${n.toFixed(Number.isInteger(n) ? 0 : 2)}`;
 /** Text with its web addresses as links. Never as HTML: a model wrote it. */
 function linked(text) {
   const p = el("p", "", "words");
@@ -233,23 +240,25 @@ function patch(diff) {
   }
   return pre;
 }
-function jobPage({ on, repos, jobs, open: shown }) {
+function jobPage({ on, repos, jobs, waits, open: shown }) {
+  const waiting = new Map(waits);
+  $("jobs-title").textContent = whose ? `${whose}'s jobs` : "Jobs for him"; $("all-jobs").hidden = !whose;
   if (changed("repos", [on, repos])) {
     const was = $("repo").value;
     $("repo").replaceChildren(...repos.map((r) => el("option", r)));
     if (repos.includes(was)) $("repo").value = was;
     $("give").hidden = !on; $("jobs-off").hidden = on;
   }
-  if (changed("jobs", [jobs, job])) {
+  if (changed("jobs", [jobs, waits, job])) {
     $("jobs").replaceChildren(...jobs.map((j) => {
       const li = el("li"), b = press(titled(j), `Job ${j.id}: ${titled(j)}, ${STATES[j.state]}`, () => { job = j.id; look(); });
-      b.append(el("small", facts(j))); if (j.id === job) b.setAttribute("aria-current", "true"); li.append(b);
+      b.append(el("small", waiting.get(j.id) || facts(j))); if (j.id === job) b.setAttribute("aria-current", "true"); li.append(b);
       return li;
     }));
-    if (!jobs.length) $("jobs").append(el("p", on ? "None yet. He does one at a time and brings you the result." : ""));
+    if (!jobs.length) $("jobs").append(el("p", on ? "None yet. Start one below, and he brings you the result." : ""));
   }
   const { steps, report, diff, ...j } = shown || {};
-  if (changed("job", j)) {
+  if (changed("job", [j, waiting.get(j.id)])) {
     $("job-head").replaceChildren(el("h2", shown ? titled(j) : "Pick a job to read it"));
     if (shown) {
       const row = el("div"), name = `job ${j.id}`;
@@ -259,7 +268,7 @@ function jobPage({ on, repos, jobs, open: shown }) {
       }
       if (j.state === "waiting" || j.state === "working") row.append(press("Stop", `Stop ${name}`, () => send({ say: `stop job ${j.id}` })));
       else if (j.state !== "ready") row.append(remover(name, { delete_job: j.id }));
-      $("job-head").append(el("p", facts(j)), row);
+      $("job-head").append(el("p", [facts(j), waiting.get(j.id)].filter(Boolean).join(". ")), row);
     }
   }
   if (changed("job-body", [steps, report, diff])) {
@@ -275,10 +284,10 @@ function jobPage({ on, repos, jobs, open: shown }) {
   }
 }
 async function roster() {
-  const asked = job, got = await fetch(`/panel/jobs${asked ? `?open=${asked}` : ""}`);
+  const asked = job, of = whose, got = await fetch(`/panel/jobs?of=${encodeURIComponent(of)}${asked ? `&open=${asked}` : ""}`);
   if (!got.ok) throw new Error(got.status);
   const all = await got.json();
-  if (asked !== job) return;
+  if (asked !== job || of !== whose) return;
   // Nothing picked, or it is gone: the latest.
   if (!all.open && all.jobs.length) { job = all.jobs[0].id; return roster(); }
   jobPage(all);
@@ -294,6 +303,78 @@ $("give").onsubmit = async (e) => {
   if (kind !== "catch_up" && !what) return $("work").focus();
   if (await send({ say: KINDS[kind].say(what, $("repo").value) })) { $("work").value = ""; job = 0; look(); }
 };
+
+$("all-jobs").onclick = () => { whose = ""; look(); };
+
+// ---- the crew ----
+
+const PAINTS = ["blue", "green", "red", "violet", "orange", "silver"], TAKES = { research: "Research", catch_up: "Catching up", fix: "Fixes" };
+let member = null, dirty = false, crew;   // The picked one's number; 0 is someone new.
+function choice(type, name, value, words, inside) {
+  const l = el("label"), box = Object.assign(el("input"), { type, name, value });
+  l.append(box, inside || words); if (inside) { l.title = words; box.setAttribute("aria-label", words); }
+  return l;
+}
+$("m-paint").append(...PAINTS.map((p) => choice("radio", "paint", p, p.charAt(0).toUpperCase() + p.slice(1), el("i", "", p))));
+$("m-takes").append(...Object.entries(TAKES).map(([k, words]) => choice("checkbox", "takes", k, words)));
+const ticked = (name) => [...$("member").querySelectorAll(`input[name=${name}]:checked`)].map((b) => b.value);
+const tick = (name, values) => { for (const b of $("member").querySelectorAll(`input[name=${name}]`)) b.checked = values.includes(b.value); };
+function pick(id) { member = id; dirty = false; delete seen.member; if (crew) crewPage(crew); }
+function crewPage(all) {
+  crew = all;
+  const { on, members, used, limit, repos } = all;
+  if (member === null || (member && !members.some((m) => m.id === member))) { member = members[0]?.id ?? 0; dirty = false; }
+  const m = members.find((m) => m.id === member);
+  const now = (m) => (m.on ? `On job ${m.on.id}: ${titled(m.on)}` : m.used ? `Free. ${dollars(m.used)} today` : "Free");
+  if (changed("crew", [members, member])) {
+    $("crew").replaceChildren(...members.map((m) => {
+      const li = el("li"), b = press("", `${m.name}. ${now(m)}`, () => pick(m.id)), words = el("span", m.name);
+      words.append(el("small", now(m))); b.append(Object.assign(el("img"), { src: `/panel/${m.paint}.png`, alt: "" }), words);
+      if (m.id === member) b.setAttribute("aria-current", "true"); li.append(b);
+      return li;
+    }));
+    if (!members.length) $("crew").append(el("p", "Nobody yet. He does the jobs himself, one at a time."));
+  }
+  $("spent").textContent = on ? `${dollars(used)} of ${dollars(limit)} today` : "Jobs are switched off";
+  $("doing").textContent = m ? (m.on ? `On job ${m.on.id}` : `${m.name} is free`) : "Someone new";
+  $("why").textContent = m?.on ? `You asked: ${titled(m.on)}` : m ? "Jobs you give without a name go to whoever is free." : "Give them a name, a paint and something to do.";
+  if (m) $("m-used").textContent = `dollars a day, ${dollars(m.used)} used`; else $("m-used").textContent = "dollars a day";
+  // Not under someone's hands.
+  if (!dirty && changed("member", [m && { ...m, on: !!m.on, used: 0 }, repos, member])) {
+    const spare = PAINTS.find((p) => !members.some((m) => m.paint === p)) || "blue";
+    const is = m || { name: "", paint: spare, takes: ["research"], orders: "", dollars: 2, repos: null, jobs: 0 };
+    $("member-title").textContent = m ? m.name : "Someone new";
+    $("m-name").value = is.name; $("m-orders").value = is.orders; $("m-dollars").value = is.dollars;
+    // Those ticked before stay on show, even if they have gone.
+    const names = [...new Set([...repos, ...(is.repos || [])])];
+    $("m-repos").replaceChildren(...names.map((r) => choice("checkbox", "repos", r, r)));
+    tick("paint", [is.paint]); tick("takes", is.takes); tick("repos", is.repos || []);
+    $("m-all").value = is.repos ? "some" : "all";
+    const save = el("button", m ? "Save" : "Take them on", "yes"), acts = [save];
+    if (is.jobs) acts.push(press(`See ${is.jobs === 1 ? "the job" : `all ${is.jobs} jobs`}`, `See the jobs of ${is.name}`, () => { whose = is.name; job = 0; open("jobs"); }));
+    if (m) acts.push(remover(m.name, { let_go: m.id }, `Let ${m.name} go`, `Let ${m.name} go for good`));
+    $("m-acts").replaceChildren(...acts);
+  }
+  $("m-repos").hidden = $("m-all").value === "all";
+  $("face").src = `/panel/${ticked("paint")[0]}.png`;
+}
+$("member").oninput = () => { dirty = true; crewPage(crew); };
+$("member").onsubmit = async (e) => {
+  e.preventDefault();
+  const known = new Set(crew.members.map((m) => m.id)), id = member;
+  const wish = { id, name: $("m-name").value, paint: ticked("paint")[0], takes: ticked("takes"), orders: $("m-orders").value, repos: $("m-all").value === "all" ? null : ticked("repos"), dollars: Number($("m-dollars").value) };
+  if (!(await send({ save_member: wish }))) return;
+  const all = (m) => JSON.stringify([m.name.trim(), m.paint, m.takes, m.orders.trim(), m.repos, m.dollars]);
+  const kept = crew.members.find((m) => (id ? m.id === id : !known.has(m.id)) && all(m) === all(wish));
+  // Refused: he has said why, and what was typed stays.
+  if (kept) pick(kept.id);
+};
+$("hire").onclick = () => { pick(0); $("m-name").focus(); };
+async function muster() {
+  const got = await fetch("/panel/crew");
+  if (!got.ok) throw new Error(got.status);
+  crewPage(await got.json());
+}
 
 // ---- talking to the brain ----
 
@@ -314,6 +395,7 @@ async function look() {
     if (mine === turnNumber && !pressing) show(state);
     if (page === "memory") await recall();
     if (page === "jobs") await roster();
+    if (page === "crew") await muster();
   } catch { link(false, "No answer from the brain. Trying again."); }
 }
 let hush;

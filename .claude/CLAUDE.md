@@ -32,7 +32,7 @@ crates/skipper/src/          the body
   app.rs, app/               windows, input, bubbles, badges, doing what the brain says
   app/focus.rs, usage.rs     the focus countdown; adding up screen time
   app/perform.rs, reflexes.rs  running activities (travel, zone, fallback, SKIPPER_PERFORM hook); reflexes
-  app/corner.rs              the window with his cubes, plant, crate and painting (drawn in render/corner.rs)
+  app/corner.rs              the window with the crew, his cubes, plant, crate and painting (render/corner.rs, crew.rs)
   act/                       activity engine: script.rs, player.rs, place.rs, fallback.rs (offline), reflex.rs
   window/                    X11 window setup, always-on-top, positioning, drag, flight, hitbox.rs (shape)
   render/                    face, moods, animations, speech bubble, input box, menu, badges
@@ -54,10 +54,12 @@ crates/skipper-brain/        the brain
   src/mind/day.rs            drifting in focus, splitting a task, the question of the day, the score
   src/mind/corner.rs         what stands in his corner, the crate, Sunday's painting
   src/mind/jobs.rs           taking on jobs, saying how they went, the panel's page of them
+  src/mind/crew.rs           who gets which job and what it may cost, who stands beside his corner, the crew page
   src/mind/panel.rs          the control panel's state, the log of deeds (what and why), the talk and activity dials
   src/mind/voice.rs          fresh lines, talk and the diary: what a model is told, checking what comes back
   src/llm.rs, memory.rs      the one place that calls a model; facts, views and diary in the database
-  src/jobs.rs, jobs/run.rs   the line of jobs; doing one: the copy of the repository, what is sent, keeping a fix
+  src/jobs.rs, jobs/run.rs   the line of jobs and what they cost; doing them: the copy of the repository, what is sent, keeping a fix
+  src/crew.rs                the crew's table: names, paint, roles, standing orders, limits
   src/panel.rs               the control panel's web routes: one-time code, cookie, files
   src/reminders.rs, breaks.rs, tasks.rs, kept.rs (the crate)
   src/usage.rs, found.rs     screen time and best hours; possible tasks noticed in mail
@@ -68,7 +70,8 @@ crates/skipper-brain/        the brain
                              0006_usage.sql: screen time, found tasks, 0007_deeds.sql: what he did and why,
                              0008_memory.sql: memories and diary,
                              0009_day.sql: steps, scores, when nudges were taken,
-                             0010_kept.sql: the crate, 0011_jobs.sql: jobs and their steps)
+                             0010_kept.sql: the crate, 0011_jobs.sql: jobs and their steps,
+                             0012_crew.sql: the crew, what jobs cost)
 
 gnome-extension/             the GNOME add-on: app in front and window frames, never titles
 
@@ -120,7 +123,7 @@ quiet hours, plus a canned "brain offline" line. It queues typed text and resend
 - What is sent is put together only in `Mind::briefing` (`src/mind/voice.rs`). Never send mail or tasks from
   mail, reminders, window titles, or repository names. The test `nothing_private_is_ever_sent` guards this.
 - Jobs are the exception: started by me, `[jobs] enabled = true`, put together only in `src/jobs/run.rs`. They send
-  what I asked and the committed files of the repository I named, nothing else he knows. No shell, ever, without a
+  what I asked, the standing orders of whoever does it and the committed files of the repository I named, nothing else he knows. No shell, ever, without a
   sandbox. File tools stay in a fresh copy (`--restricted`), and a change reaches my repository only as a branch,
   after my yes. Tests: `tests/jobs.rs`.
 - A model's answer can be said or remembered, never acted on. A fixed line stands by for every one.

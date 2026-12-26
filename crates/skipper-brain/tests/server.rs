@@ -408,7 +408,7 @@ async fn a_code_opens_the_panel_once_and_only_its_own_page_may_act() {
     assert!(response.contains("On the list: <b>rent</b>."), "{response}");
     let odd = ask(address, "POST /panel/do", &ours, r#"{"run":"rm"}"#).await;
     assert!(odd.starts_with("HTTP/1.1 422"), "{odd}");
-    let long = format!(r#"{{"say":"{}"}}"#, "x".repeat(5000));
+    let long = format!(r#"{{"say":"{}"}}"#, "x".repeat(9000));
     let long = ask(address, "POST /panel/do", &ours, &long).await;
     assert!(long.starts_with("HTTP/1.1 413"), "{long}");
 

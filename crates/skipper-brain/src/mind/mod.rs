@@ -11,8 +11,8 @@ use jiff::{Timestamp, ZonedDateTime};
 use rusqlite::Connection;
 use skipper_protocol::command::{self, Command, EXAMPLES, short_duration};
 use skipper_protocol::{
-    Action, BodyEvent, BrainCommand, MORE_WINDOWS, Mood, Outcome, ReflexKind, SoundName, TimeOfDay,
-    Work,
+    Action, BodyEvent, BrainCommand, Hand, MORE_WINDOWS, Mood, Outcome, ReflexKind, SoundName,
+    TimeOfDay, Work,
 };
 use tracing::{debug, info, warn};
 
@@ -34,12 +34,14 @@ use crate::usage;
 use voice::Moment;
 
 mod corner;
+mod crew;
 mod day;
 mod jobs;
 mod panel;
 mod voice;
 mod work;
 
+pub use crew::CrewView;
 pub use jobs::JobsView;
 use panel::url_action;
 pub use panel::{MemoryView, View};
@@ -111,6 +113,9 @@ pub struct Settings {
     pub llm_calls: u32,
     /// He takes on jobs.
     pub jobs: bool,
+    pub at_once: u32,
+    pub dollars_per_job: f64,
+    pub dollars_per_day: f64,
 }
 
 impl Settings {
@@ -145,6 +150,9 @@ impl From<&Config> for Settings {
             llm: c.llm.enabled,
             llm_calls: c.llm.calls_per_day,
             jobs: c.jobs.enabled,
+            at_once: c.jobs.at_once.max(1),
+            dollars_per_job: c.jobs.dollars_per_job,
+            dollars_per_day: c.jobs.dollars_per_day,
         }
     }
 }
@@ -167,6 +175,8 @@ struct Device {
     face: Option<Mood>,
     /// What it was last told stands in his corner.
     corner: Option<BrainCommand>,
+    /// Which of the crew it was last told stand beside that.
+    crew: Option<Vec<Hand>>,
     /// When the next activity is due.
     next_activity: Option<Timestamp>,
     /// The activity it was sent, and when.
@@ -264,8 +274,11 @@ pub struct Mind {
     voice: voice::State,
     /// Opens the control panel, once.
     panel_code: Option<(String, Timestamp)>,
-    /// The job he is on, and the folder repositories come from.
-    job: Option<Job>,
+    /// The jobs he and the crew are on.
+    at_work: Vec<Job>,
+    /// Those of the crew who are just back, how it went, and until when they stay.
+    back: Vec<(String, Mood, Timestamp)>,
+    /// The folder repositories come from.
     repos: PathBuf,
     saved: Timestamp,
     /// When each body's app was last asked about.
@@ -311,7 +324,8 @@ impl Mind {
             work: work::State::default(),
             voice: voice::State::default(),
             panel_code: None,
-            job: None,
+            at_work: Vec::new(),
+            back: Vec::new(),
             repos: PathBuf::new(),
             saved,
             offered: HashMap::new(),
@@ -413,6 +427,7 @@ impl Mind {
                 last_active: now,
                 face: None,
                 corner: None,
+                crew: None,
                 next_activity: None,
                 performing: None,
                 cause: None,
@@ -428,6 +443,7 @@ impl Mind {
         device.last_active = now;
         device.face = None;
         device.corner = None;
+        device.crew = None;
         device.performing = None;
         device.follow_up = None;
         self.work.talked = Some(now);
@@ -446,6 +462,7 @@ impl Mind {
             out.push(self.sign_in_notice(body));
         }
         self.corners(&mut out);
+        self.crews(&mut out);
         out
     }
 
@@ -560,6 +577,7 @@ impl Mind {
         }
         self.faces(&mut out);
         self.corners(&mut out);
+        self.crews(&mut out);
         out
     }
 
@@ -580,6 +598,7 @@ impl Mind {
             self.save();
         }
         self.faces(&mut out);
+        self.crews(&mut out);
         // The rest shows with the next reading from the body, seconds from now.
         if self.work.show_corner {
             self.corners(&mut out);
@@ -1114,7 +1133,7 @@ impl Mind {
         let usual = self.persona.face(self.now());
         let bodies: Vec<String> = self.devices.keys().cloned().collect();
         for body in bodies {
-            let face = if self.pondering(&body) || self.job.is_some() {
+            let face = if self.pondering(&body) || self.own_job().is_some() {
                 Mood::Thinking
             } else {
                 usual
@@ -1632,9 +1651,19 @@ impl Mind {
             Command::Today => self.show_today(body, out),
             Command::Week => self.show_week(body, out),
             Command::Found => self.show_found(body, out),
-            Command::Research(what) => self.take_job(body, Kind::Research, &what, "", out),
-            Command::CatchUp(repo) => self.take_job(body, Kind::CatchUp, "", &repo, out),
-            Command::Fix { what, repo } => self.take_job(body, Kind::Fix, &what, &repo, out),
+            Command::Research(what) => self.take_job(body, "", Kind::Research, &what, "", out),
+            Command::CatchUp(repo) => self.take_job(body, "", Kind::CatchUp, "", &repo, out),
+            Command::Fix { what, repo } => self.take_job(body, "", Kind::Fix, &what, &repo, out),
+            Command::Give { to, job } => match *job {
+                Command::CatchUp(repo) => self.take_job(body, &to, Kind::CatchUp, "", &repo, out),
+                Command::Fix { what, repo } => {
+                    self.take_job(body, &to, Kind::Fix, &what, &repo, out)
+                }
+                Command::Research(what) => self.take_job(body, &to, Kind::Research, &what, "", out),
+                _ => {}
+            },
+            Command::Crew => self.show_crew(body, out),
+            Command::StopJobs => self.stop_jobs(body, out),
             Command::Jobs => self.show_jobs(body, out),
             Command::StopJob(number) => self.stop_job(body, number, out),
             Command::Unknown if self.settings.llm => self.chat(body, text, age_seconds, out),

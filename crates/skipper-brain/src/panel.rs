@@ -16,11 +16,12 @@ use serde::Deserialize;
 use serde_json::json;
 use tracing::{info, warn};
 
+use crate::crew::Member;
 use crate::server::State;
 
 const COOKIE_NAME: &str = "skipper_panel";
 /// Bigger than anything the page sends.
-const MAX_BODY: usize = 4 * 1024;
+const MAX_BODY: usize = 8 * 1024;
 /// Everything the page needs comes from here, and nothing may frame it.
 const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; \
                       img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; \
@@ -39,6 +40,12 @@ fn file(name: &str) -> Option<(&'static str, &'static [u8])> {
         "panel.css" => ("text/css", file!("panel.css")),
         "panel.js" => ("text/javascript", file!("panel.js")),
         "skipper.png" => ("image/png", file!("skipper.png")),
+        "blue.png" => ("image/png", file!("blue.png")),
+        "green.png" => ("image/png", file!("green.png")),
+        "red.png" => ("image/png", file!("red.png")),
+        "violet.png" => ("image/png", file!("violet.png")),
+        "orange.png" => ("image/png", file!("orange.png")),
+        "silver.png" => ("image/png", file!("silver.png")),
         "michroma.ttf" => ("font/ttf", file!("michroma.ttf")),
         "jost.ttf" => ("font/ttf", file!("jost.ttf")),
         "doto.ttf" => ("font/ttf", file!("doto.ttf")),
@@ -52,6 +59,7 @@ pub fn routes() -> Router<Arc<State>> {
         .route("/panel/state", get(state))
         .route("/panel/memory", get(memory))
         .route("/panel/jobs", get(jobs))
+        .route("/panel/crew", get(crew))
         .route("/panel/do", post(act))
         .route("/panel/{file}", get(asset))
         .layer(DefaultBodyLimit::max(MAX_BODY))
@@ -141,6 +149,9 @@ async fn memory(
 struct Which {
     /// The job to show in full.
     open: Option<i64>,
+    /// Only the jobs of this one.
+    #[serde(default)]
+    of: String,
 }
 
 async fn jobs(
@@ -151,8 +162,15 @@ async fn jobs(
     if !allowed(&state, &headers) {
         return closed();
     }
-    let view = state.jobs_view(which.open);
+    let view = state.jobs_view(which.open, &which.of);
     ([(CACHE_CONTROL, "no-store")], Json(view)).into_response()
+}
+
+async fn crew(Shared(state): Shared<Arc<State>>, headers: HeaderMap) -> Response {
+    if !allowed(&state, &headers) {
+        return closed();
+    }
+    ([(CACHE_CONTROL, "no-store")], Json(state.crew_view())).into_response()
 }
 
 /// What the page can ask for. Anything he understands can be `say`d.
@@ -177,6 +195,9 @@ pub enum Wish {
     DropJob(i64),
     /// Take a job off the page.
     DeleteJob(i64),
+    /// Take this one into the crew, or change them.
+    SaveMember(Member),
+    LetGo(i64),
 }
 
 async fn act(

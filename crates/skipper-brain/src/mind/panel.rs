@@ -287,7 +287,7 @@ impl Mind {
             connected: body.is_some(),
             doing,
             why,
-            busy: self.job.is_some()
+            busy: !self.at_work.is_empty()
                 || self.pondering(body.as_deref().unwrap_or(NOBODY))
                 || body
                     .as_deref()
@@ -325,7 +325,7 @@ impl Mind {
         if self.pondering(body.unwrap_or(NOBODY)) {
             return say("Thinking", "You asked him something.");
         }
-        if let Some(job) = &self.job {
+        if let Some(job) = self.own_job() {
             let why = sentence(&format!("You asked him to {}", job.title()));
             return say(&format!("Working on job {}", job.id), &why);
         }
