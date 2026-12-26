@@ -1030,7 +1030,7 @@ mod tests {
         };
         // Over his screen; the lower corner that has rusted; the one that has not.
         let (brow, old, good) = (
-            area(90..230, 100..108),
+            area(90..230, 98..104),
             area(80..94, 200..212),
             area(228..242, 200..212),
         );

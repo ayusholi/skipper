@@ -5,7 +5,7 @@ professional model, told apart by paint and badge.
 
 Status: approved and built on 2026-12-26. The pictures agreed on are `all.png`, `skipper-turning.png`, `moods.png` and
 `any-paint.png` in `../mockups/worn-and-real/`; what came of them is `built.png`. The things beside him followed the same
-day, on request: `things.png`.
+day, on request: `things.png`. Then he was made smarter and less rusty, also on request: `smarter.png`, before and after.
 
 Tried before this and turned down: four bodies with a power each, drawn with ink lines. Too much like a game.
 
@@ -15,9 +15,10 @@ Tried before this and turned down: four bodies with a power each, drawn with ink
 - Slots, seams and screws are cut into the surface, with a lit edge.
 
 ## Skipper
-- Same shape, faces, dent and grey plate. No activity, sound or line changes.
-- Faded yellow, rust that gathers underneath and along edges and runs down from the bolts, bare metal, dusty tracks,
-  a faint reflection on the screen.
+- Same shape, faces and moves. In service for years, but looked after.
+- Clean, matt yellow. Rust only in one lower corner, at the small dent, and as a few chips along the edges.
+- A dark frame round his screen, and a slim brow over it like the peak of a cap. Dark ears, wheels and antenna.
+- His mark: a captain's two cream stripes on his chest, where the crew wear their badges.
 - The face stays bright and takes no shadow.
 
 ## The crew
