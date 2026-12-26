@@ -15,7 +15,7 @@ use crate::watch::zone::REFLEX_STALE;
 use crate::window::geometry::{Rect, clamp_to_screen, figure_rect};
 use crate::window::hitbox::hitbox;
 
-use super::perform::{Moving, POLL_IDLE, moving_for, travel_at};
+use super::perform::{Moving, POLL_IDLE, Running, moving_for, travel_at};
 use super::{App, seed};
 
 /// Frame length while he runs.
@@ -179,7 +179,8 @@ impl App {
             self.menu.is_some() || self.input.is_some(),
             self.showing_question() || self.showing_sticky(),
             self.ring_after_move.is_some(),
-            self.flying(),
+            // Reaching for the hand he holds out is no fright.
+            self.flying() || self.running.as_ref().is_some_and(Running::invites),
         ) {
             return;
         }

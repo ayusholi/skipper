@@ -1662,3 +1662,83 @@ mod corner_tests;
 
 #[path = "jobs_tests.rs"]
 mod jobs_tests;
+
+#[test]
+fn what_goes_right_for_you_is_answered_with_a_move() {
+    let answers = |r: &mut Rig, wanted: &str| {
+        let done = performed(&r.secs(4));
+        assert_eq!(done, [(wanted.into(), Place::Here)]);
+        ended(r, wanted, Outcome::Done);
+    };
+    let mut r = rig(9, 0);
+    // An app he was allowed to close.
+    let asked = r.send(app_idle());
+    let id = asked.iter().find_map(|c| match c {
+        BrainCommand::AskConfirm { request_id, .. } => Some(request_id.clone()),
+        _ => None,
+    });
+    let request_id = id.expect("a question");
+    r.send(BodyEvent::ConfirmAnswer {
+        request_id: request_id.clone(),
+        yes: true,
+    });
+    r.send(BodyEvent::ActionResult {
+        request_id,
+        ok: true,
+        detail: None,
+    });
+    answers(&mut r, "thumbs_up");
+
+    // A reminder that is done with. Until it is due, his notice board has it.
+    r.typed("remind me in 5m to stretch");
+    let notice = r.mind.words_for(NOTICE_BOARD).unwrap();
+    assert!(
+        notice.contains("stretch") && notice.contains("09:05"),
+        "{notice}"
+    );
+    let due = r.pass(5);
+    let id = due.iter().find_map(|c| match c {
+        BrainCommand::Say { id: Some(id), .. } => Some(id.clone()),
+        _ => None,
+    });
+    assert!(id.is_some(), "{due:?}");
+    r.send(BodyEvent::BubbleClicked { id });
+    answers(&mut r, "clap");
+    assert_eq!(r.mind.words_for(NOTICE_BOARD), None);
+}
+
+#[test]
+fn a_break_is_suggested_with_a_sign_and_celebrated_once_they_are_back() {
+    // A routine without picks, so that nothing else is going on.
+    let mut r = routine_rig(9, ONLY_CAUSED);
+    let nudge = r.work(51);
+    let sign = ("break_reminder".to_string(), Place::NearWork);
+    assert_eq!(performed(&nudge), [sign]);
+    assert!(!lines(&nudge).is_empty(), "the words come whatever he does");
+    ended(&mut r, "break_reminder", Outcome::Skipped);
+    r.rest();
+    assert!(performed(&r.secs(5)).is_empty(), "to an empty chair");
+    r.send(BodyEvent::Back {
+        work: Work::default(),
+    });
+    let back = performed(&r.secs(4));
+    assert_eq!(back, [("celebrate_work".into(), Place::Here)]);
+}
+
+const ONLY_CAUSED: &str = r#"
+[[activity]]
+id = "break_reminder"
+category = "helpful"
+energy = 1
+place = "near_work"
+cooldown_min = 0
+weight = 0.0
+
+[[activity]]
+id = "celebrate_work"
+category = "social"
+energy = 1
+place = "here"
+cooldown_min = 0
+weight = 0.0
+"#;

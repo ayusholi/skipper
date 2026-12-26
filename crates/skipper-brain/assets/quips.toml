@@ -1219,3 +1219,34 @@ sass3 = [
     "{app} is off the map. Do I add it, or do you return?",
     "The post is here. You are in {app}. Part of the job?",
 ]
+
+# His present, once it has been opened. A ball on a spring comes out.
+[gift]
+sass0 = [
+    "It is a ball on a spring. It is yours.",
+    "For you. It only does one thing, but it does it well.",
+    "A small present. There is no occasion.",
+    "That is all of it. I hope you like springs.",
+    "I made it from spare parts. You can keep it.",
+]
+sass1 = [
+    "One ball, one spring. Handmade.",
+    "For you. The assembly is already done.",
+    "No occasion. I had a spring left over.",
+    "It does that every time. I checked.",
+    "Yours to keep. The box as well.",
+]
+sass2 = [
+    "One ball, one spring. Call it morale supplies.",
+    "Issued to you. No signature needed.",
+    "It went off as planned. You may keep it.",
+    "I had a spare spring and a quiet hour.",
+    "Inspected twice. It is only a spring.",
+]
+sass3 = [
+    "Morale package delivered. Contents: one spring.",
+    "You opened an unmarked box without checking it. Noted.",
+    "Recognition for service. It bounces.",
+    "One ball, one spring. That was the whole budget.",
+    "Inspected, sealed and sprung. It is yours now.",
+]

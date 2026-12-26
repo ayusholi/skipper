@@ -18,6 +18,9 @@ use crate::window::geometry::{Rect, figure_rect, place_badges};
 use super::{App, robot_area, side_toward};
 
 const FRAME: Duration = Duration::from_millis(16);
+/// From his figure to beyond a hand held out, logical px: his window's margin, and as much as a
+/// bubble reaches in over what it sits beside.
+const ARM: f32 = 32.0;
 
 pub(super) struct Badge {
     kind: IconKind,
@@ -147,11 +150,14 @@ impl App {
         wake
     }
 
-    /// The robot, widened to take in the badges, so the bubble doesn't cover them.
+    /// The robot, widened to take in the badges and an arm he holds out, so the bubble
+    /// doesn't cover them.
     pub(super) fn bubble_anchor(&self) -> Option<Rect> {
         let robot = self.robot.as_ref()?;
         let scale = robot.overlay.window.scale_factor() as f32;
         let robot = figure_rect(robot.overlay.rect(), scale);
+        let out = self.running.as_ref().map(|run| run.hands().0);
+        let robot = with_arms(robot, out.unwrap_or_default().map(|a| a.is_some()), scale);
         let shown = self.badges.iter().filter(|b| b.overlay.is_some());
         Some(shown.fold(robot, |all, b| {
             let width = b.overlay.as_ref().map_or(0, |o| o.rect().w);
@@ -220,5 +226,30 @@ impl App {
             } => self.clear_icon(kind),
             _ => {}
         }
+    }
+}
+
+/// `robot` with room for the arms that are out, left and right, and what they hold.
+fn with_arms(robot: Rect, out: [bool; 2], scale: f32) -> Rect {
+    let [left, right] = out.map(|out| if out { (ARM * scale).round() as i32 } else { 0 });
+    Rect::new(robot.x - left, robot.y, robot.w + left + right, robot.h)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bubble_starts_beyond_the_arm_he_holds_out() {
+        let area = Rect::new(0, 0, 1920, 1080);
+        let robot = Rect::new(1764, 924, 120, 120);
+        let bubble = |out| {
+            let anchor = with_arms(robot, out, 1.0);
+            let at = crate::window::geometry::place_bubble(anchor, (220, 100), area, None);
+            at.x + 220
+        };
+        // His window, and so whatever he holds, ends 20 px left of his figure.
+        assert!(bubble([true, false]) <= robot.x - 20);
+        assert!(bubble([false, false]) > robot.x);
     }
 }

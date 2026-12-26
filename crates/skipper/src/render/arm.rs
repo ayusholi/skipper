@@ -18,6 +18,8 @@ pub(crate) const PORT_LEFT: (f32, f32) = (28.0, 96.0);
 const WIDTH: f32 = 120.0;
 const UPPER: f32 = 16.0;
 const FOREARM: f32 = 14.0;
+/// A hand swung in under him goes along the floor, not through it.
+const LOWEST: f32 = 113.0;
 
 /// Which arm: the one on the screen-left or screen-right of him.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -328,7 +330,7 @@ fn joints(p: &ArmPose) -> [(f32, f32); 3] {
     let (u, f) = (step(p.shoulder, UPPER), step(p.shoulder + p.elbow, FOREARM));
     let port = PORT_LEFT;
     let elbow = (port.0 + u.0, port.1 + u.1);
-    let hand = (elbow.0 + f.0, elbow.1 + f.1);
+    let hand = (elbow.0 + f.0, (elbow.1 + f.1).min(LOWEST));
     let flip = |(x, y): (f32, f32)| match p.side {
         Side::Left => (x, y),
         Side::Right => (WIDTH - x, y),

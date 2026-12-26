@@ -8,19 +8,27 @@ use winit::event_loop::ActiveEventLoop;
 use crate::act::place::{Route, Stage, resolve, route};
 use crate::act::player::{Player, Travel};
 use crate::act::reflex::presence_edge;
-use crate::act::script::{Effect, Gait, Speed};
+use crate::act::script::{Effect, Gait, Speed, Way};
+use crate::config::local_now;
 use crate::render::animation::{Body, Expression, Facing};
+use crate::render::arm::{ArmPose, Side};
+use crate::render::gear::{HELD_MOST, Placed, Spot, Thing, mirror};
 use crate::sound::Cue;
 use crate::watch::apps::pretty_name;
 use crate::watch::shell;
+use crate::watch::system;
 use crate::watch::zone::{self, NUDGE_STALE};
 use crate::window::flight::{Flight, LEG, Phase};
-use crate::window::geometry::{Rect, clamp_nudge, clamp_to_screen, figure_rect, outward_dx};
+use crate::window::geometry::{
+    Rect, area_for, clamp_nudge, clamp_to_screen, figure_rect, outward_dx,
+};
 
-use super::{App, robot_area, seed, weight};
+use super::{App, robot_area, seed, weight, yard};
 
 /// Frame length while performing (about 30 fps).
 const STEP: Duration = Duration::from_millis(33);
+/// How many more spots to try for one with room for his things.
+const ROOM_TRIES: u32 = 12;
 /// The user counts as at work if there was input this recently.
 const ACTIVE: Duration = Duration::from_secs(120);
 /// The pointer isn't followed once the user has been away this long.
@@ -61,10 +69,22 @@ pub(super) struct Running {
     evading: bool,
     /// The zone covers him and no edge is free: moves complete in place, no more zone trips.
     stuck: bool,
-    /// He goes home, work zone or not: the user just did what this answers.
+    /// He goes, work zone or not: the user just did what this answers.
     crosses: bool,
-    /// Said when the first face or arm step fires.
+    /// Said when the first face or arm step fires, or when the script says so.
     line: Option<String>,
+    says: bool,
+    /// He holds something out to be clicked.
+    invites: bool,
+    /// Which way is ahead: where there's room for his things.
+    ahead: Facing,
+    /// The script is for the hand ahead, and ahead is left: all of it goes the other way round.
+    mirrored: bool,
+    arms: [Option<ArmPose>; 2],
+    gear: Vec<Placed>,
+    /// What his sign and his battery show.
+    notice: u16,
+    battery: u16,
 }
 
 /// How the window is being moved.
@@ -85,6 +105,49 @@ impl Running {
     /// Whether the travel under way is a flight.
     pub(super) fn flies(&self) -> bool {
         matches!(self.travel, Some(Moving::Fly(..)))
+    }
+
+    /// He was clicked. True if that is what he was waiting for.
+    pub(super) fn click(&mut self) -> bool {
+        self.player.click()
+    }
+
+    pub(super) fn invites(&self) -> bool {
+        self.invites
+    }
+
+    /// His arms where the script keeps them out, and what he holds.
+    pub(super) fn hands(&self) -> ([Option<ArmPose>; 2], [Option<Placed>; HELD_MOST]) {
+        let mut held = self.gear.iter().filter(|p| p.at != Spot::Yard).copied();
+        (self.arms, std::array::from_fn(|_| held.next()))
+    }
+
+    pub(super) fn beside(&self) -> impl Iterator<Item = Placed> {
+        yard::beside(&self.gear)
+    }
+
+    pub(super) fn ahead(&self) -> Facing {
+        self.ahead
+    }
+
+    /// Take up where his arms and things are now, the way round he does it, with what's true
+    /// on whatever shows something.
+    fn take(&mut self, arms: [Option<ArmPose>; 2], gear: Vec<Placed>) {
+        let time = local_now();
+        let time = u16::from(time.hour) * 60 + u16::from(time.minute);
+        self.arms = arms;
+        self.gear = gear;
+        for p in &mut self.gear {
+            p.mark = match p.thing {
+                Thing::Clock => time,
+                Thing::Battery => self.battery,
+                Thing::Sign if p.mark == 0 => self.notice,
+                _ => p.mark,
+            };
+        }
+        if self.mirrored {
+            mirror(&mut self.arms, &mut self.gear);
+        }
     }
 }
 
@@ -325,6 +388,12 @@ fn facing_for(gait: Gait, dir: i32, now: Facing) -> Facing {
     }
 }
 
+/// Asked for, he may go over the window being worked in: to his corner, or because someone
+/// wants to see it. Beside the work is the one place that needs to know where the work is.
+fn crosses_work(place: Place) -> bool {
+    place != Place::NearWork
+}
+
 /// The other way round.
 fn flipped(f: Facing) -> Facing {
     match f {
@@ -497,8 +566,8 @@ impl App {
 
     /// When nothing of his own is running and the work window lands on him, back out to a
     /// free edge. Once per change of zone, and looked at again each frame so a zone that
-    /// came while he was busy is dealt with when he is free. With no edge free he stays and
-    /// says so once.
+    /// came while he was busy is dealt with when he is free. With no edge free he goes to his
+    /// own spot, where the user is used to him.
     pub(super) fn keep_clear_when_idle(&mut self, now: Instant) {
         let busy = self.running.is_some()
             || self.reflex_move.is_some()
@@ -533,7 +602,12 @@ impl App {
                     false,
                 );
             }
-            IdleStep::NoEdge => log!("the work zone covers him and no edge is free: staying put"),
+            IdleStep::NoEdge => {
+                log!("the work zone covers him and no edge is free: to his own spot");
+                let home = self.home();
+                let then = (Expression::Idle, Duration::ZERO);
+                self.run_to(now, home, Speed::Run, then, false);
+            }
             IdleStep::Wait | IdleStep::Settled => {}
         }
     }
@@ -600,6 +674,15 @@ impl App {
         };
         let quiet_ok = script.quiet_ok;
         let travels = script.goes_to_place();
+        let (has_yard, handed, says) = (script.has_yard(), script.handed(), script.says());
+        let invites = script.invites();
+        let battery = match script.uses(Thing::Battery) {
+            true => system::read_snapshot(std::path::Path::new("/sys/class")).battery,
+            false => Some(0),
+        };
+        let Some(battery) = battery else {
+            return skip(self, "no battery here");
+        };
         if let Some(why) = perform_skipped(
             self.hidden,
             self.silenced() && !quiet_ok && !asked,
@@ -631,19 +714,49 @@ impl App {
             at: robot.at,
             size,
         };
-        let crosses = asked && place == Place::Home;
-        let target = if crosses {
-            Some(home)
-        } else {
-            resolve(
-                place,
-                &stage,
-                &mut fastrand::Rng::with_seed(seed() ^ 0x9e37_79b9_7f4a_7c15),
-            )
+        let crosses = asked && (crosses_work(place) || has_yard);
+        let stage = Stage {
+            zone: stage.zone.filter(|_| !crosses),
+            ..stage
         };
+        let mut rng = fastrand::Rng::with_seed(seed() ^ 0x9e37_79b9_7f4a_7c15);
+        let mut pick = || match crosses && place == Place::Home {
+            true => Some(home),
+            false => resolve(place, &stage, &mut rng),
+        };
+        let mut target = pick();
         if let Some(why) = nowhere_to_go(travels, target) {
             return skip(self, &format!("{why} ({place:?})"));
         }
+        let scale = robot.overlay.window.scale_factor() as f32;
+        let monitors = x11.monitors();
+        let taken: Vec<Rect> = stage.zone.into_iter().chain(self.corner.rect()).collect();
+        let way = |target: Option<(i32, i32)>| {
+            let spot = target.filter(|_| travels).unwrap_or(robot.at);
+            let area = area_for(&areas, &monitors, stage.rect_at(spot));
+            match has_yard {
+                true => yard::room_ahead(spot, area, &taken, scale),
+                false if spot.0 + size.0 / 2 < area.x + area.w / 2 => Some(Facing::Right),
+                false => Some(Facing::Left),
+            }
+        };
+        // Another spot may have the room this one hasn't.
+        let mut ahead = way(target);
+        for _ in 0..ROOM_TRIES {
+            if ahead.is_none() {
+                target = pick();
+                ahead = way(target);
+            }
+        }
+        let Some(ahead) = ahead else {
+            return skip(self, "no room for his things");
+        };
+        // The words that come with a sign are the next reminder.
+        let notice = match (&line, self.mail) {
+            (Some(_), _) => 2,
+            (None, true) => 1,
+            (None, false) => 0,
+        };
         let player = Player::new(script, now, seed());
         log!("performing {id} ({place:?})");
         self.running = Some(Running {
@@ -662,6 +775,7 @@ impl App {
                     .find(|a| a.contains_point((t.0 + size.0 / 2, t.1 + size.1 / 2)))
                     .or(areas.first())
                     .map_or(Facing::Right, |a| edge_facing(t.0, size.0, *a)),
+                _ if handed => ahead,
                 _ if robot.inward < 0.0 => Facing::Left,
                 _ => Facing::Right,
             },
@@ -671,6 +785,14 @@ impl App {
             stuck: false,
             crosses,
             line,
+            says,
+            invites,
+            ahead,
+            mirrored: handed && ahead == Facing::Left,
+            arms: [None; 2],
+            gear: Vec::new(),
+            notice,
+            battery: battery.into(),
         });
         if let Some(robot) = self.robot.as_mut() {
             robot.next_frame = now;
@@ -731,10 +853,16 @@ impl App {
             self.keep_out_of_zone(&mut run, now);
         }
         let beat = run.player.step(now, std::mem::take(&mut run.arrived));
+        run.take(beat.arms, beat.gear);
 
         if let Some(robot) = self.robot.as_mut() {
             robot.animator.set_activity_face(beat.face);
             for &(side, m) in &beat.gestures {
+                let side = match (run.mirrored, side) {
+                    (false, side) => side,
+                    (true, Side::Left) => Side::Right,
+                    (true, Side::Right) => Side::Left,
+                };
                 robot.animator.gesture(now, m, side);
             }
             for &effect in &beat.effects {
@@ -750,7 +878,9 @@ impl App {
         for &sound in &beat.sounds {
             self.beep(Cue::Own(sound));
         }
-        if (beat.face.is_some() || !beat.gestures.is_empty())
+        let reaches = run.arms.iter().any(Option::is_some);
+        let shows = beat.face.is_some() || !beat.gestures.is_empty() || reaches;
+        if (beat.say || shows && !run.says)
             && let Some(line) = run.line.take()
         {
             self.say(event_loop, &line, true);
@@ -760,8 +890,16 @@ impl App {
         match beat.travel {
             // Nowhere to go: the move is over before it starts.
             Some(Travel::ToPlace { .. } | Travel::By { .. }) if run.stuck => run.arrived = true,
-            Some(Travel::ToPlace { speed, gait }) if !(run.travel.is_some() && run.to_place) => {
-                match run.target {
+            Some(Travel::ToPlace { to, speed, gait })
+                if !(run.travel.is_some() && run.to_place) =>
+            {
+                let spot = match to {
+                    // One stop of several that can't be had is left out.
+                    Some(place) => self.spot_for(place, run.crosses).or(Some(self.at())),
+                    None => run.target,
+                };
+                run.target = spot;
+                match spot {
                     Some(target) => self.begin_travel(
                         &mut run,
                         now,
@@ -787,6 +925,8 @@ impl App {
                     let area = [robot_area(x11, robot)];
                     let dx = if offscreen {
                         outward_dx(dx, robot.at, size, &area)
+                    } else if run.mirrored {
+                        -dx
                     } else {
                         dx
                     };
@@ -814,9 +954,16 @@ impl App {
             return None;
         }
 
-        if beat.turn {
-            run.facing = flipped(run.facing);
-            run.turned = true;
+        match beat.turn {
+            Some(Way::Round) => {
+                run.facing = flipped(run.facing);
+                run.turned = true;
+            }
+            Some(Way::Ahead) => {
+                run.facing = run.ahead;
+                run.turned = false;
+            }
+            None => {}
         }
         self.advance_moving(&mut run, now);
         run.facing = if run.travel.is_some() {
@@ -894,6 +1041,25 @@ impl App {
         }
     }
 
+    fn at(&self) -> (i32, i32) {
+        self.robot.as_ref().map_or((0, 0), |r| r.at)
+    }
+
+    /// Where `place` is now, for a script that goes to more than one.
+    fn spot_for(&self, place: Place, crosses: bool) -> Option<(i32, i32)> {
+        let (x11, robot) = (self.x11.as_ref()?, self.robot.as_ref()?);
+        let window = robot.rect();
+        let stage = Stage {
+            areas: &x11.work_areas(),
+            zone: self.work_zone().filter(|_| !crosses),
+            pointer: self.pointer.fresh(Instant::now(), NUDGE_STALE),
+            home: self.home()?,
+            at: robot.at,
+            size: (window.w, window.h),
+        };
+        resolve(place, &stage, &mut fastrand::Rng::with_seed(seed()))
+    }
+
     /// Move the window along the current travel.
     fn advance_moving(&mut self, run: &mut Running, now: Instant) {
         let Some(moving) = &run.travel else {
@@ -958,6 +1124,14 @@ mod tests {
         assert_eq!(zone_response(false, Some((1, 1))), ZoneResponse::Nothing);
         assert_eq!(zone_response(true, Some((1, 1))), ZoneResponse::Fly((1, 1)));
         assert_eq!(zone_response(true, None), ZoneResponse::Stay);
+    }
+
+    #[test]
+    fn asked_for_he_crosses_the_work_but_beside_it_he_must_know_where_it_is() {
+        for place in [Place::Home, Place::Edge, Place::Bottom, Place::Anywhere] {
+            assert!(crosses_work(place), "{place:?}");
+        }
+        assert!(!crosses_work(Place::NearWork));
     }
 
     #[test]

@@ -18,6 +18,8 @@ cargo run --release -p skipper -- --demo-sounds
 # or, to run one activity 3 s after he wakes (id, then an optional place; default `here`):
 SKIPPER_PERFORM=look_around cargo run --release -p skipper
 SKIPPER_PERFORM=look_around:bottom cargo run --release -p skipper
+# or, to draw one activity as a film strip, without a robot (SKIPPER_SEED picks another ending):
+SKIPPER_SCENE=football SKIPPER_PREVIEW=/tmp/football.png cargo test -p skipper scene_sheet -- --ignored
 ```
 
 The places are `here`, `anywhere`, `edge`, `corner`, `home`, `near_pointer`, `near_work` and

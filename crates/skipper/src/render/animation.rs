@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use skipper_protocol::Mood;
 
 use super::arm::{self, ArmPose, Move, Side};
+use super::gear::{HELD_MOST, Placed};
 
 /// Everything the renderer needs to know about how Skipper looks right now.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -43,6 +44,8 @@ pub struct Pose {
     pub turn: Turn,
     /// The cube in his hands: true for a main task's.
     pub carry: Option<bool>,
+    /// What he holds.
+    pub gear: [Option<Placed>; HELD_MOST],
     /// Sitting at his desk.
     pub desk: bool,
     /// The sun is down: his lamp is lit.
@@ -89,12 +92,22 @@ pub struct Body {
     pub lean: f32,
     /// Logical px up, added to bob.
     pub hop: f32,
-    /// 0..=1 phase of a fake turn: x scale = cos(pi s), so it is mirrored past 0.5.
+    /// Whole turns on the spot, + toward the right of the screen: 2.5 is two and a half.
     pub spin: f32,
+    /// Whole somersaults backward about his middle.
+    pub flip: f32,
     /// 0..=1: rotate up to 90 degrees onto his side about the tread's left end.
     pub lie: f32,
     /// Logical px sideways, the whole figure, clamped to +-6.
     pub jolt: f32,
+    /// How far the loose cable at his back hangs out, 0..=1.
+    pub cable: f32,
+    /// Degrees the head is turned, + ahead of him.
+    pub head_turn: f32,
+    /// Degrees the head is bent, + down.
+    pub nod: f32,
+    /// 0..=1: off the ground, so he throws no shadow there.
+    pub aloft: f32,
     /// Multiplier on tread scroll, may be negative.
     pub tread_speed: f32,
 }
@@ -107,22 +120,33 @@ impl Body {
         lean: 0.0,
         hop: 0.0,
         spin: 0.0,
+        flip: 0.0,
         lie: 0.0,
         jolt: 0.0,
+        cable: 0.0,
+        head_turn: 0.0,
+        nod: 0.0,
+        aloft: 0.0,
         tread_speed: 1.0,
     };
 
     /// Clamped to range and snapped to what the renderer draws: whole degrees for
-    /// tilt and lean, 5% steps for crouch, lie and spin. `hop` and `tread_speed`
+    /// tilt and lean, 5% steps for the rest. `hop` and `tread_speed`
     /// pass through (they are folded into bob and tread elsewhere).
     pub fn snapped(self) -> Body {
         let pct = |v: f32| (v.clamp(0.0, 1.0) * 20.0).round() / 20.0;
+        let round = |v: f32| pct(v.rem_euclid(1.0)) % 1.0;
         Body {
             head_tilt: self.head_tilt.clamp(-30.0, 30.0).round(),
             crouch: pct(self.crouch),
             lean: self.lean.clamp(-25.0, 25.0).round(),
-            spin: pct(self.spin),
+            spin: round(self.spin),
+            flip: round(self.flip),
             lie: pct(self.lie),
+            cable: pct(self.cable),
+            head_turn: self.head_turn.clamp(-70.0, 70.0).round(),
+            nod: self.nod.clamp(-20.0, 20.0).round(),
+            aloft: pct(self.aloft),
             jolt: self.jolt.clamp(-6.0, 6.0).round(),
             ..self
         }
@@ -176,10 +200,16 @@ pub enum Expression {
     Embarrassed,
     /// Wide round eyes under raised brows, round "o" mouth.
     Surprised,
+    /// Eyes going round, wobbly mouth.
+    Dizzy,
+    /// Crosses for eyes, flat mouth, antenna drooping and dark: out cold.
+    Out,
     /// Something is playing: bars bouncing in a set loop.
     Music,
     /// A focus session: level eyes over the minutes left.
     Focus,
+    /// Two hearts for eyes, with the heart gesture.
+    Heart,
 }
 
 impl Expression {
@@ -218,15 +248,18 @@ impl Expression {
             "laughing" => Expression::Laughing,
             "embarrassed" => Expression::Embarrassed,
             "surprised" => Expression::Surprised,
+            "dizzy" => Expression::Dizzy,
+            "out" => Expression::Out,
             "music" => Expression::Music,
             "focus" => Expression::Focus,
+            "heart" => Expression::Heart,
             _ => return None,
         })
     }
 
     /// Every expression (used by tests and the contact sheet).
     #[cfg(test)]
-    pub const ALL: [Expression; 23] = [
+    pub const ALL: [Expression; 26] = [
         Expression::Idle,
         Expression::Alert,
         Expression::Pleased,
@@ -248,8 +281,11 @@ impl Expression {
         Expression::Laughing,
         Expression::Embarrassed,
         Expression::Surprised,
+        Expression::Dizzy,
+        Expression::Out,
         Expression::Music,
         Expression::Focus,
+        Expression::Heart,
     ];
 }
 
@@ -273,6 +309,7 @@ impl Pose {
             body: Body::NEUTRAL,
             turn: Turn::default(),
             carry: None,
+            gear: [None; HELD_MOST],
             desk: false,
             dark: false,
             charge: 0,
@@ -528,6 +565,10 @@ impl Animator {
             // Tears loop for as long as the face is shown, however it got here.
             let since = now.saturating_duration_since(self.changed);
             frame = (since.as_millis() / FRAME_STEP.as_millis() % (MAX_FRAME as u128 + 1)) as u8;
+        }
+        if expression == Expression::Dizzy {
+            let since = now.saturating_duration_since(self.changed);
+            frame = (since.as_millis() / FRAME_STEP.as_millis() % 4) as u8;
         }
         let mut charge = 0;
         if expression == Expression::Sleeping

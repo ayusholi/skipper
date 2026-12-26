@@ -55,6 +55,7 @@ mod tray_menu;
 mod usage;
 mod wake;
 mod weight;
+pub(crate) mod yard;
 
 use app_closer::{Closing, Trip};
 use badges::Badge;
@@ -264,6 +265,8 @@ pub struct App {
     badges: Vec<Badge>,
     /// Cubes, plant and crate beside his home.
     corner: corner::Corner,
+    /// What stands or flies beside him while he is at something.
+    yard: yard::Yard,
     /// When this run began.
     started: Instant,
     /// The brain has been told he's awake (or he has spoken for himself).
@@ -353,6 +356,7 @@ impl App {
             brain: Brain::new(link),
             badges: Vec::new(),
             corner: corner::Corner::default(),
+            yard: yard::Yard::default(),
             started: Instant::now(),
             said_awake: false,
             front_app: None,
@@ -437,6 +441,9 @@ impl App {
                     // single one is acted on once a second can't be coming.
                     if self.input.is_some() {
                         self.close_input(true);
+                    } else if self.running.as_mut().is_some_and(perform::Running::click) {
+                        // It was what he held his hand out for.
+                        self.next_step = Instant::now();
                     } else if self.clicks.click(Instant::now()) {
                         self.open_input(event_loop, crate::render::input::HINT);
                     }
@@ -505,9 +512,11 @@ impl App {
     fn on_robot_moved(&mut self, p: PhysicalPosition<i32>) {
         if let Some(robot) = self.robot.as_mut() {
             let s = robot.overlay.window.scale_factor();
+            // On his side he goes up and down a wall, on his tracks.
+            let on_wall = robot.pose.body.lie > 0.9 && robot.pose.body.aloft > 0.0;
             robot
                 .weight
-                .on_moved(((p.x as f64 / s) as f32, (p.y as f64 / s) as f32));
+                .on_moved(((p.x as f64 / s) as f32, (p.y as f64 / s) as f32), on_wall);
         }
         self.follow_input();
         self.follow_robot();
@@ -777,8 +786,7 @@ impl App {
         }
         let audible = sound::audible(self.config.sound_enabled, self.silenced(), self.hidden);
         let anchor = self.bubble_anchor();
-        let zone = self.work_zone();
-        let corner = self.corner.rect();
+        let (zone, corner) = self.not_over();
         let (Some(x11), Some(robot), Some(text), Some(anchor)) =
             (&self.x11, &mut self.robot, &self.text, anchor)
         else {
@@ -895,11 +903,19 @@ impl App {
         }
     }
 
+    /// What a bubble stays beside if it can, and what it goes above: the work and his corner,
+    /// or the things he is busy with.
+    fn not_over(&self) -> (Option<Rect>, Option<Rect>) {
+        match self.yard.things(self.scale()) {
+            Some(things) => (Some(things), Some(things)),
+            None => (self.work_zone(), self.corner.rect()),
+        }
+    }
+
     /// Keep the bubble next to the robot while it's dragged.
     fn follow_robot(&mut self) {
         let anchor = self.bubble_anchor();
-        let zone = self.work_zone();
-        let corner = self.corner.rect();
+        let (zone, corner) = self.not_over();
         let (Some(x11), Some(robot), Some(bubble), Some(text), Some(anchor)) =
             (&self.x11, &self.robot, &mut self.bubble, &self.text, anchor)
         else {
@@ -1073,6 +1089,12 @@ impl ApplicationHandler<UserEvent> for App {
             }
             return;
         }
+        if self.yard.is(id) {
+            if event == WindowEvent::RedrawRequested {
+                self.paint_yard();
+            }
+            return;
+        }
         if self.input.as_ref().is_some_and(|i| id_of(&i.overlay) == id) {
             return self.input_event(event_loop, event);
         }
@@ -1133,6 +1155,7 @@ impl ApplicationHandler<UserEvent> for App {
             self.release_after_move(event_loop);
         }
         let act_wake = early.or_else(|| self.advance_activity(event_loop, now));
+        self.sync_yard(event_loop);
         self.keep_clear_when_idle(now);
         let fallback_wake = self.check_fallback(now);
         let closing_wake = self.check_closing(event_loop, now);
@@ -1201,6 +1224,8 @@ impl ApplicationHandler<UserEvent> for App {
             .map(|r| r.body)
             .or_else(|| self.reflex_move.as_ref().map(|m| m.body()));
         let (desk, carry) = (self.at_desk(), self.corner.cube());
+        let held = self.running.as_ref().map(perform::Running::hands);
+        let (reach, gear) = held.unwrap_or_default();
         // At his desk he looks at his work, and up while something is being said.
         let speaking = self.bubble.is_some();
         let facing = self.facing(now);
@@ -1240,10 +1265,11 @@ impl ApplicationHandler<UserEvent> for App {
                 arms: if carry.is_some() {
                     arm::carrying()
                 } else {
-                    base.arms
+                    [0, 1].map(|i| reach[i].or(base.arms[i]))
                 },
                 look,
                 carry,
+                gear,
                 desk,
                 dark: sun::is_down(),
                 ..base

@@ -23,13 +23,13 @@ const ABOVE: f32 = 6.0;
 /// None of it is polished.
 const GLOSS: f32 = 0.22;
 
-const WOOD: [Color; 2] = [rgb(0xb9, 0x90, 0x60), rgb(0x73, 0x50, 0x2f)];
-const OLD_WOOD: Color = rgb(0x86, 0x62, 0x3e);
-const PAPER: Color = rgb(0xef, 0xe8, 0xd2);
-const CORAL: [Color; 2] = [rgb(0xe8, 0x86, 0x66), rgb(0xa8, 0x3c, 0x2a)];
+pub(super) const WOOD: [Color; 2] = [rgb(0xb9, 0x90, 0x60), rgb(0x73, 0x50, 0x2f)];
+pub(super) const OLD_WOOD: Color = rgb(0x86, 0x62, 0x3e);
+pub(super) const PAPER: Color = rgb(0xef, 0xe8, 0xd2);
+pub(super) const CORAL: [Color; 2] = [rgb(0xe8, 0x86, 0x66), rgb(0xa8, 0x3c, 0x2a)];
 const LEAF: [Color; 2] = [rgb(0x78, 0xa8, 0x4c), rgb(0x3a, 0x66, 0x2c)];
 const STEM: Color = rgb(0x5c, 0x78, 0x38);
-const TEAL: Color = rgb(0x2c, 0x92, 0x80);
+pub(super) const TEAL: Color = rgb(0x2c, 0x92, 0x80);
 
 /// Wood is painted long along x, eight planks, one to every `ROW` of y.
 const ROW: f32 = 8.0;
@@ -37,7 +37,7 @@ const ROW: f32 = 8.0;
 const POT: P2 = (11.0, 14.0);
 
 /// Turned by `yaw` on the spot, and seen from a little above.
-fn stood(yaw: f32) -> impl Fn(V3) -> V3 {
+pub(super) fn stood(yaw: f32) -> impl Fn(V3) -> V3 {
     move |[x, y, z]| {
         let (z, x) = turned((z, x), yaw);
         let (y, z) = turned((y, z), -ABOVE);
@@ -147,8 +147,8 @@ impl Scene {
         }
     }
 
-    /// `size`: 0, a seed, to 4, in flower.
-    pub fn plant(&mut self, size: usize, foot: P2) {
+    /// `size`: 0, a seed, to 4, in flower. `dry`: how far its leaves hang, 0 to 1.
+    pub fn plant(&mut self, size: usize, dry: f32, foot: P2) {
         self.stand(foot, 16.0);
         let (r, tall) = POT;
         let round = TAU * r;
@@ -211,7 +211,11 @@ impl Scene {
         // The stem leans out to one side and back.
         let stem = |y: f32| {
             let t = (y - from) / (top - from);
-            [bend * (t * PI).sin(), y, 0.0]
+            [
+                bend * (t * PI).sin() + 9.0 * dry * t * t,
+                y * (1.0 - 0.12 * dry * t),
+                0.0,
+            ]
         };
         let mut points: Vec<V3> = (0..=6)
             .map(|i| stem(from + (top - from) * i as f32 / 6.0))
@@ -226,7 +230,7 @@ impl Scene {
             let joint = stem(y);
             self.put(&halves, |[x, y, z]| {
                 let (y, z) = turned((y, z), 34.0);
-                let (x, y) = turned((x + 1.5, y), -rise);
+                let (x, y) = turned((x + 1.5, y), 75.0 * dry - rise);
                 let (z, x) = turned((z, x), toward);
                 let g = grown.abs();
                 over([joint[0] + x * grown, joint[1] + y * g, joint[2] + z * g])
@@ -309,8 +313,8 @@ impl Scene {
         }
     }
 
-    /// `week`: minutes of focus by day.
-    pub fn easel(&mut self, week: &[u32], foot: P2) {
+    /// `art`: what is on the canvas, 58 by 43 round its middle.
+    pub fn easel(&mut self, art: impl Fn(&mut Pixmap, Transform), foot: P2) {
         self.stand(foot, 22.0);
         let (over, old, wood) = (stood(5.0), flat(OLD_WOOD), self.wood(40.0));
         for leg in [
@@ -323,9 +327,7 @@ impl Scene {
         }
         let ledge = plank((40.0, 2.6), 5.0, 2, wood);
         self.put(&solid::moved(ledge, |p| p, [0.0, -21.2, 7.0]), &over);
-        let art = self.paint([-29.0, -21.5, 29.0, 21.5], |pm, ts| {
-            paint_week(pm, week, ts)
-        });
+        let art = self.paint([-29.0, -21.5, 29.0, 21.5], art);
         let o = round_box(-28.5, -21.0, 57.0, 42.0, 0.6, 2);
         let linen = flat(rgb(0xc8, 0xbc, 0x9e));
         let canvas = Slab {
@@ -421,7 +423,7 @@ pub fn desk(pm: &mut Pixmap, scale: f32) {
 }
 
 /// A plank `(w, h)` across and `thick`, round the origin, its grain along the longer side.
-fn plank((w, h): P2, thick: f32, row: usize, wood: Mat) -> Vec<Mesh> {
+pub(super) fn plank((w, h): P2, thick: f32, row: usize, wood: Mat) -> Vec<Mesh> {
     let o = round_box(-w / 2.0, -h / 2.0, w, h, 0.5, 2);
     let half = thick / 2.0;
     let mut all = Slab::new(&o, (0.0, 0.0), (half, -half), 0.4, wood).build();
@@ -464,7 +466,7 @@ fn leaf(green: Mat) -> Vec<Mesh> {
 }
 
 /// Goes over every px of `pm` with what it shows and where it is.
-fn each(pm: &mut Pixmap, ts: Transform, f: impl Fn(Color, f32, f32) -> Color) {
+pub(super) fn each(pm: &mut Pixmap, ts: Transform, f: impl Fn(Color, f32, f32) -> Color) {
     let wide = pm.width() as usize;
     for (i, px) in pm.pixels_mut().iter_mut().enumerate() {
         let x = ((i % wide) as f32 + 0.5 - ts.tx) / ts.sx;
@@ -476,7 +478,7 @@ fn each(pm: &mut Pixmap, ts: Transform, f: impl Fn(Color, f32, f32) -> Color) {
 }
 
 /// Eight planks above each other: grain, dirt, dark ends, and nails.
-fn paint_wood(pm: &mut Pixmap, ts: Transform) {
+pub(super) fn paint_wood(pm: &mut Pixmap, ts: Transform) {
     pm.fill(WOOD[0]);
     each(pm, ts, |c, x, y| {
         let row = (y / ROW) as u32;
@@ -575,8 +577,9 @@ fn paint_card(pm: &mut Pixmap, ts: Transform) {
     stroke(pm, &rrect(-4.3, -5.3, 8.6, 10.6, 0.6), edge, 0.6, ts);
 }
 
-/// The week in paint: a column for each day, brushed on, and the sun.
-fn paint_week(pm: &mut Pixmap, week: &[u32], ts: Transform) {
+/// The week in paint: a column for each day, brushed on, and the sun. `week`: minutes of
+/// focus by day.
+pub(super) fn paint_week(pm: &mut Pixmap, week: &[u32], ts: Transform) {
     pm.fill(PAPER);
     let sun = rgb(0xe0, 0xa4, 0x38);
     for i in 0..9 {

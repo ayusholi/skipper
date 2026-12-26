@@ -3,6 +3,15 @@
 # Degrees for head_tilt and lean, 0..1 for crouch and lie, logical px for hop.
 # Arm moves do not wait: follow them with a `wait` for their length
 # (tap 400, wipe 900, scratch 1100, thump 500, stretch 900, rub 1000).
+# `along = true` on a `body`, `face`, `nudge`, `reach` or `prop` goes straight on to the next step
+# meanwhile; such a face stays on until the next one. A second `body` takes over from one still
+# under way. `spin` and `flip` count whole turns, from nought each time.
+# `reach` holds an arm out until `let_go` (shoulder 0 is down, 90 straight out). `prop` puts a
+# thing (`Thing` in render/gear.rs) in a hand, at his `chest` or on the `yard` beside him, and
+# moves it if it is there already; `arc` throws it. What isn't given stays as it was. `n` tells
+# two of a kind apart. A script with things on the yard, or `room = true`, only runs where there
+# is a clear stretch ahead of him. The words that come with an activity are said at its first
+# face or arm, or at `say` if there is one. `focus` is the face of a focus session, not for here.
 
 [random_walk]
 steps = [
@@ -220,7 +229,7 @@ steps = [
 # Shakes on the spot with a wide grin.
 [laugh]
 steps = [
-    { do = "face", expression = "laughing", ms = 300 },
+    { do = "face", expression = "laughing", along = true },
     { do = "repeat", times = 6, steps = [
         { do = "body", ms = 120, lean = 4.0 },
         { do = "body", ms = 120, lean = -4.0 },
@@ -415,4 +424,1780 @@ steps = [
     { do = "body", ms = 200, head_tilt = 10.0 },
     { do = "face", expression = "pleased", ms = 1400 },
     { do = "body", ms = 200, head_tilt = 0.0 },
+]
+
+# The funny ones. Something causes each of them too, even if it's only a bolt.
+
+# A bolt drops off him, he skids on it, goes over and gets up as if nothing had happened.
+[slip]
+steps = [
+    { do = "effect", name = "bolt" },
+    { do = "sound", cue = "blip" },
+    { do = "wait", ms = 650 },
+    { do = "face", expression = "surprised", along = true },
+    { do = "sound", cue = "whoosh" },
+    { do = "body", ms = 130, lean = -16.0, jolt = 5.0 },
+    { do = "body", ms = 260, lie = 1.0, lean = 0.0, jolt = 0.0 },
+    { do = "sound", cue = "thud" },
+    { do = "effect", name = "spark" },
+    { do = "body", ms = 70, jolt = 3.0 },
+    { do = "body", ms = 90, jolt = 0.0 },
+    { do = "face", expression = "out", ms = 1100 },
+    { do = "face", expression = "alert", ms = 500 },
+    { do = "face", expression = "embarrassed", along = true },
+    { do = "body", ms = 700, lie = 0.0 },
+    { do = "body", ms = 350, head_tilt = -12.0 },
+    { do = "body", ms = 500, head_tilt = 12.0 },
+    { do = "body", ms = 300, head_tilt = 0.0 },
+    { do = "wait", ms = 400 },
+]
+
+# Runs for the edge of the screen and doesn't stop in time. 30 = the gap beside him in his
+# window; the plain nudge brings him back wholly on screen.
+[bump_wall]
+steps = [
+    { do = "face", expression = "pleased", along = true },
+    { do = "go", speed = "run" },
+    { do = "nudge", dx = 30.0, ms = 120, offscreen = true },
+    { do = "face", expression = "dizzy", along = true },
+    { do = "sound", cue = "thud" },
+    { do = "effect", name = "spark" },
+    { do = "body", ms = 60, lean = 8.0, crouch = 0.3 },
+    { do = "body", ms = 160, lean = -14.0, crouch = 0.0, along = true },
+    { do = "nudge", dx = 0.0, ms = 260, facing = "side" },
+    { do = "body", ms = 350, lean = 9.0 },
+    { do = "body", ms = 350, lean = -6.0 },
+    { do = "body", ms = 350, lean = 0.0 },
+    { do = "wait", ms = 500 },
+    { do = "arm", side = "right", move = "scratch" },
+    { do = "face", expression = "annoyed", ms = 1300 },
+]
+
+# Nods off on his feet, sinks, wakes with a start and looks round: nobody saw that.
+[doze_standing]
+quiet_ok = true
+steps = [
+    { do = "face", expression = "sleeping", along = true },
+    { do = "body", ms = 1700, crouch = 0.25, head_tilt = 12.0 },
+    { do = "body", ms = 900, crouch = 0.2, head_tilt = 9.0 },
+    { do = "body", ms = 1900, crouch = 0.5, head_tilt = 20.0, lean = 8.0 },
+    { do = "wait", ms = 700 },
+    { do = "face", expression = "surprised", along = true },
+    { do = "body", ms = 130, crouch = 0.0, head_tilt = 0.0, lean = -4.0, hop = 5.0 },
+    { do = "body", ms = 150, hop = 0.0, lean = 0.0 },
+    { do = "wait", ms = 500 },
+    { do = "face", expression = "alert", along = true },
+    { do = "body", ms = 350, head_tilt = -13.0 },
+    { do = "body", ms = 550, head_tilt = 13.0 },
+    { do = "body", ms = 350, head_tilt = 0.0 },
+    { do = "face", expression = "idle", ms = 400 },
+]
+
+# A cable works loose at his back. He turns to look, it turns too, and he's after it; then
+# he stuffs it back in.
+[chase_tail]
+steps = [
+    { do = "sound", cue = "blip" },
+    { do = "body", ms = 500, cable = 1.0 },
+    { do = "face", expression = "thinking", ms = 700 },
+    { do = "face", expression = "alert", along = true },
+    { do = "body", ms = 700, spin = 0.55 },
+    { do = "wait", ms = 350 },
+    { do = "body", ms = 600, spin = 1.0 },
+    { do = "wait", ms = 250 },
+    { do = "face", expression = "annoyed", along = true },
+    { do = "sound", cue = "whirr" },
+    { do = "body", ms = 2400, spin = 4.0, crouch = 0.25 },
+    { do = "face", expression = "dizzy", along = true },
+    { do = "body", ms = 260, lean = 9.0, crouch = 0.0 },
+    { do = "body", ms = 320, lean = -7.0 },
+    { do = "body", ms = 300, lean = 0.0 },
+    { do = "body", ms = 350, spin = 0.4 },
+    { do = "arm", side = "right", move = "rub" },
+    { do = "body", ms = 500, cable = 0.0 },
+    { do = "sound", cue = "static" },
+    { do = "body", ms = 500, spin = 1.0 },
+    { do = "face", expression = "pleased", ms = 800 },
+]
+
+# No music needed: two steps each way, a turn, and a finish.
+[dance]
+steps = [
+    { do = "face", expression = "pleased", along = true },
+    { do = "sound", cue = "trill" },
+    { do = "repeat", times = 2, steps = [
+        { do = "arm", side = "right", move = "wave" },
+        { do = "repeat", times = 2, steps = [
+            { do = "body", ms = 200, lean = 9.0, head_tilt = -9.0, hop = 4.0, along = true },
+            { do = "nudge", dx = -12.0, ms = 200, facing = "side" },
+            { do = "body", ms = 200, lean = 3.0, hop = 0.0, crouch = 0.25 },
+        ] },
+        { do = "arm", side = "left", move = "wave" },
+        { do = "repeat", times = 2, steps = [
+            { do = "body", ms = 200, lean = -9.0, head_tilt = 9.0, hop = 4.0, along = true },
+            { do = "nudge", dx = 12.0, ms = 200, facing = "side" },
+            { do = "body", ms = 200, lean = -3.0, hop = 0.0, crouch = 0.25 },
+        ] },
+        { do = "body", ms = 700, spin = 1.0, lean = 0.0, head_tilt = 0.0, crouch = 0.0 },
+    ] },
+    { do = "arms", left = "hands_on_hips", right = "hands_on_hips" },
+    { do = "body", ms = 200, head_tilt = -10.0 },
+    { do = "wait", ms = 1200 },
+]
+
+# Winds up and goes right over. He doesn't always land it.
+[backflip]
+steps = [
+    { do = "face", expression = "alert", along = true },
+    { do = "body", ms = 450, crouch = 1.0 },
+    { do = "wait", ms = 200 },
+    { do = "sound", cue = "boing" },
+    { do = "body", ms = 210, crouch = 0.0, hop = 15.0, flip = 0.35 },
+    { do = "body", ms = 330, hop = 15.0, flip = 0.85 },
+    { do = "body", ms = 170, hop = 0.0, flip = 1.0 },
+    { do = "sound", cue = "thud" },
+    { do = "random", of = [
+        [
+            { do = "body", ms = 130, crouch = 0.6 },
+            { do = "face", expression = "pleased", along = true },
+            { do = "body", ms = 250, crouch = 0.0 },
+            { do = "arms", left = "hands_on_hips", right = "hands_on_hips" },
+            { do = "body", ms = 300, head_tilt = -9.0 },
+            { do = "wait", ms = 1200 },
+        ],
+        [
+            { do = "face", expression = "surprised", along = true },
+            { do = "body", ms = 350, lean = 14.0 },
+            { do = "body", ms = 260, lie = 1.0, lean = 0.0 },
+            { do = "sound", cue = "thud" },
+            { do = "effect", name = "spark" },
+            { do = "face", expression = "dizzy", ms = 1400 },
+            { do = "face", expression = "embarrassed", along = true },
+            { do = "body", ms = 700, lie = 0.0 },
+            { do = "wait", ms = 700 },
+        ],
+    ] },
+]
+
+# Sways, sits down until the room stands still. It only follows a lot of turning.
+[dizzy]
+steps = [
+    { do = "face", expression = "dizzy", along = true },
+    { do = "body", ms = 380, lean = 11.0, head_tilt = -10.0 },
+    { do = "body", ms = 480, lean = -10.0, head_tilt = 10.0 },
+    { do = "body", ms = 480, lean = 8.0, head_tilt = -7.0 },
+    { do = "body", ms = 480, lean = -5.0, head_tilt = 5.0 },
+    { do = "body", ms = 450, lean = 0.0, head_tilt = 0.0, crouch = 1.0 },
+    { do = "wait", ms = 1200 },
+    { do = "face", expression = "alert", along = true },
+    { do = "body", ms = 500, crouch = 0.0 },
+    { do = "wait", ms = 300 },
+]
+
+# Creeps off, hides behind the edge of the screen, waits, and jumps out. 112: see edge_peek.
+[sneak]
+steps = [
+    { do = "face", expression = "alert", along = true },
+    { do = "body", ms = 350, crouch = 0.6, lean = 6.0 },
+    { do = "go", speed = "walk" },
+    { do = "nudge", dx = 112.0, ms = 1100, offscreen = true },
+    { do = "turn" },
+    { do = "wait", ms = 1800 },
+    { do = "sound", cue = "boing" },
+    { do = "face", expression = "laughing", along = true },
+    { do = "arms", left = "stretch", right = "stretch" },
+    { do = "body", ms = 200, crouch = 0.0, lean = 0.0, hop = 12.0, along = true },
+    { do = "nudge", dx = 0.0, ms = 260, facing = "side" },
+    { do = "body", ms = 180, hop = 0.0 },
+    { do = "repeat", times = 5, steps = [
+        { do = "body", ms = 120, lean = 4.0 },
+        { do = "body", ms = 120, lean = -4.0 },
+    ] },
+    { do = "body", ms = 200, lean = 0.0 },
+]
+
+# Keels over, stone dead. Looks whether anyone minds. Dead again. Gives it up.
+[play_dead]
+steps = [
+    { do = "face", expression = "surprised", along = true },
+    { do = "body", ms = 700, lean = -8.0 },
+    { do = "face", expression = "out", along = true },
+    { do = "body", ms = 380, lie = 1.0, lean = 0.0 },
+    { do = "sound", cue = "thud" },
+    { do = "body", ms = 70, jolt = 3.0 },
+    { do = "body", ms = 90, jolt = 0.0 },
+    { do = "wait", ms = 2600 },
+    { do = "face", expression = "alert", ms = 900 },
+    { do = "face", expression = "out", ms = 1700 },
+    { do = "face", expression = "alert", ms = 700 },
+    { do = "face", expression = "pleased", along = true },
+    { do = "body", ms = 700, lie = 0.0 },
+    { do = "body", ms = 130, hop = 4.0 },
+    { do = "body", ms = 130, hop = 0.0 },
+    { do = "wait", ms = 500 },
+]
+
+# A victory. It takes him a moment to ask what for.
+[celebrate_nothing]
+steps = [
+    { do = "face", expression = "laughing", along = true },
+    { do = "sound", cue = "trill" },
+    { do = "arms", left = "stretch", right = "stretch" },
+    { do = "repeat", times = 3, steps = [
+        { do = "body", ms = 160, hop = 9.0 },
+        { do = "body", ms = 160, hop = 0.0 },
+    ] },
+    { do = "body", ms = 650, spin = 1.0 },
+    { do = "arms", left = "wave", right = "wave" },
+    { do = "wait", ms = 1300 },
+    { do = "face", expression = "idle", ms = 700 },
+    { do = "face", expression = "alert", along = true },
+    { do = "body", ms = 350, head_tilt = -13.0 },
+    { do = "wait", ms = 300 },
+    { do = "body", ms = 500, head_tilt = 13.0 },
+    { do = "wait", ms = 300 },
+    { do = "sound", cue = "hmm" },
+    { do = "body", ms = 300, head_tilt = 0.0 },
+    { do = "arm", side = "right", move = "scratch" },
+    { do = "face", expression = "thinking", ms = 1300 },
+]
+
+# Two laps of a small ring. A lap is eight short legs, and `spin` keeps his nose on the track.
+[run_circles]
+steps = [
+    { do = "go", speed = "walk" },
+    { do = "face", expression = "pleased", along = true },
+    { do = "sound", cue = "whirr" },
+    { do = "body", ms = 220, spin = 0.25 },
+    { do = "repeat", times = 2, steps = [
+        { do = "body", ms = 150, spin = 0.375, along = true },
+        { do = "nudge", dx = 31.0, dy = -4.0, ms = 150, facing = "side" },
+        { do = "body", ms = 150, spin = 0.5, along = true },
+        { do = "nudge", dx = 13.0, dy = -10.0, ms = 150, facing = "side" },
+        { do = "body", ms = 150, spin = 0.625, along = true },
+        { do = "nudge", dx = -13.0, dy = -10.0, ms = 150, facing = "side" },
+        { do = "body", ms = 150, spin = 0.75, along = true },
+        { do = "nudge", dx = -31.0, dy = -4.0, ms = 150, facing = "side" },
+        { do = "body", ms = 150, spin = 0.875, along = true },
+        { do = "nudge", dx = -31.0, dy = 4.0, ms = 150, facing = "side" },
+        { do = "body", ms = 150, spin = 1.0, along = true },
+        { do = "nudge", dx = -13.0, dy = 10.0, ms = 150, facing = "side" },
+        { do = "body", ms = 150, spin = 0.125, along = true },
+        { do = "nudge", dx = 13.0, dy = 10.0, ms = 150, facing = "side" },
+        { do = "body", ms = 150, spin = 0.25, along = true },
+        { do = "nudge", dx = 31.0, dy = 4.0, ms = 150, facing = "side" },
+    ] },
+    { do = "body", ms = 300, spin = 0.0 },
+    { do = "wait", ms = 300 },
+]
+
+# Flat to the ground, as if under a low beam, and back again. He checks for it before he gets
+# up. Nudges, not a `go`: from his own spot, above the bottom row, a `go` would fly.
+[crawl]
+steps = [
+    { do = "body", ms = 500, crouch = 1.0, lean = 5.0 },
+    { do = "face", expression = "alert", along = true },
+    { do = "nudge", dx = -70.0, ms = 2600 },
+    { do = "body", ms = 350, head_tilt = -12.0, lean = 0.0 },
+    { do = "body", ms = 500, head_tilt = 12.0 },
+    { do = "body", ms = 300, head_tilt = 0.0, lean = 5.0 },
+    { do = "nudge", dx = 70.0, ms = 2600 },
+    { do = "body", ms = 300, lean = 0.0 },
+    { do = "body", ms = 600, crouch = 0.0 },
+    { do = "face", expression = "idle", ms = 300 },
+]
+
+# Sat too long: a stretch, a stroll, a stretch, and back. Nudges for the same reason.
+[stretch_walk]
+steps = [
+    { do = "arms", left = "stretch", right = "stretch" },
+    { do = "body", ms = 500, head_tilt = -10.0 },
+    { do = "body", ms = 400, head_tilt = 8.0 },
+    { do = "body", ms = 300, head_tilt = 0.0 },
+    { do = "nudge", dx = -100.0, ms = 1700 },
+    { do = "arms", left = "stretch", right = "stretch" },
+    { do = "body", ms = 450, lean = -7.0 },
+    { do = "body", ms = 450, lean = 7.0 },
+    { do = "body", ms = 250, lean = 0.0 },
+    { do = "nudge", dx = 100.0, ms = 1700 },
+    { do = "face", expression = "pleased", ms = 700 },
+]
+
+# ---- cleaning ----------------------------------------------------------------
+# From here on `right` is the hand ahead of him, whichever way he faces, and what he puts
+# in the yard is measured from the floor under him, + ahead.
+
+# Three strokes push the dust along until there is none.
+[sweep_dust]
+steps = [
+    { do = "go" },
+    { do = "turn", to = "ahead" },
+    { do = "prop", thing = "dust", at = "yard", x = 82.0, y = -1.0, size = 1.7 },
+    { do = "prop", thing = "dust", n = 1, at = "yard", x = 104.0, y = -1.0, size = 1.7 },
+    { do = "prop", thing = "dust", n = 2, at = "yard", x = 128.0, y = -1.0, size = 1.7 },
+    { do = "body", ms = 300, head_tilt = 8.0, nod = 8.0 },
+    { do = "face", expression = "annoyed", ms = 700 },
+    { do = "body", ms = 200, head_tilt = 0.0 },
+    { do = "reach", side = "right", shoulder = 40.0, elbow = 70.0, ms = 250 },
+    { do = "prop", thing = "broom", at = "right", y = -6.5, turn = 10.0 },
+    { do = "wait", ms = 250 },
+    { do = "sound", cue = "sweep" },
+    { do = "nudge", dx = 20.0, ms = 400, facing = "side", along = true },
+    { do = "reach", side = "right", shoulder = 58.0, elbow = 52.0, ms = 320, along = true },
+    { do = "prop", thing = "dust", x = 102.0, ms = 380, along = true },
+    { do = "prop", thing = "broom", turn = -12.0, ms = 320 },
+    { do = "wait", ms = 200 },
+    { do = "reach", side = "right", shoulder = 40.0, elbow = 70.0, ms = 300, along = true },
+    { do = "prop", thing = "broom", turn = 10.0, ms = 300 },
+    { do = "sound", cue = "sweep" },
+    { do = "nudge", dx = 24.0, ms = 400, facing = "side", along = true },
+    { do = "reach", side = "right", shoulder = 58.0, elbow = 52.0, ms = 320, along = true },
+    { do = "prop", thing = "dust", x = 126.0, ms = 380, along = true },
+    { do = "prop", thing = "dust", n = 1, x = 130.0, ms = 380, along = true },
+    { do = "prop", thing = "broom", turn = -12.0, ms = 320 },
+    { do = "wait", ms = 200 },
+    { do = "reach", side = "right", shoulder = 40.0, elbow = 70.0, ms = 300, along = true },
+    { do = "prop", thing = "broom", turn = 10.0, ms = 300 },
+    { do = "sound", cue = "sweep" },
+    { do = "nudge", dx = 24.0, ms = 400, facing = "side", along = true },
+    { do = "reach", side = "right", shoulder = 58.0, elbow = 52.0, ms = 320, along = true },
+    { do = "prop", thing = "dust", x = 176.0, y = -14.0, size = 0.0, ms = 700, along = true },
+    { do = "prop", thing = "dust", n = 1, x = 168.0, y = -6.0, size = 0.0, ms = 700, along = true },
+    { do = "prop", thing = "dust", n = 2, x = 190.0, y = -9.0, size = 0.0, ms = 700, along = true },
+    { do = "prop", thing = "broom", turn = -12.0, ms = 320 },
+    { do = "wait", ms = 400 },
+    { do = "reach", side = "right", shoulder = 50.0, elbow = 60.0, ms = 250, along = true },
+    { do = "prop", thing = "broom", turn = 0.0, ms = 250 },
+    { do = "body", ms = 200, nod = 0.0 },
+    { do = "face", expression = "pleased", ms = 1200 },
+    { do = "put_away", thing = "broom" },
+    { do = "let_go" },
+    { do = "nudge", dx = -68.0, ms = 1100, facing = "backward" },
+]
+
+# Two bits of rubbish, each into the bag he holds behind him.
+[pick_rubbish]
+steps = [
+    { do = "go" },
+    { do = "turn", to = "ahead" },
+    { do = "prop", thing = "rubbish", at = "yard", x = 74.0, y = -4.0 },
+    { do = "prop", thing = "rubbish", n = 1, at = "yard", x = 112.0, y = -3.0, mark = 1 },
+    { do = "reach", side = "left", shoulder = 60.0, elbow = 95.0, ms = 250 },
+    { do = "prop", thing = "bag", at = "left", y = -3.0, size = 0.75 },
+    { do = "body", ms = 250, nod = 10.0 },
+    { do = "face", expression = "alert", ms = 500 },
+    { do = "nudge", dx = 12.0, ms = 300, facing = "side" },
+    { do = "body", ms = 350, crouch = 0.8, lean = 10.0, along = true },
+    { do = "reach", side = "right", shoulder = 50.0, elbow = 20.0, grip = 0.0, ms = 350 },
+    { do = "prop", thing = "rubbish", at = "right", x = 1.0, y = -1.0 },
+    { do = "sound", cue = "blip" },
+    { do = "body", ms = 350, crouch = 0.0, lean = 0.0, along = true },
+    { do = "reach", side = "right", shoulder = 60.0, elbow = 100.0, ms = 350 },
+    { do = "reach", side = "right", shoulder = -40.0, elbow = -70.0, ms = 300 },
+    { do = "put_away", thing = "rubbish" },
+    { do = "sound", cue = "sweep" },
+    { do = "prop", thing = "bag", size = 0.88, ms = 200 },
+    { do = "reach", side = "right", shoulder = 50.0, elbow = 60.0, ms = 250 },
+    { do = "nudge", dx = 38.0, ms = 700, facing = "side" },
+    { do = "body", ms = 350, crouch = 0.8, lean = 10.0, along = true },
+    { do = "reach", side = "right", shoulder = 50.0, elbow = 20.0, grip = 0.0, ms = 350 },
+    { do = "prop", thing = "rubbish", n = 1, at = "right", x = 1.0, y = -1.0 },
+    { do = "sound", cue = "blip" },
+    { do = "body", ms = 350, crouch = 0.0, lean = 0.0, along = true },
+    { do = "reach", side = "right", shoulder = 60.0, elbow = 100.0, ms = 350 },
+    { do = "reach", side = "right", shoulder = -40.0, elbow = -70.0, ms = 300 },
+    { do = "put_away", thing = "rubbish", n = 1 },
+    { do = "sound", cue = "sweep" },
+    { do = "prop", thing = "bag", size = 1.0, ms = 200 },
+    { do = "body", ms = 200, nod = 0.0 },
+    { do = "face", expression = "pleased", ms = 1000 },
+    { do = "put_away", thing = "bag" },
+    { do = "let_go" },
+    { do = "nudge", dx = -50.0, ms = 900, facing = "backward" },
+]
+
+# The dust goes easily. The last bit is too big, and he has to shake it down the hose.
+[vacuum]
+steps = [
+    { do = "go" },
+    { do = "turn", to = "ahead" },
+    { do = "prop", thing = "dust", at = "yard", x = 78.0, y = -1.0, size = 1.7 },
+    { do = "prop", thing = "dust", n = 1, at = "yard", x = 100.0, y = -1.0, size = 1.7 },
+    { do = "prop", thing = "rubbish", at = "yard", x = 124.0, y = -4.0 },
+    { do = "reach", side = "right", shoulder = 42.0, elbow = 68.0, ms = 250 },
+    { do = "prop", thing = "vacuum", at = "right", y = -7.5 },
+    { do = "body", ms = 200, nod = 8.0 },
+    { do = "sound", cue = "whirr" },
+    { do = "body", ms = 200, jolt = 1.0 },
+    { do = "nudge", dx = 14.0, ms = 500, facing = "side" },
+    { do = "prop", thing = "dust", x = 72.0, size = 0.0, ms = 260 },
+    { do = "sound", cue = "whirr" },
+    { do = "body", ms = 150, jolt = -1.0 },
+    { do = "nudge", dx = 24.0, ms = 600, facing = "side" },
+    { do = "prop", thing = "dust", n = 1, x = 96.0, size = 0.0, ms = 260 },
+    { do = "sound", cue = "whirr" },
+    { do = "body", ms = 150, jolt = 1.0 },
+    { do = "nudge", dx = 24.0, ms = 600, facing = "side" },
+    { do = "prop", thing = "rubbish", x = 121.0, y = -5.0, size = 0.8, ms = 200 },
+    { do = "sound", cue = "static" },
+    { do = "face", expression = "surprised", along = true },
+    { do = "repeat", times = 4, steps = [
+        { do = "body", ms = 70, jolt = 3.0 },
+        { do = "body", ms = 70, jolt = -3.0 },
+    ] },
+    { do = "face", expression = "annoyed", along = true },
+    { do = "body", ms = 300, lean = -10.0, jolt = 0.0, along = true },
+    { do = "prop", thing = "vacuum", turn = -14.0, ms = 300, along = true },
+    { do = "prop", thing = "rubbish", x = 113.0, y = -9.0, ms = 300 },
+    { do = "wait", ms = 300 },
+    { do = "sound", cue = "boing" },
+    { do = "prop", thing = "rubbish", y = -22.0, size = 0.0, ms = 180 },
+    { do = "body", ms = 200, lean = 0.0, nod = 0.0, along = true },
+    { do = "prop", thing = "vacuum", turn = 0.0, ms = 200 },
+    { do = "repeat", times = 2, steps = [
+        { do = "body", ms = 90, crouch = 0.4 },
+        { do = "body", ms = 120, crouch = 0.0 },
+    ] },
+    { do = "face", expression = "pleased", ms = 1000 },
+    { do = "put_away", thing = "vacuum" },
+    { do = "let_go" },
+    { do = "nudge", dx = -62.0, ms = 1000, facing = "backward" },
+]
+
+# A puddle gets smaller with each pass, then he looks up to see where it came from.
+[mop]
+steps = [
+    { do = "go" },
+    { do = "turn", to = "ahead" },
+    { do = "prop", thing = "puddle", at = "yard", x = 84.0, y = 1.0 },
+    { do = "body", ms = 250, nod = 10.0 },
+    { do = "face", expression = "surprised", ms = 600 },
+    { do = "reach", side = "right", shoulder = 36.0, elbow = 72.0, ms = 250 },
+    { do = "prop", thing = "mop", at = "right", y = -8.0, turn = 8.0 },
+    { do = "nudge", dx = 10.0, ms = 300, facing = "side" },
+    { do = "sound", cue = "sweep" },
+    { do = "reach", side = "right", shoulder = 60.0, elbow = 52.0, ms = 350, along = true },
+    { do = "prop", thing = "puddle", size = 0.8, ms = 600, along = true },
+    { do = "prop", thing = "mop", turn = -14.0, ms = 350 },
+    { do = "reach", side = "right", shoulder = 36.0, elbow = 72.0, ms = 350, along = true },
+    { do = "prop", thing = "mop", turn = 8.0, ms = 350 },
+    { do = "sound", cue = "sweep" },
+    { do = "nudge", dx = 8.0, ms = 400, facing = "side", along = true },
+    { do = "reach", side = "right", shoulder = 60.0, elbow = 52.0, ms = 350, along = true },
+    { do = "prop", thing = "puddle", size = 0.5, ms = 600, along = true },
+    { do = "prop", thing = "mop", turn = -14.0, ms = 350 },
+    { do = "reach", side = "right", shoulder = 36.0, elbow = 72.0, ms = 350, along = true },
+    { do = "prop", thing = "mop", turn = 8.0, ms = 350 },
+    { do = "sound", cue = "sweep" },
+    { do = "nudge", dx = 8.0, ms = 400, facing = "side", along = true },
+    { do = "reach", side = "right", shoulder = 60.0, elbow = 52.0, ms = 350, along = true },
+    { do = "prop", thing = "puddle", size = 0.0, ms = 600, along = true },
+    { do = "prop", thing = "mop", turn = -14.0, ms = 350 },
+    { do = "wait", ms = 300 },
+    { do = "reach", side = "right", shoulder = 46.0, elbow = 64.0, ms = 250, along = true },
+    { do = "prop", thing = "mop", turn = 0.0, ms = 250 },
+    { do = "body", ms = 400, nod = -14.0 },
+    { do = "face", expression = "thinking", ms = 1100 },
+    { do = "body", ms = 250, nod = 0.0 },
+    { do = "put_away", thing = "mop" },
+    { do = "let_go" },
+    { do = "nudge", dx = -26.0, ms = 500, facing = "backward" },
+]
+
+# Three blocks lie about; he makes one stack of them and squares it up.
+[organise]
+steps = [
+    { do = "go" },
+    { do = "turn", to = "ahead" },
+    { do = "prop", thing = "block", at = "yard", x = 74.0, turn = 0.0, mark = 1 },
+    { do = "prop", thing = "block", n = 1, at = "yard", x = 102.0, mark = 0 },
+    { do = "prop", thing = "block", n = 2, at = "yard", x = 134.0, mark = 2 },
+    { do = "body", ms = 300, head_tilt = 12.0 },
+    { do = "face", expression = "annoyed", ms = 800 },
+    { do = "body", ms = 350, head_tilt = 0.0, crouch = 0.7, along = true },
+    { do = "nudge", dx = 14.0, ms = 400, facing = "side", along = true },
+    { do = "reach", side = "right", shoulder = 55.0, elbow = 40.0, grip = 0.0, ms = 350 },
+    { do = "prop", thing = "block", at = "right", y = 7.0, x = 3.0 },
+    { do = "sound", cue = "blip" },
+    { do = "body", ms = 350, crouch = 0.0, along = true },
+    { do = "reach", side = "right", shoulder = 60.0, elbow = 95.0, ms = 350 },
+    { do = "nudge", dx = 28.0, ms = 600, facing = "side" },
+    { do = "prop", thing = "block", at = "yard", x = 104.0, y = -14.0, turn = 0.0 },
+    { do = "sound", cue = "thud" },
+    { do = "reach", side = "right", shoulder = 40.0, elbow = 100.0, ms = 200 },
+    { do = "nudge", dx = 32.0, ms = 600, facing = "side" },
+    { do = "body", ms = 350, crouch = 0.7, along = true },
+    { do = "reach", side = "right", shoulder = 55.0, elbow = 40.0, grip = 0.0, ms = 350 },
+    { do = "prop", thing = "block", n = 2, at = "right", y = 7.0, x = 3.0 },
+    { do = "sound", cue = "blip" },
+    { do = "body", ms = 350, crouch = 0.0, along = true },
+    { do = "reach", side = "right", shoulder = 115.0, elbow = 40.0, ms = 400 },
+    { do = "nudge", dx = -26.0, ms = 500, facing = "side" },
+    { do = "prop", thing = "block", n = 2, at = "yard", x = 100.0, y = -28.0 },
+    { do = "sound", cue = "thud" },
+    { do = "reach", side = "right", shoulder = 60.0, elbow = 60.0, ms = 250 },
+    { do = "nudge", dx = -14.0, ms = 300, facing = "side" },
+    { do = "body", ms = 300, head_tilt = 12.0 },
+    { do = "wait", ms = 500 },
+    { do = "body", ms = 200, head_tilt = 0.0, along = true },
+    { do = "reach", side = "right", shoulder = 85.0, elbow = 35.0, ms = 200 },
+    { do = "sound", cue = "blip" },
+    { do = "prop", thing = "block", x = 102.0, ms = 120, along = true },
+    { do = "prop", thing = "block", n = 2, x = 102.0, ms = 120 },
+    { do = "let_go" },
+    { do = "nudge", dx = -34.0, ms = 600, facing = "backward" },
+    { do = "arms", left = "hands_on_hips", right = "hands_on_hips" },
+    { do = "face", expression = "pleased", ms = 1200 },
+]
+
+# His chest, then as high as he can get, and then he just shakes the rest off.
+[dust_off]
+steps = [
+    { do = "go" },
+    { do = "turn", to = "ahead" },
+    { do = "reach", side = "right", shoulder = -50.0, elbow = -40.0, ms = 300 },
+    { do = "prop", thing = "rag", at = "right", y = -5.0 },
+    { do = "body", ms = 200, nod = 10.0 },
+    { do = "repeat", times = 2, steps = [
+        { do = "sound", cue = "sweep" },
+        { do = "reach", side = "right", shoulder = -20.0, elbow = -60.0, ms = 220 },
+        { do = "reach", side = "right", shoulder = -70.0, elbow = -20.0, ms = 220 },
+    ] },
+    { do = "prop", thing = "dust", at = "yard", x = 14.0, y = -8.0, size = 1.7 },
+    { do = "prop", thing = "dust", x = 30.0, y = 0.0, size = 0.0, ms = 700, along = true },
+    { do = "reach", side = "right", shoulder = 100.0, elbow = 60.0, ms = 350 },
+    { do = "body", ms = 200, nod = 0.0, head_tilt = -8.0 },
+    { do = "repeat", times = 2, steps = [
+        { do = "sound", cue = "sweep" },
+        { do = "reach", side = "right", shoulder = 140.0, elbow = 45.0, ms = 220 },
+        { do = "reach", side = "right", shoulder = 110.0, elbow = 40.0, ms = 220 },
+    ] },
+    { do = "prop", thing = "dust", n = 1, at = "yard", x = 48.0, y = -48.0, size = 1.7 },
+    { do = "prop", thing = "dust", n = 1, x = 62.0, y = 0.0, size = 0.0, ms = 1000, along = true },
+    { do = "put_away", thing = "rag" },
+    { do = "let_go" },
+    { do = "body", ms = 200, head_tilt = 0.0 },
+    { do = "prop", thing = "dust", n = 2, at = "yard", x = 44.0, y = -30.0, size = 1.7 },
+    { do = "prop", thing = "dust", n = 3, at = "yard", x = -44.0, y = -34.0, size = 1.7 },
+    { do = "prop", thing = "dust", n = 2, x = 78.0, y = -4.0, size = 0.0, ms = 900, along = true },
+    { do = "prop", thing = "dust", n = 3, x = -52.0, y = -4.0, size = 0.0, ms = 900, along = true },
+    { do = "sound", cue = "whirr" },
+    { do = "repeat", times = 5, steps = [
+        { do = "body", ms = 60, jolt = 4.0, head_tilt = 5.0 },
+        { do = "body", ms = 60, jolt = -4.0, head_tilt = -5.0 },
+    ] },
+    { do = "body", ms = 100, jolt = 0.0, head_tilt = 0.0 },
+    { do = "face", expression = "pleased", ms = 1000 },
+]
+
+# Tipped over the bag, with a slap on the bottom for the last bit.
+[empty_bin]
+steps = [
+    { do = "go" },
+    { do = "turn", to = "ahead" },
+    { do = "prop", thing = "rubbish", at = "yard", x = 76.0, y = -28.0 },
+    { do = "prop", thing = "rubbish", n = 1, at = "yard", x = 84.0, y = -28.0, mark = 1 },
+    { do = "prop", thing = "bin", at = "yard", x = 80.0 },
+    { do = "prop", thing = "bag", at = "yard", x = 130.0, y = -20.0, size = 0.75 },
+    { do = "body", ms = 300, nod = 10.0 },
+    { do = "face", expression = "alert", ms = 600 },
+    { do = "body", ms = 200, nod = 0.0 },
+    { do = "nudge", dx = 8.0, ms = 400, facing = "side", along = true },
+    { do = "reach", side = "right", shoulder = 70.0, elbow = 50.0, ms = 300 },
+    { do = "body", ms = 300, lean = -5.0 },
+    { do = "prop", thing = "rubbish", y = -56.0, ms = 400, along = true },
+    { do = "prop", thing = "rubbish", n = 1, y = -56.0, ms = 400, along = true },
+    { do = "prop", thing = "bin", x = 86.0, y = -28.0, ms = 400 },
+    { do = "body", ms = 350, lean = 8.0, along = true },
+    { do = "sound", cue = "sweep" },
+    { do = "prop", thing = "rubbish", x = 118.0, y = -48.0, turn = 60.0, ms = 350, along = true },
+    { do = "prop", thing = "rubbish", n = 1, x = 112.0, y = -42.0, turn = 60.0, ms = 350, along = true },
+    { do = "prop", thing = "bin", x = 88.0, y = -40.0, turn = 100.0, ms = 350 },
+    { do = "prop", thing = "rubbish", x = 130.0, y = -20.0, arc = 6.0, ms = 260 },
+    { do = "put_away", thing = "rubbish" },
+    { do = "prop", thing = "bag", size = 0.88, y = -23.5, ms = 150 },
+    { do = "wait", ms = 500 },
+    { do = "face", expression = "annoyed", along = true },
+    { do = "repeat", times = 2, steps = [
+        { do = "prop", thing = "bin", x = 92.0, ms = 80 },
+        { do = "sound", cue = "thud" },
+        { do = "prop", thing = "bin", x = 88.0, ms = 160 },
+    ] },
+    { do = "prop", thing = "rubbish", n = 1, x = 130.0, y = -22.0, arc = 6.0, ms = 260 },
+    { do = "put_away", thing = "rubbish", n = 1 },
+    { do = "prop", thing = "bag", size = 1.0, y = -27.0, ms = 150 },
+    { do = "face", expression = "pleased", along = true },
+    { do = "body", ms = 350, lean = 0.0, along = true },
+    { do = "prop", thing = "bin", x = 84.0, y = -28.0, turn = 0.0, ms = 400 },
+    { do = "prop", thing = "bin", x = 80.0, y = 0.0, ms = 300 },
+    { do = "sound", cue = "thud" },
+    { do = "let_go" },
+    { do = "wait", ms = 900 },
+    { do = "nudge", dx = -8.0, ms = 200, facing = "side" },
+]
+
+# It hangs its leaves until it has had enough, and so does he.
+[water_plant]
+steps = [
+    { do = "go" },
+    { do = "turn", to = "ahead" },
+    { do = "prop", thing = "plant", at = "yard", x = 92.0, mark = 10 },
+    { do = "body", ms = 300, nod = 10.0, head_tilt = 8.0 },
+    { do = "face", expression = "sad", ms = 900 },
+    { do = "nudge", dx = 12.0, ms = 250, facing = "side" },
+    { do = "reach", side = "right", shoulder = 120.0, elbow = 40.0, ms = 300 },
+    { do = "prop", thing = "can", at = "right", x = -2.0, y = 0.0 },
+    { do = "body", ms = 200, head_tilt = 0.0 },
+    { do = "prop", thing = "can", turn = 28.0, ms = 400 },
+    { do = "prop", thing = "drop", at = "yard", x = 69.0, y = -30.0 },
+    { do = "prop", thing = "drop", x = 84.0, y = -18.0, ms = 220 },
+    { do = "prop", thing = "drop", at = "right" },
+    { do = "prop", thing = "drop", at = "yard", x = 69.0, y = -30.0 },
+    { do = "prop", thing = "drop", n = 1, at = "yard", x = 70.0, y = -29.0 },
+    { do = "prop", thing = "plant", mark = 8 },
+    { do = "prop", thing = "drop", n = 1, x = 88.0, y = -18.0, ms = 260, along = true },
+    { do = "prop", thing = "drop", x = 84.0, y = -18.0, ms = 220 },
+    { do = "prop", thing = "plant", mark = 6 },
+    { do = "prop", thing = "drop", at = "right" },
+    { do = "prop", thing = "drop", at = "yard", x = 69.0, y = -30.0 },
+    { do = "prop", thing = "drop", n = 1, at = "right" },
+    { do = "prop", thing = "drop", n = 1, at = "yard", x = 70.0, y = -29.0 },
+    { do = "prop", thing = "drop", n = 1, x = 88.0, y = -18.0, ms = 260, along = true },
+    { do = "prop", thing = "drop", x = 84.0, y = -18.0, ms = 220 },
+    { do = "prop", thing = "plant", mark = 4 },
+    { do = "prop", thing = "drop", at = "right" },
+    { do = "prop", thing = "drop", at = "yard", x = 69.0, y = -30.0 },
+    { do = "prop", thing = "drop", n = 1, at = "right" },
+    { do = "prop", thing = "drop", n = 1, at = "yard", x = 70.0, y = -29.0 },
+    { do = "prop", thing = "drop", n = 1, x = 88.0, y = -18.0, ms = 260, along = true },
+    { do = "prop", thing = "drop", x = 84.0, y = -18.0, ms = 220 },
+    { do = "put_away", thing = "drop" },
+    { do = "put_away", thing = "drop", n = 1 },
+    { do = "prop", thing = "plant", mark = 2 },
+    { do = "prop", thing = "can", turn = 0.0, ms = 300 },
+    { do = "prop", thing = "plant", mark = 1 },
+    { do = "wait", ms = 200 },
+    { do = "prop", thing = "plant", mark = 0 },
+    { do = "body", ms = 250, nod = 0.0 },
+    { do = "sound", cue = "chirp" },
+    { do = "face", expression = "pleased", ms = 1500 },
+    { do = "put_away", thing = "can" },
+    { do = "let_go" },
+    { do = "wait", ms = 600 },
+    { do = "nudge", dx = -12.0, ms = 250, facing = "side" },
+]
+
+# There is no glass there. He breathes on it all the same, and checks it from the side.
+[clean_window]
+steps = [
+    { do = "go" },
+    { do = "turn", to = "ahead" },
+    { do = "body", ms = 300, lean = 6.0 },
+    { do = "face", expression = "surprised", ms = 500 },
+    { do = "body", ms = 200, lean = 0.0 },
+    { do = "reach", side = "right", shoulder = 130.0, elbow = 45.0, ms = 300 },
+    { do = "prop", thing = "rag", at = "right" },
+    { do = "repeat", times = 2, steps = [
+        { do = "sound", cue = "squeak" },
+        { do = "reach", side = "right", shoulder = 100.0, elbow = 40.0, ms = 260 },
+        { do = "reach", side = "right", shoulder = 160.0, elbow = 40.0, ms = 260 },
+    ] },
+    { do = "nudge", dx = 24.0, ms = 500, facing = "side" },
+    { do = "repeat", times = 2, steps = [
+        { do = "sound", cue = "squeak" },
+        { do = "reach", side = "right", shoulder = 60.0, elbow = 80.0, ms = 260 },
+        { do = "reach", side = "right", shoulder = 130.0, elbow = 30.0, ms = 260 },
+    ] },
+    { do = "body", ms = 350, lean = 8.0, head_tilt = 10.0, head_turn = -20.0 },
+    { do = "face", expression = "thinking", ms = 800 },
+    { do = "body", ms = 250, lean = 0.0, head_tilt = 0.0, head_turn = 0.0 },
+    { do = "reach", side = "right", shoulder = 105.0, elbow = 60.0, ms = 250 },
+    { do = "sound", cue = "squeak" },
+    { do = "reach", side = "right", shoulder = 112.0, elbow = 60.0, ms = 120 },
+    { do = "reach", side = "right", shoulder = 105.0, elbow = 60.0, ms = 120 },
+    { do = "put_away", thing = "rag" },
+    { do = "let_go" },
+    { do = "face", expression = "pleased", ms = 1000 },
+    { do = "nudge", dx = -24.0, ms = 500, facing = "side" },
+]
+
+# Off past the edge with the bag, and back without it.
+[take_out_rubbish]
+steps = [
+    { do = "go" },
+    { do = "reach", side = "right", shoulder = 60.0, elbow = 95.0, ms = 250 },
+    { do = "prop", thing = "bag", at = "right", y = -3.0 },
+    { do = "body", ms = 250, lean = 6.0 },
+    { do = "face", expression = "annoyed", ms = 500 },
+    { do = "nudge", dx = 112.0, ms = 2400, offscreen = true, facing = "side" },
+    { do = "put_away", thing = "bag" },
+    { do = "let_go" },
+    { do = "body", ms = 200, lean = 0.0 },
+    { do = "wait", ms = 500 },
+    { do = "sound", cue = "thud" },
+    { do = "wait", ms = 700 },
+    { do = "nudge", dx = 0.0, ms = 1300 },
+    { do = "sound", cue = "clap" },
+    { do = "reach", side = "both", shoulder = -60.0, elbow = -30.0, ms = 150 },
+    { do = "reach", side = "both", shoulder = 0.0, elbow = -105.0, ms = 150 },
+    { do = "sound", cue = "clap" },
+    { do = "reach", side = "both", shoulder = -60.0, elbow = -30.0, ms = 150 },
+    { do = "let_go" },
+    { do = "face", expression = "pleased", ms = 900 },
+]
+
+# ---- games -------------------------------------------------------------------
+
+# Against a wall that isn't there. It comes back; whether he sees it coming is another matter.
+[football]
+steps = [
+    { do = "go" },
+    { do = "turn", to = "ahead" },
+    { do = "prop", thing = "ball", at = "yard", x = 72.0, y = -8.0 },
+    { do = "body", ms = 250, nod = 8.0 },
+    { do = "face", expression = "alert", ms = 500 },
+    { do = "nudge", dx = -22.0, ms = 500, facing = "side" },
+    { do = "body", ms = 250, crouch = 0.4, nod = 0.0 },
+    { do = "body", ms = 150, crouch = 0.0, lean = 8.0, along = true },
+    { do = "nudge", dx = 34.0, ms = 260, facing = "side" },
+    { do = "sound", cue = "thud" },
+    { do = "body", ms = 160, lean = -9.0, along = true },
+    { do = "prop", thing = "ball", x = 225.0, y = -30.0, turn = 700.0, arc = 30.0, ms = 620 },
+    { do = "sound", cue = "thud" },
+    { do = "body", ms = 200, lean = 0.0, along = true },
+    { do = "random", of = [
+        [
+            { do = "prop", thing = "ball", x = 130.0, y = -8.0, turn = 300.0, arc = 14.0, ms = 480 },
+            { do = "prop", thing = "ball", x = 78.0, y = -8.0, turn = 100.0, arc = 6.0, ms = 340 },
+            { do = "sound", cue = "blip" },
+            { do = "body", ms = 120, crouch = 0.4 },
+            { do = "body", ms = 200, crouch = 0.0 },
+            { do = "face", expression = "pleased", along = true },
+            { do = "arms", left = "hands_on_hips", right = "hands_on_hips" },
+            { do = "wait", ms = 1300 },
+        ],
+        [
+            { do = "prop", thing = "ball", x = 64.0, y = -72.0, turn = 200.0, arc = 26.0, ms = 560 },
+            { do = "sound", cue = "boing" },
+            { do = "face", expression = "dizzy", along = true },
+            { do = "body", ms = 90, lean = -14.0, head_tilt = -10.0, along = true },
+            { do = "prop", thing = "ball", x = 112.0, y = -8.0, turn = 400.0, arc = 14.0, ms = 480 },
+            { do = "prop", thing = "ball", x = 134.0, turn = 520.0, arc = 5.0, ms = 300, along = true },
+            { do = "body", ms = 350, lean = 6.0, head_tilt = 6.0 },
+            { do = "body", ms = 350, lean = 0.0, head_tilt = 0.0 },
+            { do = "wait", ms = 400 },
+            { do = "face", expression = "annoyed", ms = 1200 },
+        ],
+    ] },
+    { do = "nudge", dx = -12.0, ms = 250, facing = "side" },
+]
+
+# Two bounces and a shot.
+[basketball]
+steps = [
+    { do = "go" },
+    { do = "turn", to = "ahead" },
+    { do = "prop", thing = "hoop", at = "yard", x = 190.0 },
+    { do = "reach", side = "right", shoulder = 75.0, elbow = 20.0, ms = 250 },
+    { do = "prop", thing = "basketball", at = "yard", x = 68.0, y = -22.0 },
+    { do = "repeat", times = 3, steps = [
+        { do = "reach", side = "right", shoulder = 62.0, elbow = 20.0, ms = 130, along = true },
+        { do = "prop", thing = "basketball", y = -9.0, turn = 20.0, ms = 130 },
+        { do = "sound", cue = "blip" },
+        { do = "reach", side = "right", shoulder = 75.0, elbow = 20.0, ms = 190, along = true },
+        { do = "prop", thing = "basketball", y = -24.0, turn = 40.0, ms = 190 },
+    ] },
+    { do = "body", ms = 350, crouch = 0.8, nod = -10.0, along = true },
+    { do = "reach", side = "right", shoulder = 120.0, elbow = 40.0, ms = 350, along = true },
+    { do = "prop", thing = "basketball", x = 57.0, y = -40.0, ms = 350 },
+    { do = "wait", ms = 350 },
+    { do = "body", ms = 160, crouch = 0.0, hop = 10.0, along = true },
+    { do = "reach", side = "right", shoulder = 135.0, elbow = 10.0, ms = 140, along = true },
+    { do = "prop", thing = "basketball", x = 60.0, y = -62.0, ms = 140 },
+    { do = "sound", cue = "whoosh" },
+    { do = "body", ms = 220, hop = 0.0, nod = 0.0, along = true },
+    { do = "random", of = [
+        [
+            { do = "prop", thing = "basketball", x = 190.0, y = -92.0, turn = 300.0, arc = 28.0, ms = 760 },
+            { do = "sound", cue = "sweep" },
+            { do = "prop", thing = "basketball", y = -9.0, ms = 300 },
+            { do = "let_go" },
+            { do = "sound", cue = "trill" },
+            { do = "face", expression = "pleased", along = true },
+            { do = "prop", thing = "basketball", x = 176.0, arc = 18.0, ms = 420, along = true },
+            { do = "arms", left = "stretch", right = "stretch" },
+            { do = "repeat", times = 2, steps = [
+                { do = "body", ms = 150, hop = 8.0 },
+                { do = "body", ms = 170, hop = 0.0 },
+            ] },
+            { do = "wait", ms = 900 },
+        ],
+        [
+            { do = "prop", thing = "basketball", x = 172.0, y = -99.0, turn = 300.0, arc = 24.0, ms = 720 },
+            { do = "sound", cue = "thud" },
+            { do = "prop", thing = "basketball", x = 128.0, y = -9.0, turn = 80.0, arc = 18.0, ms = 560 },
+            { do = "let_go" },
+            { do = "face", expression = "annoyed", along = true },
+            { do = "prop", thing = "basketball", x = 100.0, turn = 0.0, arc = 10.0, ms = 380 },
+            { do = "body", ms = 300, head_tilt = 10.0 },
+            { do = "body", ms = 260, head_turn = -20.0 },
+            { do = "body", ms = 320, head_turn = 20.0 },
+            { do = "body", ms = 260, head_turn = 0.0, head_tilt = 0.0 },
+            { do = "wait", ms = 500 },
+        ],
+    ] },
+]
+
+# Sky, hill, sun and flowers, and one more dab once he has stood back to look.
+[paint_canvas]
+steps = [
+    { do = "go" },
+    { do = "turn", to = "ahead" },
+    { do = "prop", thing = "easel", at = "yard", x = 116.0 },
+    { do = "reach", side = "right", shoulder = 100.0, elbow = 40.0, ms = 300 },
+    { do = "prop", thing = "brush", at = "right" },
+    { do = "body", ms = 350, head_tilt = 10.0 },
+    { do = "face", expression = "thinking", ms = 1200 },
+    { do = "body", ms = 200, head_tilt = 0.0 },
+    { do = "nudge", dx = 26.0, ms = 500, facing = "side" },
+    { do = "repeat", times = 2, steps = [
+        { do = "reach", side = "right", shoulder = 140.0, elbow = 20.0, ms = 260 },
+        { do = "sound", cue = "sweep" },
+        { do = "reach", side = "right", shoulder = 105.0, elbow = 15.0, ms = 260 },
+    ] },
+    { do = "prop", thing = "easel", mark = 1 },
+    { do = "repeat", times = 2, steps = [
+        { do = "reach", side = "right", shoulder = 95.0, elbow = 20.0, ms = 260 },
+        { do = "sound", cue = "sweep" },
+        { do = "reach", side = "right", shoulder = 115.0, elbow = 10.0, ms = 260 },
+    ] },
+    { do = "prop", thing = "easel", mark = 2 },
+    { do = "reach", side = "right", shoulder = 140.0, elbow = 10.0, ms = 350 },
+    { do = "sound", cue = "blip" },
+    { do = "prop", thing = "easel", mark = 3 },
+    { do = "wait", ms = 300 },
+    { do = "nudge", dx = -26.0, ms = 600, facing = "side" },
+    { do = "body", ms = 350, head_tilt = -12.0 },
+    { do = "body", ms = 500, head_tilt = 12.0 },
+    { do = "wait", ms = 600 },
+    { do = "body", ms = 250, head_tilt = 0.0 },
+    { do = "nudge", dx = 26.0, ms = 400, facing = "side" },
+    { do = "repeat", times = 3, steps = [
+        { do = "reach", side = "right", shoulder = 118.0, elbow = 10.0, ms = 130 },
+        { do = "sound", cue = "blip" },
+        { do = "reach", side = "right", shoulder = 105.0, elbow = 25.0, ms = 130 },
+    ] },
+    { do = "prop", thing = "easel", mark = 4 },
+    { do = "put_away", thing = "brush" },
+    { do = "let_go" },
+    { do = "nudge", dx = -26.0, ms = 500, facing = "side" },
+    { do = "arms", left = "hands_on_hips", right = "hands_on_hips" },
+    { do = "face", expression = "pleased", ms = 2200 },
+]
+
+# Up and down in one hand. The third one goes up a little crooked.
+[ball_toss]
+steps = [
+    { do = "reach", side = "right", shoulder = 75.0, elbow = 55.0, ms = 250 },
+    { do = "prop", thing = "ball", at = "right", y = -9.0 },
+    { do = "wait", ms = 300 },
+    { do = "repeat", times = 2, steps = [
+        { do = "reach", side = "right", shoulder = 95.0, elbow = 45.0, ms = 120, along = true },
+        { do = "body", ms = 150, nod = -10.0, along = true },
+        { do = "sound", cue = "blip" },
+        { do = "prop", thing = "ball", arc = 34.0, turn = 160.0, ms = 640 },
+        { do = "reach", side = "right", shoulder = 75.0, elbow = 55.0, ms = 120 },
+        { do = "prop", thing = "ball", turn = 0.0 },
+        { do = "body", ms = 150, nod = 0.0 },
+        { do = "wait", ms = 250 },
+    ] },
+    { do = "body", ms = 200, crouch = 0.4 },
+    { do = "body", ms = 120, crouch = 0.0, nod = -12.0, along = true },
+    { do = "sound", cue = "blip" },
+    { do = "prop", thing = "ball", x = -44.0, y = -74.0, arc = 20.0, turn = -200.0, ms = 620 },
+    { do = "sound", cue = "boing" },
+    { do = "face", expression = "surprised", along = true },
+    { do = "body", ms = 90, crouch = 0.35, nod = 0.0, along = true },
+    { do = "prop", thing = "ball", x = 4.0, y = 10.0, arc = 14.0, turn = 100.0, ms = 520 },
+    { do = "sound", cue = "thud" },
+    { do = "body", ms = 200, crouch = 0.0 },
+    { do = "wait", ms = 400 },
+    { do = "face", expression = "annoyed", ms = 900 },
+    { do = "put_away", thing = "ball" },
+    { do = "let_go" },
+    { do = "wait", ms = 250 },
+]
+
+# One on another as high as he can reach. Sometimes it stays up.
+[build_blocks]
+steps = [
+    { do = "go" },
+    { do = "turn", to = "ahead" },
+    { do = "nudge", dx = 12.0, ms = 300, facing = "side" },
+    { do = "reach", side = "right", shoulder = -20.0, elbow = -95.0, ms = 250 },
+    { do = "prop", thing = "block", at = "right", y = 1.0 },
+    { do = "reach", side = "right", shoulder = 60.0, elbow = 35.0, ms = 350 },
+    { do = "prop", thing = "block", at = "yard", x = 80.0, y = 0.0 },
+    { do = "sound", cue = "thud" },
+    { do = "reach", side = "right", shoulder = -20.0, elbow = -95.0, ms = 300 },
+    { do = "prop", thing = "block", n = 1, at = "right", y = 1.0, mark = 1 },
+    { do = "reach", side = "right", shoulder = 85.0, elbow = 25.0, ms = 350 },
+    { do = "prop", thing = "block", n = 1, at = "yard", x = 82.0, y = -14.0 },
+    { do = "sound", cue = "thud" },
+    { do = "reach", side = "right", shoulder = -20.0, elbow = -95.0, ms = 300 },
+    { do = "prop", thing = "block", n = 2, at = "right", y = 1.0, mark = 2 },
+    { do = "reach", side = "right", shoulder = 110.0, elbow = 20.0, ms = 380 },
+    { do = "prop", thing = "block", n = 2, at = "yard", x = 79.0, y = -28.0 },
+    { do = "sound", cue = "thud" },
+    { do = "reach", side = "right", shoulder = -20.0, elbow = -95.0, ms = 300 },
+    { do = "prop", thing = "block", n = 3, at = "right", y = 1.0, mark = 1 },
+    { do = "body", ms = 400, crouch = 0.0, nod = -10.0, along = true },
+    { do = "reach", side = "right", shoulder = 135.0, elbow = 10.0, ms = 500 },
+    { do = "body", ms = 200, hop = 4.0 },
+    { do = "prop", thing = "block", n = 3, at = "yard", x = 82.0, y = -42.0 },
+    { do = "sound", cue = "thud" },
+    { do = "body", ms = 200, hop = 0.0 },
+    { do = "let_go" },
+    { do = "nudge", dx = -14.0, ms = 400, facing = "side" },
+    { do = "body", ms = 250, nod = 0.0 },
+    { do = "random", of = [
+        [
+            { do = "arms", left = "hands_on_hips", right = "hands_on_hips" },
+            { do = "sound", cue = "trill" },
+            { do = "face", expression = "pleased", ms = 2000 },
+        ],
+        [
+            { do = "face", expression = "pleased", ms = 700 },
+            { do = "face", expression = "surprised", along = true },
+            { do = "prop", thing = "block", n = 3, x = 86.0, turn = 10.0, ms = 260, along = true },
+            { do = "prop", thing = "block", n = 2, x = 81.0, turn = 4.0, ms = 260 },
+            { do = "sound", cue = "fall" },
+            { do = "prop", thing = "block", n = 1, x = 104.0, y = 0.0, turn = 90.0, ms = 330, along = true },
+            { do = "prop", thing = "block", n = 2, x = 128.0, y = 0.0, turn = 180.0, ms = 420, along = true },
+            { do = "prop", thing = "block", n = 3, x = 156.0, y = 0.0, turn = 270.0, ms = 520 },
+            { do = "sound", cue = "thud" },
+            { do = "wait", ms = 500 },
+            { do = "face", expression = "laughing", ms = 1100 },
+        ],
+    ] },
+]
+
+# Three pages, a nod at one of them and a laugh at the next.
+[read_book]
+quiet_ok = true
+steps = [
+    { do = "reach", side = "both", shoulder = -5.0, elbow = -95.0, ms = 300 },
+    { do = "prop", thing = "book", at = "chest" },
+    { do = "body", ms = 400, crouch = 0.5, nod = 9.0 },
+    { do = "face", expression = "thinking", ms = 3000 },
+    { do = "prop", thing = "book", mark = 1 },
+    { do = "wait", ms = 180 },
+    { do = "prop", thing = "book", mark = 0 },
+    { do = "face", expression = "thinking", ms = 1600 },
+    { do = "body", ms = 200, nod = 14.0 },
+    { do = "body", ms = 200, nod = 7.0 },
+    { do = "body", ms = 200, nod = 13.0 },
+    { do = "body", ms = 200, nod = 9.0 },
+    { do = "face", expression = "thinking", ms = 1400 },
+    { do = "prop", thing = "book", mark = 1 },
+    { do = "wait", ms = 180 },
+    { do = "prop", thing = "book", mark = 0 },
+    { do = "face", expression = "thinking", ms = 2200 },
+    { do = "face", expression = "laughing", ms = 1300 },
+    { do = "face", expression = "thinking", ms = 1800 },
+    { do = "put_away", thing = "book" },
+    { do = "let_go" },
+    { do = "body", ms = 400, crouch = 0.0, nod = 0.0 },
+    { do = "face", expression = "pleased", ms = 600 },
+]
+
+# A short tune, one hand after the other, and a bow.
+[play_keyboard]
+steps = [
+    { do = "reach", side = "both", shoulder = -20.0, elbow = -112.0, ms = 300 },
+    { do = "prop", thing = "piano", at = "chest" },
+    { do = "face", expression = "pleased", along = true },
+    { do = "wait", ms = 350 },
+    { do = "repeat", times = 4, steps = [
+        { do = "sound", cue = "tune" },
+        { do = "body", ms = 260, head_tilt = 7.0, along = true },
+        { do = "reach", side = "right", shoulder = -20.0, elbow = -92.0, ms = 130 },
+        { do = "reach", side = "right", shoulder = -20.0, elbow = -112.0, ms = 130 },
+        { do = "body", ms = 260, head_tilt = -7.0, along = true },
+        { do = "reach", side = "left", shoulder = -20.0, elbow = -92.0, ms = 130 },
+        { do = "reach", side = "left", shoulder = -20.0, elbow = -112.0, ms = 130 },
+    ] },
+    { do = "body", ms = 150, head_tilt = 0.0 },
+    { do = "put_away", thing = "piano" },
+    { do = "let_go" },
+    { do = "body", ms = 350, nod = 14.0, lean = 5.0 },
+    { do = "wait", ms = 300 },
+    { do = "body", ms = 350, nod = 0.0, lean = 0.0 },
+    { do = "face", expression = "pleased", ms = 900 },
+]
+
+# Four lifts, each slower than the last.
+[exercise]
+steps = [
+    { do = "reach", side = "both", shoulder = 62.0, elbow = 25.0, ms = 300 },
+    { do = "prop", thing = "dumbbell", at = "left" },
+    { do = "prop", thing = "dumbbell", n = 1, at = "right" },
+    { do = "face", expression = "alert", along = true },
+    { do = "wait", ms = 250 },
+    { do = "repeat", times = 2, steps = [
+        { do = "reach", side = "both", shoulder = 125.0, elbow = 30.0, ms = 420 },
+        { do = "sound", cue = "blip" },
+        { do = "reach", side = "both", shoulder = 62.0, elbow = 25.0, ms = 420 },
+    ] },
+    { do = "body", ms = 200, crouch = 0.4 },
+    { do = "body", ms = 500, crouch = 0.1, along = true },
+    { do = "reach", side = "both", shoulder = 125.0, elbow = 30.0, ms = 750 },
+    { do = "sound", cue = "blip" },
+    { do = "reach", side = "both", shoulder = 62.0, elbow = 25.0, ms = 450 },
+    { do = "face", expression = "annoyed", along = true },
+    { do = "body", ms = 250, crouch = 0.6 },
+    { do = "reach", side = "both", shoulder = 85.0, elbow = 30.0, ms = 800 },
+    { do = "repeat", times = 5, steps = [
+        { do = "body", ms = 70, jolt = 2.0 },
+        { do = "body", ms = 70, jolt = -2.0 },
+    ] },
+    { do = "body", ms = 500, crouch = 0.0, jolt = 0.0, along = true },
+    { do = "reach", side = "both", shoulder = 125.0, elbow = 30.0, ms = 600 },
+    { do = "sound", cue = "rise" },
+    { do = "wait", ms = 400 },
+    { do = "reach", side = "both", shoulder = 50.0, elbow = 20.0, ms = 220 },
+    { do = "sound", cue = "thud" },
+    { do = "put_away", thing = "dumbbell" },
+    { do = "put_away", thing = "dumbbell", n = 1 },
+    { do = "let_go" },
+    { do = "body", ms = 150, crouch = 0.4 },
+    { do = "body", ms = 300, crouch = 0.0 },
+    { do = "face", expression = "pleased", ms = 1200 },
+]
+
+# He sits it out until the float goes under. A bolt is a good catch.
+[fish]
+steps = [
+    { do = "go" },
+    { do = "turn", to = "ahead" },
+    { do = "body", ms = 400, crouch = 0.7, along = true },
+    { do = "reach", side = "right", shoulder = 60.0, elbow = 70.0, ms = 300 },
+    { do = "prop", thing = "rod", at = "yard", x = 57.0, y = -16.0, turn = -20.0 },
+    { do = "sound", cue = "whoosh" },
+    { do = "prop", thing = "rod", turn = 6.0, ms = 260 },
+    { do = "wait", ms = 1800 },
+    { do = "body", ms = 400, head_tilt = 6.0 },
+    { do = "face", expression = "sleeping", ms = 2200 },
+    { do = "repeat", times = 2, steps = [
+        { do = "sound", cue = "blip" },
+        { do = "prop", thing = "rod", turn = 11.0, ms = 110 },
+        { do = "prop", thing = "rod", turn = 6.0, ms = 180 },
+    ] },
+    { do = "face", expression = "alert", along = true },
+    { do = "body", ms = 150, head_tilt = 0.0 },
+    { do = "wait", ms = 250 },
+    { do = "body", ms = 260, crouch = 0.0, lean = -8.0, along = true },
+    { do = "random", of = [
+        [
+            { do = "prop", thing = "rod", turn = -8.0, ms = 260 },
+            { do = "prop", thing = "rod", mark = 1 },
+            { do = "sound", cue = "trill" },
+            { do = "body", ms = 250, lean = 0.0 },
+            { do = "face", expression = "pleased", ms = 2200 },
+        ],
+        [
+            { do = "prop", thing = "rod", turn = -8.0, ms = 260 },
+            { do = "prop", thing = "rod", mark = 2 },
+            { do = "sound", cue = "hmm" },
+            { do = "body", ms = 250, lean = 0.0 },
+            { do = "face", expression = "sad", ms = 1500 },
+            { do = "face", expression = "annoyed", ms = 700 },
+        ],
+    ] },
+]
+
+# One goes out of sight. The other goes as far as the floor.
+[paper_plane]
+steps = [
+    { do = "go" },
+    { do = "turn", to = "ahead" },
+    { do = "reach", side = "right", shoulder = 120.0, elbow = 40.0, ms = 300 },
+    { do = "prop", thing = "plane", at = "right" },
+    { do = "body", ms = 200, nod = -8.0 },
+    { do = "repeat", times = 2, steps = [
+        { do = "reach", side = "right", shoulder = 140.0, elbow = 45.0, ms = 220 },
+        { do = "reach", side = "right", shoulder = 115.0, elbow = 25.0, ms = 220 },
+    ] },
+    { do = "body", ms = 260, lean = -8.0, along = true },
+    { do = "reach", side = "right", shoulder = 150.0, elbow = 45.0, ms = 260 },
+    { do = "body", ms = 140, lean = 8.0, along = true },
+    { do = "reach", side = "right", shoulder = 95.0, elbow = 10.0, ms = 130 },
+    { do = "prop", thing = "plane", at = "yard", x = 64.0, y = -34.0, turn = -14.0 },
+    { do = "sound", cue = "whoosh" },
+    { do = "body", ms = 300, lean = 0.0, along = true },
+    { do = "random", of = [
+        [
+            { do = "prop", thing = "plane", x = 140.0, y = -66.0, turn = -6.0, ms = 700 },
+            { do = "let_go" },
+            { do = "prop", thing = "plane", x = 172.0, y = -58.0, turn = 14.0, ms = 380 },
+            { do = "prop", thing = "plane", x = 214.0, y = -78.0, turn = -16.0, ms = 420 },
+            { do = "prop", thing = "plane", x = 236.0, y = -100.0, turn = -24.0, size = 0.0, ms = 460 },
+            { do = "face", expression = "pleased", along = true },
+            { do = "arm", side = "right", move = "salute" },
+            { do = "wait", ms = 1400 },
+        ],
+        [
+            { do = "prop", thing = "plane", x = 112.0, y = -78.0, turn = -34.0, ms = 480 },
+            { do = "let_go" },
+            { do = "prop", thing = "plane", x = 126.0, y = -74.0, turn = 40.0, ms = 260 },
+            { do = "prop", thing = "plane", x = 142.0, y = -6.0, turn = 72.0, ms = 380 },
+            { do = "sound", cue = "thud" },
+            { do = "body", ms = 250, head_tilt = 12.0, nod = 0.0 },
+            { do = "face", expression = "annoyed", ms = 1200 },
+            { do = "body", ms = 200, head_tilt = 0.0 },
+        ],
+    ] },
+    { do = "body", ms = 200, nod = 0.0 },
+]
+
+# ---- tricks ------------------------------------------------------------------
+
+# Hand over hand to the top, a look round from up there, and down in one go.
+[climb_ladder]
+steps = [
+    { do = "go" },
+    { do = "turn", to = "ahead" },
+    { do = "prop", thing = "ladder", at = "yard", x = 114.0 },
+    { do = "body", ms = 300, nod = -14.0 },
+    { do = "wait", ms = 500 },
+    { do = "nudge", dx = 60.0, ms = 1000, facing = "side" },
+    { do = "body", ms = 200, aloft = 1.0 },
+    { do = "repeat", times = 3, steps = [
+        { do = "sound", cue = "blip" },
+        { do = "nudge", dx = 0.0, dy = -13.0, ms = 280, facing = "side", along = true },
+        { do = "reach", side = "right", shoulder = 130.0, elbow = 40.0, ms = 260, along = true },
+        { do = "body", ms = 300, lean = 6.0 },
+        { do = "sound", cue = "blip" },
+        { do = "nudge", dx = 0.0, dy = -13.0, ms = 280, facing = "side", along = true },
+        { do = "reach", side = "right", shoulder = 60.0, elbow = 60.0, ms = 260, along = true },
+        { do = "body", ms = 300, lean = 3.0 },
+    ] },
+    { do = "body", ms = 200, lean = 0.0, nod = 0.0 },
+    { do = "body", ms = 350, head_turn = -28.0 },
+    { do = "wait", ms = 500 },
+    { do = "body", ms = 500, head_turn = 28.0 },
+    { do = "wait", ms = 500 },
+    { do = "body", ms = 250, head_turn = 0.0 },
+    { do = "face", expression = "pleased", ms = 700 },
+    { do = "let_go" },
+    { do = "sound", cue = "whoosh" },
+    { do = "nudge", dx = 0.0, dy = 78.0, ms = 420, facing = "side" },
+    { do = "sound", cue = "thud" },
+    { do = "body", ms = 120, crouch = 0.8, aloft = 0.0 },
+    { do = "body", ms = 260, crouch = 0.0 },
+    { do = "nudge", dx = -60.0, ms = 900, facing = "side" },
+]
+
+# A run-up, and then he just doesn't brake.
+[slide]
+steps = [
+    { do = "go" },
+    { do = "turn", to = "ahead" },
+    { do = "prop", thing = "dust", at = "yard", x = 100.0, y = -2.0, size = 0.0 },
+    { do = "prop", thing = "dust", n = 1, at = "yard", x = 200.0, y = -2.0, size = 0.0 },
+    { do = "body", ms = 300, crouch = 0.3 },
+    { do = "body", ms = 150, crouch = 0.0, lean = 9.0, along = true },
+    { do = "nudge", dx = 60.0, ms = 420 },
+    { do = "sound", cue = "whoosh" },
+    { do = "prop", thing = "dust", size = 1.8 },
+    { do = "prop", thing = "dust", x = 84.0, y = -12.0, size = 0.0, ms = 600, along = true },
+    { do = "face", expression = "pleased", along = true },
+    { do = "body", ms = 160, lean = -14.0, crouch = 0.5, along = true },
+    { do = "nudge", dx = 104.0, ms = 620, facing = "side" },
+    { do = "prop", thing = "dust", n = 1, size = 1.8 },
+    { do = "prop", thing = "dust", n = 1, x = 222.0, y = -12.0, size = 0.0, ms = 600, along = true },
+    { do = "body", ms = 160, lean = 8.0, crouch = 0.0 },
+    { do = "body", ms = 200, lean = 0.0 },
+    { do = "wait", ms = 700 },
+    { do = "nudge", dx = -164.0, ms = 2300 },
+]
+
+# Head down, twice over, and he comes up facing the right way.
+[roll]
+room = true
+steps = [
+    { do = "go" },
+    { do = "turn", to = "ahead" },
+    { do = "face", expression = "alert", along = true },
+    { do = "body", ms = 350, crouch = 0.7, nod = 8.0 },
+    { do = "sound", cue = "boing" },
+    { do = "body", ms = 120, hop = 7.0 },
+    { do = "body", ms = 1300, flip = -2.0, along = true },
+    { do = "nudge", dx = 130.0, ms = 1300, facing = "side" },
+    { do = "body", ms = 200, crouch = 0.6, nod = 0.0, hop = 0.0 },
+    { do = "body", ms = 200, crouch = 0.0, lean = 8.0 },
+    { do = "body", ms = 250, lean = -5.0 },
+    { do = "body", ms = 200, lean = 0.0 },
+    { do = "face", expression = "pleased", ms = 900 },
+    { do = "nudge", dx = -130.0, ms = 2000 },
+]
+
+# On one track, then on the other, with both arms out.
+[balance]
+steps = [
+    { do = "reach", side = "both", shoulder = 90.0, elbow = 0.0, ms = 350 },
+    { do = "face", expression = "alert", along = true },
+    { do = "body", ms = 600, lean = 14.0 },
+    { do = "body", ms = 350, lean = 19.0, head_tilt = -10.0 },
+    { do = "reach", side = "left", shoulder = 130.0, elbow = 0.0, ms = 250 },
+    { do = "body", ms = 350, lean = 13.0 },
+    { do = "body", ms = 350, lean = 17.0 },
+    { do = "body", ms = 350, lean = 14.0 },
+    { do = "body", ms = 700, lean = -14.0, head_tilt = 10.0, along = true },
+    { do = "reach", side = "left", shoulder = 90.0, elbow = 0.0, ms = 500, along = true },
+    { do = "reach", side = "right", shoulder = 130.0, elbow = 0.0, ms = 700 },
+    { do = "body", ms = 350, lean = -19.0 },
+    { do = "body", ms = 350, lean = -13.0 },
+    { do = "face", expression = "surprised", along = true },
+    { do = "body", ms = 260, lean = -23.0 },
+    { do = "repeat", times = 3, steps = [
+        { do = "reach", side = "both", shoulder = 130.0, elbow = 10.0, ms = 110 },
+        { do = "reach", side = "both", shoulder = 70.0, elbow = 10.0, ms = 110 },
+    ] },
+    { do = "body", ms = 220, lean = 6.0, head_tilt = 0.0 },
+    { do = "sound", cue = "thud" },
+    { do = "let_go" },
+    { do = "body", ms = 200, lean = 0.0 },
+    { do = "face", expression = "pleased", ms = 900 },
+]
+
+# Along and back on one track.
+[hop]
+steps = [
+    { do = "body", ms = 250, lean = 11.0 },
+    { do = "repeat", times = 4, steps = [
+        { do = "nudge", dx = -16.0, ms = 260, facing = "side", along = true },
+        { do = "body", ms = 130, hop = 9.0, crouch = 0.0 },
+        { do = "body", ms = 130, hop = 0.0 },
+        { do = "sound", cue = "blip" },
+        { do = "body", ms = 90, crouch = 0.3 },
+    ] },
+    { do = "body", ms = 300, lean = -11.0, crouch = 0.0 },
+    { do = "repeat", times = 4, steps = [
+        { do = "nudge", dx = 16.0, ms = 260, facing = "side", along = true },
+        { do = "body", ms = 130, hop = 9.0, crouch = 0.0 },
+        { do = "body", ms = 130, hop = 0.0 },
+        { do = "sound", cue = "blip" },
+        { do = "body", ms = 90, crouch = 0.3 },
+    ] },
+    { do = "body", ms = 250, lean = 0.0, crouch = 0.0 },
+    { do = "face", expression = "pleased", ms = 600 },
+]
+
+# Once round before he lands.
+[spin_jump]
+steps = [
+    { do = "face", expression = "alert", along = true },
+    { do = "body", ms = 400, crouch = 1.0 },
+    { do = "sound", cue = "boing" },
+    { do = "body", ms = 620, spin = 1.0, crouch = 0.0, aloft = 1.0, along = true },
+    { do = "nudge", dx = 0.0, dy = -44.0, ms = 320, facing = "side" },
+    { do = "nudge", dx = 0.0, dy = 44.0, ms = 300, facing = "side" },
+    { do = "sound", cue = "thud" },
+    { do = "body", ms = 130, crouch = 0.8, aloft = 0.0 },
+    { do = "body", ms = 260, crouch = 0.0 },
+    { do = "arms", left = "stretch", right = "stretch" },
+    { do = "face", expression = "pleased", ms = 1200 },
+]
+
+# Straight up the edge of the screen, until he looks down.
+[wall_climb]
+steps = [
+    { do = "go" },
+    { do = "nudge", dx = 24.0, ms = 260, offscreen = true, facing = "side", along = true },
+    { do = "body", ms = 450, lie = 1.0, aloft = 1.0 },
+    { do = "sound", cue = "whirr" },
+    { do = "face", expression = "alert", along = true },
+    { do = "nudge", dx = 24.0, dy = -70.0, ms = 1200, offscreen = true, facing = "side" },
+    { do = "wait", ms = 200 },
+    { do = "sound", cue = "whirr" },
+    { do = "nudge", dx = 24.0, dy = -70.0, ms = 1200, offscreen = true, facing = "side" },
+    { do = "body", ms = 400, head_tilt = -5.0 },
+    { do = "face", expression = "surprised", ms = 900 },
+    { do = "face", expression = "surprised", along = true },
+    { do = "sound", cue = "fall" },
+    { do = "nudge", dx = 24.0, dy = 140.0, ms = 480, offscreen = true, facing = "side" },
+    { do = "sound", cue = "thud" },
+    { do = "effect", name = "spark" },
+    { do = "body", ms = 260, lie = 0.0, aloft = 0.0, head_tilt = 0.0, crouch = 0.5, along = true },
+    { do = "nudge", dx = 0.0, ms = 300, offscreen = true, facing = "side" },
+    { do = "body", ms = 300, crouch = 0.0 },
+    { do = "face", expression = "embarrassed", ms = 1200 },
+]
+
+# The first ball goes over him. He is proud of that for as long as he can be.
+[duck]
+steps = [
+    { do = "go" },
+    { do = "turn", to = "ahead" },
+    { do = "prop", thing = "ball", at = "yard", x = 235.0, y = -40.0, size = 0.8 },
+    { do = "sound", cue = "whoosh" },
+    { do = "prop", thing = "ball", x = 130.0, y = -96.0, turn = -200.0, ms = 380 },
+    { do = "face", expression = "alert", along = true },
+    { do = "body", ms = 130, crouch = 1.0, nod = 10.0, along = true },
+    { do = "prop", thing = "ball", x = -20.0, y = -112.0, turn = -500.0, ms = 480 },
+    { do = "prop", thing = "ball", x = -50.0, y = -100.0, size = 0.0, ms = 120 },
+    { do = "wait", ms = 350 },
+    { do = "body", ms = 350, crouch = 0.0, nod = 0.0 },
+    { do = "face", expression = "pleased", ms = 900 },
+    { do = "random", of = [
+        [
+            { do = "prop", thing = "ball", n = 1, at = "yard", x = 235.0, y = -50.0, size = 0.8 },
+            { do = "sound", cue = "whoosh" },
+            { do = "prop", thing = "ball", n = 1, x = 48.0, y = -74.0, arc = 16.0, turn = -400.0, ms = 620 },
+            { do = "sound", cue = "boing" },
+            { do = "face", expression = "dizzy", along = true },
+            { do = "body", ms = 90, lean = -14.0, head_tilt = -12.0, along = true },
+            { do = "prop", thing = "ball", n = 1, x = 110.0, y = -6.0, arc = 20.0, turn = -200.0, ms = 560 },
+            { do = "sound", cue = "thud" },
+            { do = "body", ms = 300, lean = 5.0, head_tilt = 5.0 },
+            { do = "body", ms = 300, lean = 0.0, head_tilt = 0.0 },
+            { do = "wait", ms = 900 },
+            { do = "face", expression = "annoyed", ms = 800 },
+        ],
+        [
+            { do = "prop", thing = "ball", n = 1, at = "yard", x = 235.0, y = -8.0, size = 0.8 },
+            { do = "face", expression = "alert", along = true },
+            { do = "prop", thing = "ball", n = 1, x = 80.0, turn = -500.0, ms = 900 },
+            { do = "sound", cue = "boing" },
+            { do = "body", ms = 140, hop = 17.0, along = true },
+            { do = "prop", thing = "ball", n = 1, x = -30.0, turn = -900.0, ms = 500 },
+            { do = "body", ms = 180, hop = 0.0, along = true },
+            { do = "prop", thing = "ball", n = 1, x = -50.0, size = 0.0, ms = 120 },
+            { do = "sound", cue = "thud" },
+            { do = "face", expression = "pleased", ms = 1300 },
+        ],
+    ] },
+]
+
+# Forwards this time, with a run at it.
+[somersault]
+room = true
+steps = [
+    { do = "go" },
+    { do = "turn", to = "ahead" },
+    { do = "body", ms = 150, lean = 8.0, along = true },
+    { do = "nudge", dx = 40.0, ms = 320 },
+    { do = "body", ms = 130, crouch = 0.9, lean = 0.0 },
+    { do = "sound", cue = "boing" },
+    { do = "body", ms = 560, flip = -1.0, crouch = 0.2, aloft = 1.0, along = true },
+    { do = "nudge", dx = 34.0, dy = -34.0, ms = 290, facing = "side" },
+    { do = "nudge", dx = 34.0, dy = 34.0, ms = 270, facing = "side" },
+    { do = "sound", cue = "thud" },
+    { do = "body", ms = 130, crouch = 0.8, aloft = 0.0 },
+    { do = "body", ms = 260, crouch = 0.0 },
+    { do = "arms", left = "stretch", right = "stretch" },
+    { do = "face", expression = "pleased", ms = 1200 },
+    { do = "nudge", dx = -108.0, ms = 1600 },
+]
+
+# A broom on the palm of his hand, and he goes wherever it wants to.
+[balance_object]
+steps = [
+    { do = "go" },
+    { do = "turn", to = "ahead" },
+    { do = "reach", side = "right", shoulder = 75.0, elbow = 55.0, ms = 300 },
+    { do = "prop", thing = "broom", at = "yard", x = 57.0, y = -47.0, turn = 180.0 },
+    { do = "face", expression = "alert", along = true },
+    { do = "body", ms = 250, nod = -12.0 },
+    { do = "prop", thing = "broom", x = 61.5, y = -46.6, turn = 190.0, ms = 420 },
+    { do = "nudge", dx = 14.0, ms = 300, facing = "side", along = true },
+    { do = "prop", thing = "broom", x = 67.4, y = -46.7, turn = 172.0, ms = 380 },
+    { do = "nudge", dx = -20.0, ms = 340, facing = "side", along = true },
+    { do = "prop", thing = "broom", x = 55.1, y = -46.7, turn = 189.0, ms = 420 },
+    { do = "nudge", dx = 12.0, ms = 300, facing = "side", along = true },
+    { do = "prop", thing = "broom", x = 62.1, y = -47.0, turn = 178.0, ms = 380 },
+    { do = "prop", thing = "broom", x = 63.5, y = -47.0, turn = 181.0, ms = 300 },
+    { do = "wait", ms = 900 },
+    { do = "face", expression = "surprised", along = true },
+    { do = "nudge", dx = 10.0, ms = 260, facing = "side", along = true },
+    { do = "prop", thing = "broom", x = 86.8, y = -43.0, turn = 212.0, ms = 380 },
+    { do = "prop", thing = "broom", x = 104.0, y = -4.0, turn = 268.0, ms = 260 },
+    { do = "sound", cue = "thud" },
+    { do = "let_go" },
+    { do = "body", ms = 250, nod = 10.0 },
+    { do = "wait", ms = 400 },
+    { do = "face", expression = "annoyed", ms = 900 },
+    { do = "body", ms = 200, nod = 0.0 },
+    { do = "nudge", dx = -16.0, ms = 300, facing = "side" },
+]
+
+# ---- social ------------------------------------------------------------------
+# `await_click` holds until he is clicked, or for so long.
+
+[high_five]
+steps = [
+    { do = "face", expression = "pleased", along = true },
+    { do = "reach", side = "right", shoulder = 150.0, elbow = 15.0, grip = 0.0, ms = 300 },
+    { do = "sound", cue = "chirp" },
+    { do = "await_click", ms = 9000, then = [
+        { do = "sound", cue = "clap" },
+        { do = "effect", name = "spark" },
+        { do = "reach", side = "right", shoulder = 165.0, elbow = 40.0, grip = 0.0, ms = 90 },
+        { do = "body", ms = 130, hop = 9.0, along = true },
+        { do = "reach", side = "right", shoulder = 150.0, elbow = 15.0, grip = 0.0, ms = 150 },
+        { do = "body", ms = 170, hop = 0.0 },
+        { do = "let_go" },
+        { do = "face", expression = "laughing", ms = 1100 },
+    ], otherwise = [
+        { do = "body", ms = 300, head_turn = 18.0, head_tilt = 8.0 },
+        { do = "face", expression = "idle", ms = 700 },
+        { do = "reach", side = "right", shoulder = 60.0, elbow = 100.0, ms = 500 },
+        { do = "arm", side = "right", move = "scratch" },
+        { do = "let_go" },
+        { do = "face", expression = "embarrassed", ms = 1100 },
+        { do = "body", ms = 250, head_turn = 0.0, head_tilt = 0.0 },
+    ] },
+]
+
+[handshake]
+steps = [
+    { do = "reach", side = "right", shoulder = 75.0, elbow = 20.0, grip = 0.0, ms = 350 },
+    { do = "body", ms = 300, lean = 5.0, nod = 5.0 },
+    { do = "sound", cue = "chirp" },
+    { do = "await_click", ms = 9000, then = [
+        { do = "face", expression = "pleased", along = true },
+        { do = "repeat", times = 3, steps = [
+            { do = "reach", side = "right", shoulder = 88.0, elbow = 22.0, ms = 130 },
+            { do = "reach", side = "right", shoulder = 62.0, elbow = 18.0, ms = 130 },
+        ] },
+        { do = "let_go" },
+        { do = "body", ms = 250, lean = 0.0, nod = 12.0 },
+        { do = "body", ms = 250, nod = 0.0 },
+        { do = "wait", ms = 600 },
+    ], otherwise = [
+        { do = "body", ms = 300, lean = 0.0, nod = 12.0 },
+        { do = "wait", ms = 400 },
+        { do = "let_go" },
+        { do = "arm", side = "right", move = "salute" },
+        { do = "body", ms = 250, nod = 0.0 },
+        { do = "wait", ms = 1100 },
+    ] },
+]
+
+[thumbs_up]
+steps = [
+    { do = "reach", side = "right", shoulder = 75.0, elbow = 55.0, ms = 260 },
+    { do = "prop", thing = "thumb", at = "right", size = 1.7 },
+    { do = "sound", cue = "chirp" },
+    { do = "body", ms = 150, nod = 8.0, along = true },
+    { do = "face", expression = "pleased", ms = 1500 },
+    { do = "body", ms = 150, nod = 0.0 },
+    { do = "put_away", thing = "thumb" },
+    { do = "let_go" },
+    { do = "wait", ms = 250 },
+]
+
+# There, he means. He looks back to see whether you are looking.
+[point_at]
+steps = [
+    { do = "reach", side = "right", shoulder = 95.0, elbow = 5.0, ms = 300 },
+    { do = "face", expression = "alert", along = true },
+    { do = "body", ms = 300, head_turn = 26.0, lean = 5.0 },
+    { do = "wait", ms = 900 },
+    { do = "body", ms = 300, head_turn = -8.0 },
+    { do = "wait", ms = 600 },
+    { do = "body", ms = 260, head_turn = 26.0, along = true },
+    { do = "repeat", times = 2, steps = [
+        { do = "reach", side = "right", shoulder = 80.0, elbow = 30.0, ms = 160 },
+        { do = "reach", side = "right", shoulder = 95.0, elbow = 0.0, ms = 160 },
+    ] },
+    { do = "wait", ms = 900 },
+    { do = "let_go" },
+    { do = "body", ms = 300, head_turn = 0.0, lean = 0.0 },
+]
+
+[clap]
+steps = [
+    { do = "face", expression = "pleased", along = true },
+    { do = "repeat", times = 6, steps = [
+        { do = "reach", side = "both", shoulder = -8.0, elbow = -70.0, ms = 130 },
+        { do = "reach", side = "both", shoulder = -20.0, elbow = -100.0, ms = 90 },
+        { do = "sound", cue = "clap" },
+    ] },
+    { do = "let_go" },
+    { do = "wait", ms = 500 },
+]
+
+# Both hands up to one point in front of him.
+[heart]
+steps = [
+    { do = "face", expression = "heart", along = true },
+    { do = "sound", cue = "trill" },
+    { do = "reach", side = "both", shoulder = 60.0, elbow = 100.0, ms = 350 },
+    { do = "body", ms = 300, head_tilt = 9.0 },
+    { do = "body", ms = 500, head_tilt = -9.0 },
+    { do = "body", ms = 500, head_tilt = 9.0 },
+    { do = "body", ms = 300, head_tilt = 0.0 },
+    { do = "let_go" },
+    { do = "wait", ms = 500 },
+]
+
+[shake_head]
+steps = [
+    { do = "face", expression = "annoyed", along = true },
+    { do = "body", ms = 160, head_turn = -24.0 },
+    { do = "body", ms = 300, head_turn = 24.0 },
+    { do = "body", ms = 300, head_turn = -24.0 },
+    { do = "body", ms = 300, head_turn = 24.0 },
+    { do = "body", ms = 200, head_turn = 0.0 },
+    { do = "wait", ms = 400 },
+]
+
+[nod]
+steps = [
+    { do = "face", expression = "pleased", along = true },
+    { do = "repeat", times = 3, steps = [
+        { do = "body", ms = 170, nod = 15.0 },
+        { do = "body", ms = 190, nod = -4.0 },
+    ] },
+    { do = "body", ms = 150, nod = 0.0 },
+    { do = "wait", ms = 400 },
+]
+
+# Both arms, and up on his springs.
+[call_attention]
+steps = [
+    { do = "face", expression = "alert", along = true },
+    { do = "sound", cue = "chirp" },
+    { do = "repeat", times = 3, steps = [
+        { do = "body", ms = 170, hop = 7.0, along = true },
+        { do = "reach", side = "both", shoulder = 150.0, elbow = 15.0, grip = 0.0, ms = 200 },
+        { do = "body", ms = 170, hop = 0.0, along = true },
+        { do = "reach", side = "both", shoulder = 105.0, elbow = 30.0, grip = 0.0, ms = 200 },
+    ] },
+    { do = "sound", cue = "chirp" },
+    { do = "let_go" },
+    { do = "body", ms = 250, lean = 6.0 },
+    { do = "wait", ms = 900 },
+    { do = "body", ms = 250, lean = 0.0 },
+]
+
+# Yours, this time, so there is a reason for it.
+[celebrate_work]
+steps = [
+    { do = "face", expression = "pleased", along = true },
+    { do = "sound", cue = "tune" },
+    { do = "repeat", times = 2, steps = [
+        { do = "body", ms = 170, hop = 12.0, along = true },
+        { do = "reach", side = "both", shoulder = 150.0, elbow = 10.0, grip = 0.0, ms = 180 },
+        { do = "body", ms = 190, hop = 0.0, along = true },
+        { do = "reach", side = "both", shoulder = 95.0, elbow = 40.0, grip = 0.0, ms = 200 },
+    ] },
+    { do = "body", ms = 650, spin = 1.0 },
+    { do = "body", ms = 1, spin = 0.0 },
+    { do = "sound", cue = "trill" },
+    { do = "repeat", times = 3, steps = [
+        { do = "reach", side = "both", shoulder = -8.0, elbow = -70.0, ms = 120 },
+        { do = "reach", side = "both", shoulder = -20.0, elbow = -100.0, ms = 90 },
+        { do = "sound", cue = "clap" },
+    ] },
+    { do = "let_go" },
+    { do = "arm", side = "right", move = "salute" },
+    { do = "wait", ms = 1100 },
+]
+
+# ---- helpful -----------------------------------------------------------------
+# The sign, the clock and the battery show what is true when he holds them up.
+
+[notice_board]
+steps = [
+    { do = "reach", side = "right", shoulder = 90.0, elbow = 40.0, ms = 300 },
+    { do = "prop", thing = "sign", at = "right" },
+    { do = "sound", cue = "chirp" },
+    { do = "say" },
+    { do = "body", ms = 250, head_turn = 16.0 },
+    { do = "wait", ms = 700 },
+    { do = "body", ms = 250, head_turn = 0.0 },
+    { do = "wait", ms = 1200 },
+    { do = "repeat", times = 2, steps = [
+        { do = "prop", thing = "sign", turn = 3.0, ms = 160 },
+        { do = "prop", thing = "sign", turn = -4.0, ms = 200 },
+    ] },
+    { do = "prop", thing = "sign", turn = 0.0, ms = 120 },
+    { do = "wait", ms = 2500 },
+    { do = "put_away", thing = "sign" },
+    { do = "let_go" },
+    { do = "wait", ms = 250 },
+]
+
+[show_time]
+quiet_ok = true
+steps = [
+    { do = "reach", side = "both", shoulder = -5.0, elbow = -80.0, ms = 300 },
+    { do = "prop", thing = "clock", at = "chest" },
+    { do = "body", ms = 250, nod = 10.0 },
+    { do = "wait", ms = 600 },
+    { do = "body", ms = 250, nod = 0.0 },
+    { do = "wait", ms = 4500 },
+    { do = "put_away", thing = "clock" },
+    { do = "let_go" },
+    { do = "wait", ms = 250 },
+]
+
+# Beside the work, with the cup on the sign. The words for it come by themselves.
+[break_reminder]
+steps = [
+    { do = "go", speed = "walk" },
+    { do = "reach", side = "right", shoulder = 90.0, elbow = 40.0, ms = 300 },
+    { do = "prop", thing = "sign", at = "right", mark = 3 },
+    { do = "sound", cue = "chirp" },
+    { do = "body", ms = 300, nod = 8.0 },
+    { do = "repeat", times = 2, steps = [
+        { do = "prop", thing = "sign", turn = 3.0, ms = 180 },
+        { do = "prop", thing = "sign", turn = -4.0, ms = 220 },
+    ] },
+    { do = "prop", thing = "sign", turn = 0.0, ms = 120 },
+    { do = "wait", ms = 5500 },
+    { do = "body", ms = 250, nod = 0.0 },
+    { do = "put_away", thing = "sign" },
+    { do = "let_go" },
+    { do = "arm", side = "left", move = "stretch" },
+    { do = "wait", ms = 1000 },
+]
+
+# Low, with the glass out ahead of him. There is not always something to find.
+[search]
+steps = [
+    { do = "go" },
+    { do = "turn", to = "ahead" },
+    { do = "reach", side = "right", shoulder = 65.0, elbow = 65.0, ms = 300 },
+    { do = "prop", thing = "lens", at = "right" },
+    { do = "face", expression = "alert", along = true },
+    { do = "body", ms = 400, crouch = 0.6, nod = 9.0 },
+    { do = "nudge", dx = 34.0, ms = 1300, facing = "side" },
+    { do = "body", ms = 300, head_tilt = 8.0 },
+    { do = "wait", ms = 600 },
+    { do = "body", ms = 300, head_tilt = 0.0 },
+    { do = "nudge", dx = 34.0, ms = 1300, facing = "side" },
+    { do = "random", of = [
+        [
+            { do = "prop", thing = "rubbish", at = "yard", x = 146.0, y = -4.0, mark = 1 },
+            { do = "face", expression = "surprised", along = true },
+            { do = "sound", cue = "rise" },
+            { do = "body", ms = 350, lean = 8.0 },
+            { do = "wait", ms = 600 },
+            { do = "put_away", thing = "lens" },
+            { do = "nudge", dx = 14.0, ms = 260, facing = "side", along = true },
+            { do = "reach", side = "right", shoulder = 50.0, elbow = 20.0, grip = 0.0, ms = 300 },
+            { do = "prop", thing = "rubbish", at = "right", x = 1.0, y = 2.0 },
+            { do = "body", ms = 350, crouch = 0.0, lean = 0.0, nod = 0.0, along = true },
+            { do = "reach", side = "right", shoulder = 75.0, elbow = 60.0, ms = 350 },
+            { do = "face", expression = "pleased", ms = 1200 },
+            { do = "put_away", thing = "rubbish" },
+            { do = "let_go" },
+            { do = "nudge", dx = -14.0, ms = 260, facing = "side" },
+        ],
+        [
+            { do = "body", ms = 350, head_turn = -24.0 },
+            { do = "body", ms = 500, head_turn = 24.0 },
+            { do = "body", ms = 250, head_turn = 0.0 },
+            { do = "body", ms = 350, crouch = 0.0, nod = 0.0 },
+            { do = "put_away", thing = "lens" },
+            { do = "let_go" },
+            { do = "sound", cue = "hmm" },
+            { do = "face", expression = "thinking", ms = 1300 },
+        ],
+    ] },
+    { do = "nudge", dx = -68.0, ms = 1300 },
+]
+
+# A click opens it. He takes it back if nobody does, and he isn't hurt. Much.
+[bring_gift]
+steps = [
+    { do = "reach", side = "both", shoulder = -5.0, elbow = -80.0, ms = 300 },
+    { do = "prop", thing = "gift", at = "chest" },
+    { do = "sound", cue = "chirp" },
+    { do = "body", ms = 250, lean = 4.0, head_tilt = 6.0 },
+    { do = "face", expression = "pleased", along = true },
+    { do = "await_click", ms = 14000, then = [
+        { do = "sound", cue = "boing" },
+        { do = "prop", thing = "gift", mark = 1 },
+        { do = "effect", name = "spark" },
+        { do = "body", ms = 130, crouch = 0.4, lean = 0.0, head_tilt = 0.0 },
+        { do = "say" },
+        { do = "body", ms = 220, crouch = 0.0 },
+        { do = "face", expression = "laughing", ms = 1500 },
+        { do = "face", expression = "pleased", ms = 2000 },
+        { do = "put_away", thing = "gift" },
+        { do = "let_go" },
+        { do = "wait", ms = 250 },
+    ], otherwise = [
+        { do = "body", ms = 350, lean = 0.0, head_tilt = 0.0, nod = 12.0 },
+        { do = "face", expression = "sad", ms = 1100 },
+        { do = "put_away", thing = "gift" },
+        { do = "let_go" },
+        { do = "body", ms = 300, nod = 0.0 },
+        { do = "wait", ms = 300 },
+    ] },
+]
+
+[check_battery]
+steps = [
+    { do = "arm", side = "right", move = "tap" },
+    { do = "sound", cue = "blip" },
+    { do = "wait", ms = 450 },
+    { do = "reach", side = "both", shoulder = -5.0, elbow = -80.0, ms = 300 },
+    { do = "prop", thing = "battery", at = "chest" },
+    { do = "body", ms = 250, nod = 11.0 },
+    { do = "wait", ms = 900 },
+    { do = "body", ms = 250, nod = 0.0 },
+    { do = "wait", ms = 3500 },
+    { do = "put_away", thing = "battery" },
+    { do = "let_go" },
+    { do = "wait", ms = 250 },
+]
+
+# Home, onto the pad, and down while it lasts.
+[recharge]
+quiet_ok = true
+steps = [
+    { do = "go", speed = "walk" },
+    { do = "prop", thing = "pad", at = "chest", x = -11.0, y = 15.0 },
+    { do = "wait", ms = 500 },
+    { do = "sound", cue = "rise" },
+    { do = "prop", thing = "pad", mark = 1 },
+    { do = "body", ms = 700, crouch = 0.8, nod = 8.0 },
+    { do = "face", expression = "charging", ms = 9000 },
+    { do = "prop", thing = "pad", mark = 0 },
+    { do = "body", ms = 500, crouch = 0.0, nod = 0.0 },
+    { do = "put_away", thing = "pad" },
+    { do = "body", ms = 130, hop = 6.0 },
+    { do = "body", ms = 150, hop = 0.0 },
+    { do = "face", expression = "pleased", ms = 700 },
+]
+
+# Three places that have not been looked at lately, and home again.
+[explore]
+steps = [
+    { do = "face", expression = "alert", ms = 500 },
+    { do = "go", speed = "walk", to = "corner" },
+    { do = "body", ms = 350, lean = 6.0, head_turn = -20.0 },
+    { do = "wait", ms = 600 },
+    { do = "body", ms = 500, head_turn = 20.0 },
+    { do = "wait", ms = 500 },
+    { do = "body", ms = 250, lean = 0.0, head_turn = 0.0 },
+    { do = "go", speed = "walk", to = "anywhere" },
+    { do = "body", ms = 350, crouch = 0.6, nod = 10.0 },
+    { do = "face", expression = "thinking", ms = 1300 },
+    { do = "body", ms = 350, crouch = 0.0, nod = 0.0 },
+    { do = "go", speed = "walk", to = "edge" },
+    { do = "arm", side = "right", move = "tap" },
+    { do = "sound", cue = "thud" },
+    { do = "wait", ms = 700 },
+    { do = "body", ms = 250, nod = 10.0 },
+    { do = "body", ms = 250, nod = 0.0 },
+    { do = "go", speed = "walk", to = "home" },
+    { do = "arm", side = "right", move = "salute" },
+    { do = "wait", ms = 1100 },
 ]

@@ -57,6 +57,7 @@ events! {
     WelcomeBack => "welcome_back",
     Debrief => "debrief",
     Drift => "drift",
+    Gift => "gift",
 }
 
 #[cfg(test)]

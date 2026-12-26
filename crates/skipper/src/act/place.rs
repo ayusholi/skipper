@@ -42,7 +42,7 @@ pub enum Route {
 }
 
 impl Stage<'_> {
-    fn rect_at(&self, p: (i32, i32)) -> Rect {
+    pub fn rect_at(&self, p: (i32, i32)) -> Rect {
         Rect::new(p.0, p.1, self.size.0, self.size.1)
     }
 

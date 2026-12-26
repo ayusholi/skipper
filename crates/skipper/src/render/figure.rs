@@ -7,6 +7,7 @@ use super::age::{aged, near};
 use super::animation::{Facing, Pose};
 use super::arm;
 use super::face::draw_face;
+use super::gear;
 use super::paint::*;
 use super::power::CENTRE;
 use super::robot::{Antenna, INSET};
@@ -16,8 +17,8 @@ use super::solid::{
 };
 
 /// The middle of him, and the floor under him.
-pub(super) const MIDDLE: f32 = 60.0;
-pub(super) const FLOOR: f32 = 114.0;
+pub const MIDDLE: f32 = 60.0;
+pub const FLOOR: f32 = 114.0;
 /// Where the head nods and tilts from.
 const NECK: f32 = 86.0;
 /// We look at him from a little below, degrees.
@@ -35,6 +36,8 @@ const IRON: [Color; 2] = [rgb(0x4c, 0x4e, 0x50), rgb(0x2e, 0x30, 0x32)];
 const CREAM: Color = rgb(0xe9, 0xdf, 0xc4);
 /// Bare steel: light above, dark below.
 const PLATE: [Color; 2] = [rgb(0xa3, 0xa0, 0x98), rgb(0x6c, 0x68, 0x62)];
+/// The cable's sleeve.
+const RED: Color = rgb(0xb0, 0x38, 0x28);
 /// The dark in a gap, and round what is let into him.
 const GAP: Color = rgb(0x20, 0x18, 0x14);
 /// Half the width of his tracks, and half their depth.
@@ -90,8 +93,8 @@ impl Stance {
         let (b, t) = (&pose.body, &pose.turn);
         // Scripts are written for facing right.
         let way = if b.facing == Facing::Left { -1.0 } else { 1.0 };
-        let round = b.spin.clamp(0.0, 1.0) * 360.0;
-        let (body_yaw, head_yaw) = (t.body + round, t.head + round);
+        let round = b.spin * 360.0;
+        let (body_yaw, head_yaw) = (t.body + round, t.head + round + b.head_turn * way);
         let (crouch, lie) = (b.crouch.clamp(0.0, 1.0), b.lie.clamp(0.0, 1.0) * way);
         let lean = (b.lean.clamp(-25.0, 25.0) * way + t.lean).clamp(-25.0, 25.0);
         let tilt = b.head_tilt.clamp(-30.0, 30.0) * way;
@@ -108,7 +111,18 @@ impl Stance {
         let (s, c) = (90.0 * lie.abs()).to_radians().sin_cos();
         let over = head_out(-way, head_yaw) - foot;
         let up = (over * s - (FLOOR - NECK - sink) * c).max(0.0);
-        let whole = move |[x, y, z]: V3| {
+        let yaw = |[x, y, z]: V3, deg: f32| {
+            let (z, x) = turned((z, x - MIDDLE), deg);
+            [x + MIDDLE, y, z]
+        };
+        // Over backward, whichever way he is turned.
+        let over_back = move |p: V3| {
+            let [x, y, z] = yaw(p, -body_yaw);
+            let (y, z) = turned((y - CENTRE.1, z), b.flip * 360.0);
+            yaw([x, y + CENTRE.1, z], body_yaw)
+        };
+        let whole = move |p: V3| {
+            let [x, y, z] = if b.flip == 0.0 { p } else { over_back(p) };
             let (x, y) = turned((x - end.0, y - end.1), -90.0 * lie);
             let (x, y) = (x + end.0 + across, y + end.1 - up);
             let (x, y) = turned((x - MIDDLE, y - FLOOR), lean);
@@ -118,15 +132,11 @@ impl Stance {
             let jolt = b.jolt.clamp(-6.0, 6.0);
             [x + CENTRE.0 + jolt, y + CENTRE.1, z]
         };
-        let yaw = |[x, y, z]: V3, deg: f32| {
-            let (z, x) = turned((z, x - MIDDLE), deg);
-            [x + MIDDLE, y, z]
-        };
         let tall = (1.0 - (1.0 - CROUCH_TORSO) * crouch) * (1.0 - t.squash);
         let wide = 1.0 + t.squash * 0.5;
         Stance {
             head: Place::of(|[x, y, z]| {
-                let (y, z) = turned((y - NECK, z), t.nod);
+                let (y, z) = turned((y - NECK, z), t.nod + b.nod);
                 let (x, y) = turned((x - MIDDLE, y), tilt);
                 let [x, y, z] = yaw([x + MIDDLE, y + NECK, z], head_yaw);
                 whole([x + pose.head.0, y + sink + pose.head.1, z])
@@ -217,6 +227,12 @@ impl Stance {
             );
             all.push(round(&self.torso, &cube, spare));
         }
+        if let Some(held) = gear::chest_corners(pose) {
+            all.push(round(&self.torso, &held, spare));
+        }
+        if pose.body.cable > 0.0 {
+            all.push(round(&self.torso, &cable(pose.body.cable), 3.0));
+        }
         for a in pose.arms.iter().flatten().filter(|a| a.out > 0.02) {
             all.push(round(&self.torso, &arm::reaching(a), 8.0));
         }
@@ -241,6 +257,21 @@ fn stalk(antenna: &Antenna, sway: f32) -> [V3; 3] {
         [STALK.0 + bend.0, STALK.1 + bend.1, 0.0],
         [tip.0, tip.1, 0.0],
     ]
+}
+
+/// The cable that works loose at his back, from its socket to its plug, in the torso.
+/// `out`: how much of it hangs out.
+fn cable(out: f32) -> [V3; 7] {
+    const WAY: [V3; 7] = [
+        [60.0, 97.0, -18.0],
+        [60.0, 101.0, -29.0],
+        [60.5, 105.0, -39.0],
+        [61.5, 106.0, -49.0],
+        [63.0, 102.5, -57.0],
+        [64.5, 95.0, -61.0],
+        [65.0, 87.0, -60.0],
+    ];
+    WAY.map(|p| [0, 1, 2].map(|i| WAY[0][i] + (p[i] - WAY[0][i]) * out))
 }
 
 fn colour(c: Color) -> [f32; 3] {
@@ -414,7 +445,10 @@ impl Figure {
 
         let [foot, bend, tip] = stalk(&antenna, pose.turn.sway);
         // With nothing in front of him, his face can change without shading him again.
-        let clear = pose.carry.is_none() && pose.arms.iter().flatten().all(|a| a.out <= 0.02);
+        let clear = pose.carry.is_none()
+            && pose.body.cable == 0.0
+            && pose.gear.iter().all(Option::is_none)
+            && pose.arms.iter().flatten().all(|a| a.out <= 0.02);
         let head_is = (stance.head, [foot, bend, tip], clear);
         if stage.head != Some(head_is) {
             head.copy(body);
@@ -455,6 +489,26 @@ impl Figure {
                 put(top, m, Mat::Painted(side), &stance.torso, 0.0);
             }
         }
+        if pose.body.cable > 0.0 {
+            let way = cable(pose.body.cable).map(|p| stance.torso.at(p));
+            let last = way.len() - 2;
+            for (i, p) in way.windows(2).enumerate() {
+                let (r, c) = if i == last {
+                    (2.6, IRON[0])
+                } else {
+                    (1.5, RED)
+                };
+                put(
+                    top,
+                    &self.tube,
+                    flat(c),
+                    &Place::between(p[0], p[1], r),
+                    0.0,
+                );
+                put(top, &self.ball, flat(c), &Place::ball(p[1], r), 0.0);
+            }
+        }
+        gear::draw_held(top, pose, stance, scale, INSET);
         for a in pose.arms.iter().flatten().filter(|a| a.out > 0.02) {
             let [port, elbow, hand] = arm::reaching(a);
             let at = |p| stance.torso.at(p);

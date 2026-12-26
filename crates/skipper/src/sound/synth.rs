@@ -31,6 +31,14 @@ pub enum Sound {
     Thud,
     /// "Bliip-ip-ip": one longer blip and two quick ones, while he gets his words ready.
     Blip,
+    /// One stroke of a broom.
+    Sweep,
+    /// Two hands meeting.
+    Clap,
+    /// Four notes on the keys.
+    Tune,
+    /// A cloth on glass.
+    Squeak,
 }
 
 impl Sound {
@@ -50,11 +58,15 @@ impl Sound {
             "boing" => Sound::Boing,
             "thud" => Sound::Thud,
             "blip" => Sound::Blip,
+            "sweep" => Sound::Sweep,
+            "clap" => Sound::Clap,
+            "tune" => Sound::Tune,
+            "squeak" => Sound::Squeak,
             _ => return None,
         })
     }
 
-    pub const ALL: [Sound; 12] = [
+    pub const ALL: [Sound; 16] = [
         Sound::Chirp,
         Sound::Rise,
         Sound::Fall,
@@ -67,6 +79,10 @@ impl Sound {
         Sound::Boing,
         Sound::Thud,
         Sound::Blip,
+        Sound::Sweep,
+        Sound::Clap,
+        Sound::Tune,
+        Sound::Squeak,
     ];
 }
 
@@ -182,8 +198,17 @@ fn notes(sound: Sound) -> Vec<Note> {
             vibrato: (5.5, 0.035),
             ..note(0.0, 0.58, 700.0, 260.0, Sine, 0.8)
         }],
-        // Not made of notes: see `whoosh`.
-        Sound::Whoosh | Sound::Static => Vec::new(),
+        // Not made of notes: see `render`.
+        Sound::Whoosh | Sound::Static | Sound::Sweep | Sound::Clap => Vec::new(),
+        Sound::Tune => [523.0, 659.0, 784.0, 659.0]
+            .into_iter()
+            .enumerate()
+            .map(|(i, f)| note(i as f32 * 0.13, 0.15, f, f, Triangle, 0.6))
+            .collect(),
+        Sound::Squeak => vec![
+            note(0.0, 0.12, 1250.0, 1700.0, Sine, 0.45),
+            note(0.15, 0.13, 1650.0, 1300.0, Sine, 0.4),
+        ],
         Sound::Blip => vec![
             note(0.0, 0.13, 1100.0, 1250.0, Sine, 0.7),
             note(0.17, 0.045, 1500.0, 1520.0, Sine, 0.6),
@@ -207,11 +232,18 @@ fn notes(sound: Sound) -> Vec<Note> {
 
 /// Mono samples at [`SAMPLE_RATE`], within -1..=1, scaled by `volume` (0..=1).
 pub fn render(sound: Sound, volume: f32) -> Vec<f32> {
-    if sound == Sound::Whoosh {
-        return whoosh().into_iter().map(|s| s * volume).collect();
-    }
-    if sound == Sound::Static {
-        return crackle().into_iter().map(|s| s * volume).collect();
+    let noise = match sound {
+        Sound::Whoosh => Some(whoosh()),
+        Sound::Static => Some(crackle()),
+        // Dry and even, and a slap that is gone at once.
+        Sound::Sweep => Some(brushed(0.3, 1900.0, |t| (PI * t).sin())),
+        Sound::Clap => Some(brushed(0.13, 1300.0, |t| {
+            (t / 0.04).min(1.0) * (1.0 - t).powi(4)
+        })),
+        _ => None,
+    };
+    if let Some(noise) = noise {
+        return noise.into_iter().map(|s| s * volume).collect();
     }
     let notes = notes(sound);
     let index = |seconds: f32| (seconds * SAMPLE_RATE as f32).round() as usize;
@@ -253,6 +285,26 @@ fn whoosh() -> Vec<f32> {
     if loudest > 0.0 {
         out.iter_mut().for_each(|s| *s *= PEAK / loudest);
     }
+    out
+}
+
+/// Noise round `pitch`, as loud over its length (0 to 1) as `shape` says.
+fn brushed(seconds: f32, pitch: f32, shape: impl Fn(f32) -> f32) -> Vec<f32> {
+    let rate = SAMPLE_RATE as f32;
+    let len = (seconds * rate) as usize;
+    let mut rng = fastrand::Rng::with_seed(5);
+    let (mut low, mut band) = (0.0f32, 0.0f32);
+    let f = 2.0 * (PI * pitch / rate).sin();
+    let mut out: Vec<f32> = (0..len)
+        .map(|i| {
+            low += f * band;
+            let high = rng.f32() * 2.0 - 1.0 - low - 0.5 * band;
+            band += f * high;
+            band * shape(i as f32 / (len - 1) as f32)
+        })
+        .collect();
+    let loudest = out.iter().fold(0.0f32, |m, s| m.max(s.abs()));
+    out.iter_mut().for_each(|s| *s *= 0.55 / loudest.max(1e-6));
     out
 }
 

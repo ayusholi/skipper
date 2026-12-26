@@ -9,6 +9,7 @@ pub mod corner;
 pub mod crew;
 mod face;
 pub mod figure;
+pub mod gear;
 pub mod input;
 mod matrix;
 pub mod menu;

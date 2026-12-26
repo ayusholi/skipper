@@ -132,8 +132,8 @@ impl App {
         let (x11, robot) = (self.x11.as_ref()?, self.robot.as_ref()?);
         let size = robot.rect();
         let scale = robot.overlay.window.scale_factor();
-        let start = || start_position(x11, None, (size.w, size.h), scale);
-        self.config.position.or_else(start).or(Some(robot.at))
+        // On a screen that is there: the one he was left on may be unplugged.
+        start_position(x11, self.config.position, (size.w, size.h), scale).or(Some(robot.at))
     }
 
     /// Show, hide, move and draw the corner. Returns when to come back.

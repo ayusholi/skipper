@@ -128,14 +128,18 @@ impl Weight {
         }
     }
 
-    /// The window moved to `pos` (any origin).
-    pub fn on_moved(&mut self, pos: (f32, f32)) {
+    /// The window moved to `pos` (any origin). `on_wall`: it's going up that turns his tracks.
+    pub fn on_moved(&mut self, pos: (f32, f32), on_wall: bool) {
         let Some(prev) = self.at.replace(pos) else {
             // Just where we start: no jolt.
             self.trail = [pos.0, pos.1].map(|x| Spring { x, v: 0.0 });
             return;
         };
-        self.tread += pos.0 - prev.0;
+        self.tread += if on_wall {
+            prev.1 - pos.1
+        } else {
+            pos.0 - prev.0
+        };
         if pos != prev {
             self.settled = false;
         }
@@ -294,7 +298,7 @@ mod tests {
         fn new() -> Run {
             let t = Instant::now();
             let mut w = Weight::new(t);
-            w.on_moved((500.0, 300.0));
+            w.on_moved((500.0, 300.0), false);
             let mut r = Run {
                 w,
                 t,
@@ -314,7 +318,7 @@ mod tests {
                     self.x += speed.0 * DT.as_secs_f32();
                     self.y += speed.1 * DT.as_secs_f32();
                     if speed != (0.0, 0.0) {
-                        self.w.on_moved((self.x, self.y));
+                        self.w.on_moved((self.x, self.y), false);
                     }
                     self.w.step(self.t, aim);
                     self.w.turn()

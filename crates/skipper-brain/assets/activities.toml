@@ -334,6 +334,159 @@ cooldown_min = 45
 weight = 0.6
 then = [{ id = "proud", odds = 0.3 }]
 
+# The funny ones. While you work only those that stay where he is come up.
+[[activity]]
+id = "slip"
+doing = "Slipping on a bolt"
+category = "funny"
+energy = 2
+when = "user_idle"
+place = "here"
+cooldown_min = 90
+weight = 0.4
+then = [{ id = "laugh", odds = 0.3 }]
+
+[[activity]]
+id = "bump_wall"
+doing = "Running into the edge"
+category = "funny"
+energy = 2
+mood = { energy = 0.6 }
+after = { irritation = 0.05 }
+when = "user_idle"
+place = "edge"
+cooldown_min = 120
+weight = 0.3
+then = [{ id = "embarrassed", odds = 0.3 }]
+
+[[activity]]
+id = "doze_standing"
+doing = "Nodding off"
+category = "funny"
+energy = 0
+mood = { energy = -1.0 }
+after = { energy = 0.05 }
+quiet_ok = true
+place = "here"
+cooldown_min = 45
+weight = 0.6
+
+[[activity]]
+id = "chase_tail"
+doing = "Chasing a loose cable"
+category = "funny"
+energy = 2
+mood = { energy = 0.6, irritation = 0.3 }
+after = { energy = -0.05 }
+when = "user_idle"
+place = "here"
+cooldown_min = 90
+weight = 0.5
+then = [{ id = "dizzy", odds = 0.6 }]
+
+[[activity]]
+id = "dance"
+doing = "Dancing"
+category = "funny"
+energy = 1
+mood = { energy = 0.8, pride = 0.4 }
+after = { energy = -0.1, irritation = -0.05 }
+place = "here"
+cooldown_min = 60
+weight = 0.4
+
+[[activity]]
+id = "backflip"
+doing = "Trying a backflip"
+category = "funny"
+energy = 3
+mood = { energy = 1.0, pride = 0.4 }
+after = { energy = -0.15, pride = 0.05 }
+when = "user_idle"
+place = "here"
+cooldown_min = 120
+weight = 0.4
+
+[[activity]]
+id = "sneak"
+doing = "Lying in wait"
+category = "funny"
+energy = 2
+mood = { energy = 0.5 }
+after = { energy = -0.05 }
+when = "user_idle"
+place = "edge"
+cooldown_min = 120
+weight = 0.3
+
+[[activity]]
+id = "play_dead"
+doing = "Playing dead"
+category = "funny"
+energy = 1
+mood = { pride = 0.3 }
+place = "here"
+cooldown_min = 90
+weight = 0.4
+
+[[activity]]
+id = "celebrate_nothing"
+doing = "Celebrating nothing"
+category = "funny"
+energy = 1
+mood = { energy = 0.4, pride = 0.8 }
+after = { pride = -0.05 }
+place = "here"
+cooldown_min = 90
+weight = 0.4
+then = [{ id = "embarrassed", odds = 0.2 }]
+
+[[activity]]
+id = "run_circles"
+doing = "Running in circles"
+category = "funny"
+energy = 3
+mood = { energy = 1.0 }
+after = { energy = -0.1 }
+when = "user_idle"
+place = "bottom"
+cooldown_min = 240
+weight = 0.1
+then = [{ id = "dizzy", odds = 0.7 }]
+
+[[activity]]
+id = "crawl"
+doing = "Crawling"
+category = "funny"
+energy = 1
+mood = { energy = 0.3 }
+when = "user_idle"
+place = "here"
+cooldown_min = 240
+weight = 0.1
+
+[[activity]]
+id = "stretch_walk"
+doing = "Stretching his tracks"
+category = "funny"
+energy = 1
+mood = { energy = -0.3 }
+after = { energy = 0.05 }
+when = "user_idle"
+place = "here"
+cooldown_min = 240
+weight = 0.15
+
+[[activity]]
+id = "dizzy"
+doing = "Being dizzy"
+category = "funny"
+energy = 1
+place = "here"
+cooldown_min = 5
+weight = 0.0
+# Never picked on its own: it only follows a lot of turning.
+
 # Sent when a focus session starts, never picked by the routine (weight 0).
 [[activity]]
 id = "take_post"
@@ -372,3 +525,526 @@ energy = 1
 place = "home"
 cooldown_min = 0
 weight = 0.0
+
+# He keeps the place clean, mostly when nobody is looking.
+[[activity]]
+id = "sweep_dust"
+doing = "Sweeping up"
+category = "cleaning"
+energy = 1
+after = { irritation = -0.05 }
+when = "user_idle"
+place = "bottom"
+cooldown_min = 180
+weight = 0.3
+
+[[activity]]
+id = "pick_rubbish"
+doing = "Picking up rubbish"
+category = "cleaning"
+energy = 1
+mood = { irritation = 0.4 }
+when = "user_idle"
+place = "bottom"
+cooldown_min = 180
+weight = 0.3
+
+[[activity]]
+id = "vacuum"
+doing = "Vacuuming"
+category = "cleaning"
+energy = 2
+mood = { energy = 0.4 }
+after = { energy = -0.05 }
+when = "user_idle"
+place = "bottom"
+cooldown_min = 240
+weight = 0.25
+
+[[activity]]
+id = "mop"
+doing = "Mopping up"
+category = "cleaning"
+energy = 1
+when = "user_idle"
+place = "bottom"
+cooldown_min = 240
+weight = 0.25
+
+[[activity]]
+id = "organise"
+doing = "Putting things in order"
+category = "cleaning"
+energy = 1
+after = { pride = 0.05 }
+when = "user_idle"
+place = "bottom"
+cooldown_min = 180
+weight = 0.3
+
+[[activity]]
+id = "dust_off"
+doing = "Dusting himself off"
+category = "cleaning"
+energy = 1
+when = "user_idle"
+place = "bottom"
+cooldown_min = 180
+weight = 0.25
+
+[[activity]]
+id = "empty_bin"
+doing = "Emptying the bin"
+category = "cleaning"
+energy = 2
+when = "user_idle"
+place = "bottom"
+cooldown_min = 240
+weight = 0.25
+
+[[activity]]
+id = "water_plant"
+doing = "Watering a plant"
+category = "cleaning"
+energy = 1
+mood = { concern = 0.5 }
+after = { concern = -0.05 }
+when = "user_idle"
+place = "bottom"
+cooldown_min = 240
+weight = 0.3
+
+[[activity]]
+id = "clean_window"
+doing = "Cleaning a window that is not there"
+category = "cleaning"
+energy = 1
+when = "user_idle"
+place = "bottom"
+cooldown_min = 180
+weight = 0.3
+
+[[activity]]
+id = "take_out_rubbish"
+doing = "Taking out the rubbish"
+category = "cleaning"
+energy = 1
+when = "user_idle"
+place = "edge"
+cooldown_min = 240
+weight = 0.25
+
+# Games and hobbies. `paint_canvas`, as `paint` is the picture in his corner.
+[[activity]]
+id = "football"
+doing = "Playing football"
+category = "games"
+energy = 3
+mood = { energy = 0.8 }
+after = { energy = -0.1 }
+when = "user_idle"
+place = "bottom"
+cooldown_min = 180
+weight = 0.3
+
+[[activity]]
+id = "basketball"
+doing = "Playing basketball"
+category = "games"
+energy = 3
+mood = { energy = 0.8 }
+after = { energy = -0.1 }
+when = "user_idle"
+place = "bottom"
+cooldown_min = 180
+weight = 0.3
+
+[[activity]]
+id = "paint_canvas"
+doing = "Painting"
+category = "games"
+energy = 1
+mood = { pride = 0.4 }
+after = { pride = 0.05, irritation = -0.05 }
+when = "user_idle"
+place = "bottom"
+cooldown_min = 240
+weight = 0.3
+
+[[activity]]
+id = "ball_toss"
+doing = "Tossing a ball"
+category = "games"
+energy = 2
+mood = { energy = 0.4 }
+when = "user_idle"
+place = "here"
+cooldown_min = 120
+weight = 0.3
+
+[[activity]]
+id = "build_blocks"
+doing = "Building with blocks"
+category = "games"
+energy = 2
+when = "user_idle"
+place = "bottom"
+cooldown_min = 180
+weight = 0.3
+
+[[activity]]
+id = "read_book"
+doing = "Reading"
+category = "games"
+energy = 0
+mood = { energy = -0.4 }
+after = { irritation = -0.05 }
+quiet_ok = true
+place = "here"
+cooldown_min = 120
+weight = 0.4
+
+[[activity]]
+id = "play_keyboard"
+doing = "Playing the keyboard"
+category = "games"
+energy = 2
+mood = { pride = 0.4 }
+after = { irritation = -0.05 }
+when = "user_idle"
+place = "here"
+cooldown_min = 180
+weight = 0.25
+
+[[activity]]
+id = "exercise"
+doing = "Lifting weights"
+category = "games"
+energy = 2
+mood = { energy = 0.6 }
+after = { energy = -0.1, pride = 0.05 }
+when = "user_idle"
+place = "here"
+cooldown_min = 240
+weight = 0.3
+
+[[activity]]
+id = "fish"
+doing = "Fishing"
+category = "games"
+energy = 1
+mood = { energy = -0.4 }
+when = "user_idle"
+place = "bottom"
+cooldown_min = 240
+weight = 0.25
+
+[[activity]]
+id = "paper_plane"
+doing = "Flying a paper plane"
+category = "games"
+energy = 2
+when = "user_idle"
+place = "bottom"
+cooldown_min = 180
+weight = 0.3
+
+# Tricks.
+[[activity]]
+id = "climb_ladder"
+doing = "Climbing a ladder"
+category = "tricks"
+energy = 2
+mood = { energy = 0.5 }
+after = { energy = -0.05 }
+when = "user_idle"
+place = "bottom"
+cooldown_min = 240
+weight = 0.25
+
+[[activity]]
+id = "slide"
+doing = "Sliding"
+category = "tricks"
+energy = 2
+mood = { energy = 0.8 }
+when = "user_idle"
+place = "bottom"
+cooldown_min = 180
+weight = 0.25
+
+[[activity]]
+id = "roll"
+doing = "Rolling"
+category = "tricks"
+energy = 3
+mood = { energy = 0.8 }
+after = { energy = -0.1 }
+when = "user_idle"
+place = "bottom"
+cooldown_min = 240
+weight = 0.2
+then = [{ id = "dizzy", odds = 0.4 }]
+
+[[activity]]
+id = "balance"
+doing = "Balancing on one track"
+category = "tricks"
+energy = 1
+when = "user_idle"
+place = "here"
+cooldown_min = 180
+weight = 0.25
+
+[[activity]]
+id = "hop"
+doing = "Hopping on one track"
+category = "tricks"
+energy = 2
+mood = { energy = 0.6 }
+when = "user_idle"
+place = "here"
+cooldown_min = 120
+weight = 0.3
+
+[[activity]]
+id = "spin_jump"
+doing = "Doing a spin jump"
+category = "tricks"
+energy = 3
+mood = { energy = 0.8 }
+after = { energy = -0.1 }
+when = "user_idle"
+place = "here"
+cooldown_min = 180
+weight = 0.25
+
+[[activity]]
+id = "wall_climb"
+doing = "Climbing the edge of the screen"
+category = "tricks"
+energy = 3
+mood = { energy = 0.8 }
+after = { energy = -0.1 }
+when = "user_idle"
+place = "edge"
+cooldown_min = 240
+weight = 0.2
+
+[[activity]]
+id = "duck"
+doing = "Ducking a ball"
+category = "tricks"
+energy = 2
+when = "user_idle"
+place = "bottom"
+cooldown_min = 240
+weight = 0.25
+
+[[activity]]
+id = "somersault"
+doing = "Doing a somersault"
+category = "tricks"
+energy = 3
+mood = { energy = 1.0 }
+after = { energy = -0.15, pride = 0.05 }
+when = "user_idle"
+place = "bottom"
+cooldown_min = 240
+weight = 0.2
+
+[[activity]]
+id = "balance_object"
+doing = "Balancing a broom"
+category = "tricks"
+energy = 2
+mood = { pride = 0.4 }
+when = "user_idle"
+place = "bottom"
+cooldown_min = 240
+weight = 0.25
+
+# For you. `thumbs_up`, `clap` and `celebrate_work` answer something you did (`Mind::soon`), so
+# they are never picked.
+[[activity]]
+id = "high_five"
+doing = "Holding out for a high five"
+category = "social"
+energy = 1
+mood = { energy = 0.4, pride = 0.4 }
+place = "here"
+cooldown_min = 300
+weight = 0.2
+
+[[activity]]
+id = "handshake"
+doing = "Offering a handshake"
+category = "social"
+energy = 1
+mood = { pride = 0.4 }
+place = "here"
+cooldown_min = 360
+weight = 0.15
+
+[[activity]]
+id = "thumbs_up"
+doing = "Giving a thumbs up"
+category = "social"
+energy = 1
+place = "here"
+cooldown_min = 0
+weight = 0.0
+
+[[activity]]
+id = "point_at"
+doing = "Pointing something out"
+category = "social"
+energy = 1
+when = "user_idle"
+place = "here"
+cooldown_min = 240
+weight = 0.15
+
+[[activity]]
+id = "clap"
+doing = "Clapping"
+category = "social"
+energy = 1
+place = "here"
+cooldown_min = 0
+weight = 0.0
+
+[[activity]]
+id = "heart"
+doing = "Being fond of you"
+category = "social"
+energy = 1
+mood = { irritation = -0.9 }
+place = "here"
+cooldown_min = 480
+weight = 0.1
+
+[[activity]]
+id = "shake_head"
+doing = "Shaking his head"
+category = "social"
+energy = 0
+mood = { irritation = 0.8 }
+place = "here"
+cooldown_min = 120
+weight = 0.2
+
+[[activity]]
+id = "nod"
+doing = "Nodding to himself"
+category = "social"
+energy = 0
+mood = { pride = 0.4 }
+place = "here"
+cooldown_min = 90
+weight = 0.3
+
+[[activity]]
+id = "call_attention"
+doing = "Calling for attention"
+category = "social"
+energy = 2
+mood = { energy = 0.5 }
+when = "user_idle"
+place = "here"
+cooldown_min = 300
+weight = 0.15
+
+[[activity]]
+id = "celebrate_work"
+doing = "Celebrating"
+category = "social"
+energy = 1
+after = { energy = -0.05 }
+place = "here"
+cooldown_min = 0
+weight = 0.0
+
+# Useful. The brain starts `break_reminder` itself, along with the words for it.
+[[activity]]
+id = "notice_board"
+doing = "Holding up a notice"
+category = "helpful"
+energy = 1
+place = "here"
+cooldown_min = 180
+weight = 0.25
+
+[[activity]]
+id = "show_time"
+doing = "Showing the time"
+category = "helpful"
+energy = 0
+quiet_ok = true
+place = "here"
+cooldown_min = 120
+weight = 0.25
+
+[[activity]]
+id = "break_reminder"
+doing = "Suggesting a break"
+category = "helpful"
+energy = 1
+place = "near_work"
+cooldown_min = 0
+weight = 0.0
+
+[[activity]]
+id = "search"
+doing = "Searching"
+category = "helpful"
+energy = 1
+when = "user_idle"
+place = "bottom"
+cooldown_min = 180
+weight = 0.3
+
+[[activity]]
+id = "bring_gift"
+doing = "Bringing you something"
+category = "helpful"
+energy = 1
+mood = { pride = 0.5 }
+place = "here"
+cooldown_min = 480
+weight = 0.15
+line = "gift"
+
+[[activity]]
+id = "check_battery"
+doing = "Checking the battery"
+category = "helpful"
+energy = 0
+mood = { concern = 0.6 }
+place = "here"
+cooldown_min = 240
+weight = 0.2
+
+[[activity]]
+id = "recharge"
+doing = "Recharging"
+category = "helpful"
+energy = 0
+mood = { energy = -1.0 }
+after = { energy = 0.15 }
+quiet_ok = true
+place = "home"
+cooldown_min = 180
+weight = 0.3
+
+[[activity]]
+id = "explore"
+doing = "Exploring"
+category = "helpful"
+energy = 2
+mood = { energy = 0.5 }
+after = { energy = -0.05 }
+when = "user_idle"
+place = "here"
+cooldown_min = 240
+weight = 0.2

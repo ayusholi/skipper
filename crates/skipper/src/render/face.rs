@@ -127,8 +127,29 @@ const SURPRISED_EYE: [&str; 10] = [
     ".#######.",
 ];
 
+/// A spiral; each frame it has gone a quarter turn further.
+const DIZZY_EYE: [&str; 9] = [
+    "..#####..",
+    ".#.....#.",
+    "#..##...#",
+    "#.#..#..#",
+    "#.#.##..#",
+    "#.#....#.",
+    "#..####..",
+    ".#.......",
+    "..######.",
+];
+
+const CROSS_EYE: [&str; 7] = [
+    "##...##", ".##.##.", "..###..", "...#...", "..###..", ".##.##.", "##...##",
+];
+
 /// Thin arcs, upturned (a laugh).
 const LAUGH_EYE: [&str; 3] = ["..###..", ".#...#.", "#.....#"];
+
+const HEART_EYE: [&str; 6] = [
+    ".##.##.", "#######", "#######", ".#####.", "..###..", "...#...",
+];
 
 /// Eyes cast down.
 const DOWN_EYE: [&str; 3] = ["#######", "#######", ".#####."];
@@ -140,7 +161,7 @@ const FOCUS_EYE: [&str; 6] = [
 const FOCUS_EYE_ROWS: (usize, usize) = (2, 6);
 
 /// 3x5 digits.
-const DIGITS: [[&str; 5]; 10] = [
+pub(super) const DIGITS: [[&str; 5]; 10] = [
     ["###", "#.#", "#.#", "#.#", "###"],
     [".#.", "##.", ".#.", ".#.", "###"],
     ["###", "..#", "###", "#..", "###"],
@@ -305,6 +326,21 @@ fn shy_eye(col: i32) -> Item {
     eye
 }
 
+/// A spiral eye after `quarters` quarter turns.
+fn dizzy_eye(col: i32, quarters: usize) -> Item {
+    let mut eye = Item::art(col, 2, Ink::Mint, &DIZZY_EYE);
+    for _ in 0..quarters % 4 {
+        let n = eye.cells.len();
+        let was = eye.cells.clone();
+        for (r, row) in eye.cells.iter_mut().enumerate() {
+            for (c, cell) in row.iter_mut().enumerate() {
+                *cell = was[n - 1 - c][r];
+            }
+        }
+    }
+    eye
+}
+
 /// Height of each bar, one row per step of the loop.
 const BARS: [[usize; 7]; BAR_FRAMES as usize] = [
     [5, 9, 13, 7, 10, 4, 8],
@@ -377,6 +413,10 @@ pub(super) fn items(pose: &Pose) -> Vec<Item> {
             mint(20, 4, &PLEASED_EYE),
             mint(11, 12, &GRIN),
         ],
+        Heart => {
+            let eye = |col| Item::art(col, 4, Ink::Alert, &HEART_EYE);
+            vec![eye(5), eye(20), mint(11, 12, &GRIN)]
+        }
         Annoyed => vec![
             blink(&ANNOYED_LEFT, 5, ANNOYED_EYE_ROWS),
             blink(&ANNOYED_RIGHT, 20, ANNOYED_EYE_ROWS),
@@ -477,6 +517,12 @@ pub(super) fn items(pose: &Pose) -> Vec<Item> {
             mint(4, 1, &SURPRISED_EYE),
             mint(19, 1, &SURPRISED_EYE),
             mint(14, 13, &OH),
+        ],
+        Dizzy => vec![dizzy_eye(4, f), dizzy_eye(19, f), mint(10, 13, &WOBBLY)],
+        Out => vec![
+            mint(5, 3, &CROSS_EYE),
+            mint(20, 3, &CROSS_EYE),
+            mint(11, 14, &FLAT),
         ],
         Music => vec![bars(f)],
         Focus => vec![

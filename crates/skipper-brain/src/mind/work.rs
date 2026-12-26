@@ -317,12 +317,13 @@ impl Mind {
         out: &mut Vec<Out>,
     ) {
         let now = self.now();
+        let line = self.words_for(activity);
         out.push(Out {
             to: body.to_string(),
             command: BrainCommand::Perform {
                 activity: activity.into(),
                 place,
-                line: None,
+                line,
                 asked,
             },
         });

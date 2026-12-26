@@ -7,7 +7,7 @@ use skipper_protocol::{Hand, Mood};
 use tiny_skia::{Color, Pixmap, PixmapPaint, Transform};
 
 use super::crew;
-use super::props::Scene;
+use super::props::{Scene, paint_week};
 use super::robot::{FIGURE, INSET};
 
 /// Between one thing and the next, logical px.
@@ -151,9 +151,10 @@ impl Stands {
             (x - GAP - wide / 2.0, floor)
         };
         if !self.painting.is_empty() {
-            scene.easel(&self.painting, next(EASEL_W));
+            let week = |pm: &mut Pixmap, ts| paint_week(pm, &self.painting, ts);
+            scene.easel(week, next(EASEL_W));
         }
-        scene.plant(self.plant(), next(PLANT_W));
+        scene.plant(self.plant(), 0.0, next(PLANT_W));
         if self.kept > 0 {
             scene.crate_box(self.kept, next(CRATE_W));
         }

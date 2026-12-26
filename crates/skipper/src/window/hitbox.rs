@@ -161,6 +161,14 @@ mod tests {
         bodies.push(Body { lie: 1.0, ..n });
         bodies.push(Body { lie: 0.5, ..n });
         bodies.push(Body { spin: 0.3, ..n });
+        for flip in [0.1, 0.35, 0.6] {
+            bodies.push(Body { flip, ..n });
+        }
+        bodies.push(Body {
+            spin: 0.2,
+            cable: 1.0,
+            ..n
+        });
         bodies.push(Body { crouch: 1.0, ..n });
         bodies.push(Body {
             lie: 1.0,

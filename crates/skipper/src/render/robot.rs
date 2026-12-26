@@ -15,6 +15,7 @@ use tiny_skia::{
 use super::arm::{ArmPose, Side};
 use super::crew::mixed;
 use super::figure::{Figure, GRILLE, Stance, TRACK_LOOP};
+use super::gear::{GearKey, HELD_MOST, Placed};
 use super::paint::*;
 use super::props;
 use crate::render::animation::{Body, CHARGE_STEPS, Expression, Facing, Pose, Turn};
@@ -67,13 +68,15 @@ pub struct FrameKey {
     body: BodyKey,
     turn: TurnKey,
     carry: Option<bool>,
+    gear: [Option<GearKey>; HELD_MOST],
     desk: bool,
     dark: bool,
     charge: u8,
 }
 
-/// Facing, then head tilt, lean (whole degrees), crouch, lie and spin (5% steps), jolt (whole px).
-type BodyKey = (Facing, i32, i32, i32, i32, i32, i32);
+/// Facing, then head tilt, lean, head turn and nod (whole degrees), jolt (whole px), and in
+/// 5% steps: crouch, lie, spin, flip, cable and aloft.
+type BodyKey = (Facing, [i32; 11]);
 
 /// Body, head, nod and lean (half degrees), squash (1% steps), sway (px), tilt (half degrees).
 type TurnKey = [i32; 7];
@@ -92,13 +95,13 @@ impl FrameKey {
 
     /// A picture likely to be wanted again: he stands, and only his face is busy.
     fn lasts(&self) -> bool {
-        let (_, tilt, lean, crouch, lie, spin, jolt) = self.body;
         self.head_px == (0, 0)
             && self.bolt.is_none()
             && self.thruster == 0
             && self.arms.iter().all(Option::is_none)
             && self.carry.is_none()
-            && [tilt, lean, crouch, lie, spin, jolt] == [0; 6]
+            && self.gear.iter().all(Option::is_none)
+            && self.body.1 == [0; 11]
             && self.turn[3..] == [0; 4]
     }
 }
@@ -170,12 +173,19 @@ impl RobotRenderer {
             }),
             body: (
                 body.facing,
-                body.head_tilt as i32,
-                body.lean as i32,
-                q(body.crouch, 20.0),
-                q(body.lie, 20.0),
-                q(body.spin, 20.0),
-                body.jolt as i32,
+                [
+                    body.head_tilt as i32,
+                    body.lean as i32,
+                    body.head_turn as i32,
+                    body.nod as i32,
+                    body.jolt as i32,
+                    q(body.crouch, 20.0),
+                    q(body.lie, 20.0),
+                    q(body.spin, 20.0),
+                    q(body.flip, 20.0),
+                    q(body.cable, 20.0),
+                    q(body.aloft, 20.0),
+                ],
             ),
             turn: [
                 q(pose.turn.body, 2.0),
@@ -187,6 +197,7 @@ impl RobotRenderer {
                 q(pose.turn.tilt, 2.0),
             ],
             carry: pose.carry,
+            gear: pose.gear.map(|g| g.map(|g| g.key(self.scale))),
             desk: pose.desk,
             dark: pose.dark,
             charge: pose.charge,
@@ -196,6 +207,8 @@ impl RobotRenderer {
     /// The pose this key stands for (everything snapped to what's actually drawn).
     fn snapped(&self, key: FrameKey) -> Pose {
         let s = self.scale;
+        let (facing, [head_tilt, lean, head_turn, nod, jolt, parts @ ..]) = key.body;
+        let [crouch, lie, spin, flip, cable, aloft] = parts.map(|v| v as f32 / 20.0);
         Pose {
             eye_open: key.eye as f32 / 20.0,
             look: (key.look.0 as f32 / 10.0, key.look.1 as f32 / 10.0),
@@ -220,13 +233,18 @@ impl RobotRenderer {
                 })
             }),
             body: Body {
-                facing: key.body.0,
-                head_tilt: key.body.1 as f32,
-                lean: key.body.2 as f32,
-                crouch: key.body.3 as f32 / 20.0,
-                lie: key.body.4 as f32 / 20.0,
-                spin: key.body.5 as f32 / 20.0,
-                jolt: key.body.6 as f32,
+                facing,
+                head_tilt: head_tilt as f32,
+                lean: lean as f32,
+                head_turn: head_turn as f32,
+                nod: nod as f32,
+                jolt: jolt as f32,
+                crouch,
+                lie,
+                spin,
+                flip,
+                cable,
+                aloft,
                 // Already folded into bob and tread.
                 ..Body::NEUTRAL
             },
@@ -243,6 +261,7 @@ impl RobotRenderer {
                 }
             },
             carry: key.carry,
+            gear: key.gear.map(|g| g.map(|g| Placed::of_key(g, s))),
             desk: key.desk,
             dark: key.dark,
             charge: key.charge,
@@ -300,7 +319,10 @@ const CHARGE: Color = rgb(0x46, 0xdd, 0x5a);
 pub(super) fn draw_shadow(pm: &mut Pixmap, pose: &Pose, scale: f32) {
     let (s, c) = pose.turn.body.to_radians().sin_cos();
     let standing = (38.0 * c).hypot(25.0 * s) + 3.0;
-    let rx = standing + (54.0 - standing) * pose.body.lie + pose.bob;
+    let rx = (standing + (54.0 - standing) * pose.body.lie + pose.bob) * (1.0 - pose.body.aloft);
+    if rx < 1.0 {
+        return;
+    }
     soft_shadow(pm, (60.0, 113.6), (rx, 5.6), figure_ts(scale));
 }
 
@@ -493,6 +515,7 @@ impl Antenna {
             }
             Expression::Thinking => ((-10.0, 1.5), BOLT, 0.85),
             Expression::Sad | Expression::Crying => ((10.0, 7.0), AMBER, 0.25),
+            Expression::Out => ((12.0, 9.0), AMBER, 0.0),
             _ => ((0.0, 0.0), AMBER, 0.8),
         };
         let on = dark || expression == Expression::Sleeping;
@@ -547,6 +570,7 @@ fn draw_glow(pm: &mut Pixmap, antenna: &Antenna, (x, y): (f32, f32), ts: Transfo
 mod tests {
     use super::*;
     use crate::render::arm::{Move, Side, pose_at};
+    use crate::render::gear;
     use crate::render::solid::CLEATS;
     use std::time::{Duration, Instant};
 
@@ -647,22 +671,22 @@ mod tests {
         use crate::act::player::Player;
         use crate::act::script::Catalogue;
         use crate::render::animation::Animator;
-        let whole = |pose: Pose, what: &str| {
+        // Where he touches the edge of his window, if he does.
+        let cut = |pose: Pose| {
             let pm = render_at(pose, 1.0);
             let (w, h) = (pm.width(), pm.height());
-            let edge = (0..w)
+            (0..w)
                 .flat_map(|x| [(x, 0), (x, h - 1)])
-                .chain((0..h).flat_map(|y| [(0, y), (w - 1, y)]));
-            for (x, y) in edge {
-                assert!(alpha(&pm, x, y) < 90, "{what}: ({x},{y}) {:?}", pose.body);
-            }
+                .chain((0..h).flat_map(|y| [(0, y), (w - 1, y)]))
+                .find(|&(x, y)| alpha(&pm, x, y) >= 90)
         };
+        let all = std::sync::Mutex::new(std::collections::BTreeMap::new());
         let catalogue = Catalogue::builtin();
         let t0 = Instant::now();
         // Each direction on its own thread: they have nothing to do with each other.
         std::thread::scope(|s| {
             for (i, yaw) in [18.0_f32, -18.0, 60.0, -60.0].into_iter().enumerate() {
-                let (catalogue, whole) = (&catalogue, &whole);
+                let (catalogue, cut, all) = (&catalogue, &cut, &all);
                 s.spawn(move || {
                     for id in catalogue.ids() {
                         let mut player = Player::new(catalogue.get(id).unwrap(), t0, i as u64);
@@ -681,6 +705,15 @@ mod tests {
                             } else {
                                 Facing::Right
                             };
+                            let (mut reach, mut gear) = (beat.arms, beat.gear);
+                            if yaw < 0.0 {
+                                gear::mirror(&mut reach, &mut gear);
+                            }
+                            let base = Pose {
+                                arms: [0, 1].map(|i| reach[i].or(base.arms[i])),
+                                gear: held(&gear),
+                                ..base
+                            };
                             let body = Body {
                                 facing,
                                 ..beat.body.unwrap_or(Body::NEUTRAL)
@@ -695,7 +728,10 @@ mod tests {
                             // A sample is enough: the moves take a second or so.
                             if busy && (frame + i as u64).is_multiple_of(4) {
                                 let turn = self::facing(yaw, yaw);
-                                whole(Pose { body, turn, ..base }, id);
+                                if let Some(at) = cut(Pose { body, turn, ..base }) {
+                                    let what = (id.to_string(), yaw as i32);
+                                    all.lock().unwrap().entry(what).or_insert((frame, at));
+                                }
                             }
                             if player.done() {
                                 break;
@@ -705,6 +741,9 @@ mod tests {
                 });
             }
         });
+        // Which, turned how: on what frame, and where.
+        let all = all.into_inner().unwrap();
+        assert!(all.is_empty(), "{all:#?}");
         // And thrown about while he stands.
         for lean in [-9.0, 9.0] {
             for yaw in [-60.0, 0.0, 60.0] {
@@ -713,10 +752,10 @@ mod tests {
                 pose.turn.squash = 0.1;
                 pose.turn.sway = lean;
                 pose.bob = 2.0;
-                whole(pose, "thrown");
+                assert_eq!(cut(pose), None, "thrown");
                 // Flying, he tilts the way he goes.
                 pose.turn.tilt = 16.0_f32.copysign(lean);
-                whole(pose, "flying");
+                assert_eq!(cut(pose), None, "flying");
             }
         }
     }
@@ -866,6 +905,49 @@ mod tests {
     }
 
     #[test]
+    fn a_backflip_and_a_loose_cable_fit_in_his_window() {
+        let clear = |body: Body| {
+            let pm = render(Pose {
+                body,
+                turn: facing(18.0, 18.0),
+                ..Pose::rest()
+            });
+            let (w, h) = (pm.width(), pm.height());
+            let edge = (0..w).flat_map(|x| [(x, 0), (x, h - 1)]);
+            let mut edge = edge.chain((0..h).flat_map(|y| [(0, y), (w - 1, y)]));
+            assert!(edge.all(|(x, y)| alpha(&pm, x, y) == 0), "{body:?}");
+        };
+        for step in 0..20 {
+            let part = step as f32 / 20.0;
+            clear(Body {
+                flip: part,
+                hop: 15.0,
+                ..Body::NEUTRAL
+            });
+            clear(Body {
+                spin: part,
+                cable: 1.0,
+                ..Body::NEUTRAL
+            });
+        }
+    }
+
+    #[test]
+    fn a_whole_turn_or_flip_leaves_him_as_he_was() {
+        let r = RobotRenderer::new(1.0);
+        let key = |spin, flip| {
+            r.key(&with_body(Body {
+                spin,
+                flip,
+                ..Body::NEUTRAL
+            }))
+        };
+        assert_eq!(key(0.0, 0.0), key(3.0, -1.0));
+        assert_eq!(key(0.25, 0.0), key(-0.75, 1.0));
+        assert_ne!(key(0.0, 0.0), key(0.0, 0.5));
+    }
+
+    #[test]
     fn sad_and_crying_droop_the_antenna() {
         let at_night = |e| Antenna::of(e, true, 0);
         let rest = at_night(Expression::Idle);
@@ -881,7 +963,9 @@ mod tests {
         for e in Expression::ALL {
             let lit = |dark| Antenna::of(e, dark, 0).lit > 0.0;
             assert!(!lit(false), "{e:?} by day");
-            assert_eq!(lit(true), e != Expression::Sleeping, "{e:?} at night");
+            // Not asleep, and not while he plays dead.
+            let out = matches!(e, Expression::Sleeping | Expression::Out);
+            assert_eq!(lit(true), !out, "{e:?} at night");
         }
         // What shows in the middle of it.
         let lamp = |pose: Pose| {
@@ -1283,6 +1367,139 @@ mod tests {
             }
         }
         sheet(&cells, 5);
+    }
+
+    fn held(gear: &[Placed]) -> [Option<Placed>; HELD_MOST] {
+        let mut held = gear.iter().filter(|p| p.at != gear::Spot::Yard).copied();
+        std::array::from_fn(|_| held.next())
+    }
+
+    /// Dev aid: one activity as a film strip with all that's beside him, `SKIPPER_SCENE` its id.
+    /// `SKIPPER_SEED` picks among its endings, `SKIPPER_CLICK` clicks him when he waits for it,
+    /// and `SKIPPER_FROM`/`SKIPPER_TO` (seconds) look closer at a part of it.
+    #[test]
+    #[ignore = "writes a picture"]
+    fn scene_sheet() {
+        use crate::act::player::{Player, Travel};
+        use crate::act::script::{Catalogue, Effect, Gait};
+        use crate::app::yard::{ABOVE, AHEAD, BEHIND, BELOW};
+        use crate::render::animation::Animator;
+        let id = std::env::var("SKIPPER_SCENE").expect("set SKIPPER_SCENE");
+        let number = |name| std::env::var(name).ok().map(|s| s.parse::<f32>().unwrap());
+        let seed = number("SKIPPER_SEED").unwrap_or(1.0) as u64;
+        let scenes = Catalogue::builtin();
+        let script = scenes.get(&id).expect("no such scene");
+        let t0 = Instant::now();
+        let mut player = Player::new(script, t0, seed);
+        let mut him = Animator::new(t0, 1);
+        let mut walked = None;
+        let (mut from, mut to, mut since, mut takes) = ((0.0, 0.0), (0.0, 0.0), t0, 1.0);
+        // Turned, with the yard, and where his window is; the first floor is at 0.
+        let (mut frames, mut yaw, mut floor) = (vec![], 18.0_f32, None);
+        for n in 0.. {
+            let now = t0 + Duration::from_millis(33 * n);
+            // Whatever way he has to go takes him half a second.
+            let there = walked.is_some_and(|since| now >= since + Duration::from_millis(500));
+            if player.awaits_click() && std::env::var("SKIPPER_CLICK").is_ok() {
+                player.click();
+            }
+            let beat = player.step(now, there);
+            let part = (now - since).as_secs_f32() / takes;
+            let mix = |a: f32, b: f32| a + (b - a) * part.min(1.0);
+            let at: (f32, f32) = (mix(from.0, to.0), mix(from.1, to.1));
+            let mut aim = if part < 1.0 { yaw } else { 18.0 };
+            walked = match beat.travel {
+                Some(Travel::ToPlace { .. }) => walked.or(Some(now)),
+                Some(Travel::By {
+                    dx, dy, ms, gait, ..
+                }) => {
+                    (from, to) = (at, (at.0 + dx, at.1 + dy));
+                    (since, takes) = (now, ms.max(1) as f32 / 1000.0);
+                    aim = match gait {
+                        Gait::Side => 18.0,
+                        Gait::Forward if dx != 0.0 => 60.0_f32.copysign(dx),
+                        Gait::Backward if dx != 0.0 => 60.0_f32.copysign(-dx),
+                        _ => 18.0,
+                    };
+                    None
+                }
+                None => None,
+            };
+            yaw = aim;
+            him.set_activity_face(beat.face);
+            for (side, m) in beat.gestures {
+                him.gesture(now, m, side);
+            }
+            for effect in beat.effects {
+                match effect {
+                    Effect::Spark => him.spark(now),
+                    Effect::Bolt => him.drop_bolt(now),
+                    _ => {}
+                }
+            }
+            if beat.gear.iter().any(|p| p.at == gear::Spot::Yard) {
+                floor.get_or_insert(at);
+            }
+            let base = him.pose(now);
+            let pose = Pose {
+                body: beat.body.unwrap_or(Body::NEUTRAL),
+                turn: facing(yaw, yaw),
+                dark: true,
+                arms: [0, 1].map(|i| beat.arms[i].or(base.arms[i])),
+                gear: held(&beat.gear),
+                ..base
+            };
+            frames.push((pose, at, beat.gear, floor));
+            if player.done() {
+                break;
+            }
+        }
+        println!("{id}: {:.1} s", frames.len() as f32 * 0.033);
+        let frame = |name, or: usize| number(name).map_or(or, |s| (s / 0.033) as usize);
+        let (first, last) = (frame("SKIPPER_FROM", 0), frame("SKIPPER_TO", usize::MAX));
+        let last = last.min(frames.len() - 1);
+        let wide = script.has_yard();
+        let (across, down) = if wide { (5, 7) } else { (8, 4) };
+        let shown = across * down;
+        const SCALE: f32 = 1.25;
+        let px = |v: f32| (v * SCALE) as i32;
+        // Room to move about in.
+        let (left, w) = if wide {
+            (BEHIND + 25.0, BEHIND + AHEAD + 30.0)
+        } else {
+            (100.0, 200.0)
+        };
+        let h = if wide { ABOVE + BELOW + 6.0 } else { 150.0 };
+        let base = if wide { ABOVE + 4.0 } else { 142.0 };
+        let (cw, ch) = (px(w), px(h));
+        let mut sheet =
+            Pixmap::new((cw * across as i32) as u32, (ch * down as i32) as u32).unwrap();
+        sheet.fill(Color::from_rgba8(0x5b, 0x7f, 0xa6, 255));
+        let (paint, ts) = (Default::default(), Transform::identity());
+        for i in 0..shown {
+            let (pose, at, gear, floor) = &frames[first + i * (last - first) / (shown - 1)];
+            let mut cell = Pixmap::new(cw as u32, ch as u32).unwrap();
+            let shade = if (i + i / across) % 2 == 0 {
+                0xa6
+            } else {
+                0x9c
+            };
+            cell.fill(Color::from_rgba8(0x5b, 0x7f, shade, 255));
+            // The yard stays, and he moves; without one he is kept in view.
+            let off = floor.map_or((0.0, at.1), |f: (f32, f32)| (at.0 - f.0, at.1 - f.1));
+            let x = px(left + off.0 - 80.0);
+            let y = px(base + off.1 - 134.0);
+            cell.draw_pixmap(x, y, render_at(*pose, SCALE).as_ref(), &paint, ts, None);
+            if wide {
+                let mut yard = Pixmap::new(cw as u32, ch as u32).unwrap();
+                gear::draw_yard(&mut yard, gear, (left, base), SCALE);
+                cell.draw_pixmap(0, 0, yard.as_ref(), &paint, ts, None);
+            }
+            let (x, y) = ((i % across) as i32 * cw, (i / across) as i32 * ch);
+            sheet.draw_pixmap(x, y, cell.as_ref(), &paint, ts, None);
+        }
+        let path = std::env::var("SKIPPER_PREVIEW").expect("set SKIPPER_PREVIEW");
+        sheet.save_png(path).unwrap();
     }
 
     /// Dev aid, as above: every arm move halfway, and at a quarter.

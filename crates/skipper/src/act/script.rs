@@ -3,17 +3,20 @@
 use std::collections::HashMap;
 
 use serde::Deserialize;
+use skipper_protocol::Place;
 
 use crate::render::animation::Expression;
 use crate::render::arm::Move;
+use crate::render::gear::{Spot, Thing};
 use crate::sound::Sound;
 
 /// One step of a script. Internally tagged by `do` in the TOML.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Step {
-    /// Walk to the resolved place.
+    /// Walk to the place the activity was given, or `to` another.
     Go {
+        to: Option<Place>,
         #[serde(default)]
         speed: Speed,
         #[serde(default)]
@@ -30,11 +33,18 @@ pub enum Step {
         /// May carry the window up to 70% of its width past a left or right screen edge.
         #[serde(default)]
         offscreen: bool,
+        /// Go straight on to the next step meanwhile.
+        #[serde(default)]
+        along: bool,
     },
-    /// Change the face. `"keep"` leaves it alone.
+    /// Change the face for `ms`. `"keep"` leaves it alone.
     Face {
         expression: String,
+        #[serde(default)]
         ms: u32,
+        /// Keep it on while the next steps run, until the next `Face`.
+        #[serde(default)]
+        along: bool,
     },
     /// One arm move. `any` picks a side at random.
     Arm {
@@ -54,10 +64,24 @@ pub enum Step {
         crouch: Option<f32>,
         lean: Option<f32>,
         hop: Option<f32>,
+        /// Turns on the spot. Counted from nought again once done, so `1.0` twice is two turns.
         spin: Option<f32>,
+        /// Somersaults backward, counted the same way.
+        flip: Option<f32>,
         lie: Option<f32>,
         /// Sideways shake in logical px.
         jolt: Option<f32>,
+        /// How far the cable at his back hangs out, 0..=1.
+        cable: Option<f32>,
+        /// Degrees the head is turned, + ahead of him.
+        head_turn: Option<f32>,
+        /// Degrees the head is bent, + down.
+        nod: Option<f32>,
+        /// Off the ground, 0..=1: his shadow goes.
+        aloft: Option<f32>,
+        /// Go straight on to the next step while this happens.
+        #[serde(default)]
+        along: bool,
     },
     /// A one-shot screen effect, on entering the step.
     Effect {
@@ -69,8 +93,62 @@ pub enum Step {
     Wait {
         ms: u32,
     },
-    /// Instantly face the other way.
-    Turn,
+    Turn {
+        #[serde(default)]
+        to: Way,
+    },
+    /// Move an arm over `ms` and keep it there until `let_go`. Angles as in `render::arm`.
+    Reach {
+        side: SideName,
+        shoulder: f32,
+        elbow: f32,
+        #[serde(default = "closed")]
+        grip: f32,
+        ms: u32,
+        #[serde(default)]
+        along: bool,
+    },
+    /// Fold both arms away.
+    LetGo,
+    /// Bring out a thing, or move it over `ms` from how it was. What isn't given stays as it
+    /// was; to begin with that is nought, and a size of 1.
+    Prop {
+        thing: Thing,
+        /// Which one, where there are several.
+        #[serde(default)]
+        n: u8,
+        /// In a hand, before his chest, or in the yard: beside him, where it stays when he goes.
+        at: Option<Spot>,
+        /// Logical px from there, + ahead of him and + down. The yard is measured from the
+        /// floor under him as he stood when the first thing was put there.
+        x: Option<f32>,
+        y: Option<f32>,
+        /// Degrees, + clockwise as he faces right.
+        turn: Option<f32>,
+        size: Option<f32>,
+        /// Which look of it: a stage of the painting, an open lid.
+        mark: Option<u16>,
+        /// How far up it flies on the way.
+        #[serde(default)]
+        arc: f32,
+        #[serde(default)]
+        ms: u32,
+        #[serde(default)]
+        along: bool,
+    },
+    PutAway {
+        thing: Thing,
+        #[serde(default)]
+        n: u8,
+    },
+    /// Wait for a click on him, `ms` at most, and go on with `then` or `otherwise`.
+    AwaitClick {
+        ms: u32,
+        then: Vec<Step>,
+        otherwise: Vec<Step>,
+    },
+    /// Say the line that came with the activity now, rather than with the first face.
+    Say,
     Repeat {
         times: u32,
         steps: Vec<Step>,
@@ -78,6 +156,20 @@ pub enum Step {
     Random {
         of: Vec<Vec<Step>>,
     },
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Way {
+    /// Instantly the other way, side on.
+    #[default]
+    Round,
+    /// Toward the middle of the screen, where there is room for his things.
+    Ahead,
+}
+
+fn closed() -> f32 {
+    1.0
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
@@ -115,6 +207,7 @@ pub enum SideName {
     Left,
     Right,
     Any,
+    Both,
 }
 
 /// The pose fields a `Body` step tweens to. `None` leaves a field alone.
@@ -126,8 +219,13 @@ pub struct BodyTo {
     pub lean: Option<f32>,
     pub hop: Option<f32>,
     pub spin: Option<f32>,
+    pub flip: Option<f32>,
     pub lie: Option<f32>,
     pub jolt: Option<f32>,
+    pub cable: Option<f32>,
+    pub head_turn: Option<f32>,
+    pub nod: Option<f32>,
+    pub aloft: Option<f32>,
 }
 
 /// A one-shot effect drawn over the figure.
@@ -167,8 +265,13 @@ impl Step {
                 lean,
                 hop,
                 spin,
+                flip,
                 lie,
                 jolt,
+                cable,
+                head_turn,
+                nod,
+                aloft,
                 ..
             } => Some(BodyTo {
                 head_tilt,
@@ -176,8 +279,13 @@ impl Step {
                 lean,
                 hop,
                 spin,
+                flip,
                 lie,
                 jolt,
+                cable,
+                head_turn,
+                nod,
+                aloft,
             }),
             _ => None,
         }
@@ -191,21 +299,67 @@ pub struct Script {
     /// May run in quiet hours and under stand down.
     #[serde(default)]
     pub quiet_ok: bool,
+    /// He needs the floor ahead of him clear, as he does when his things go there.
+    #[serde(default)]
+    pub room: bool,
     pub steps: Vec<Step>,
 }
 
 impl Script {
-    /// Whether any step (inside `Repeat` or `Random` too) is a `Go` to the place.
+    /// Whether any step (inside others too) is a `Go` to the place it was given.
     pub fn goes_to_place(&self) -> bool {
-        fn any(steps: &[Step]) -> bool {
-            steps.iter().any(|s| match s {
-                Step::Go { .. } => true,
-                Step::Repeat { steps, .. } => any(steps),
-                Step::Random { of } => of.iter().any(|b| any(b)),
-                _ => false,
+        self.any(|s| matches!(s, Step::Go { to: None, .. }))
+    }
+
+    /// Whether he says his line himself, when he gets to it.
+    pub fn says(&self) -> bool {
+        self.any(|s| matches!(s, Step::Say))
+    }
+
+    /// Whether `wanted` comes out at some point.
+    pub fn uses(&self, wanted: Thing) -> bool {
+        self.any(|s| matches!(s, Step::Prop { thing, .. } if *thing == wanted))
+    }
+
+    /// Whether he holds something out to be clicked.
+    pub fn invites(&self) -> bool {
+        self.any(|s| matches!(s, Step::AwaitClick { .. }))
+    }
+
+    /// Whether it needs room beside him.
+    pub fn has_yard(&self) -> bool {
+        self.room
+            || self.any(|s| {
+                matches!(
+                    s,
+                    Step::Prop {
+                        at: Some(Spot::Yard),
+                        ..
+                    }
+                )
+            })
+    }
+
+    /// Whether it's written for the hand that is ahead, not for left and right as we see them.
+    pub fn handed(&self) -> bool {
+        self.room || self.any(|s| matches!(s, Step::Prop { .. } | Step::Reach { .. }))
+    }
+
+    fn any(&self, is: impl Fn(&Step) -> bool) -> bool {
+        fn within(steps: &[Step], is: &dyn Fn(&Step) -> bool) -> bool {
+            steps.iter().any(|s| {
+                is(s)
+                    || match s {
+                        Step::Repeat { steps, .. } => within(steps, is),
+                        Step::Random { of } => of.iter().any(|b| within(b, is)),
+                        Step::AwaitClick {
+                            then, otherwise, ..
+                        } => within(then, is) || within(otherwise, is),
+                        _ => false,
+                    }
             })
         }
-        any(&self.steps)
+        within(&self.steps, &is)
     }
 }
 
@@ -311,16 +465,58 @@ fn validate(steps: &[Step]) -> Result<(), String> {
                 lean,
                 hop,
                 spin,
+                flip,
                 lie,
                 jolt,
+                cable,
+                head_turn,
+                nod,
+                aloft,
                 ..
             } => {
-                let all = [head_tilt, crouch, lean, hop, spin, lie, jolt];
+                let all = [
+                    head_tilt, crouch, lean, hop, spin, flip, lie, jolt, cable, head_turn, nod,
+                    aloft,
+                ];
                 if all.iter().any(|v| v.is_some_and(|v| !v.is_finite())) {
                     return Err("body has a non-finite value".into());
                 }
             }
-            Step::Go { .. } | Step::Wait { .. } | Step::Turn => {}
+            Step::Reach {
+                shoulder,
+                elbow,
+                grip,
+                ..
+            } => {
+                if ![shoulder, elbow, grip].iter().all(|v| v.is_finite()) {
+                    return Err("reach has a non-finite value".into());
+                }
+            }
+            Step::Prop {
+                x,
+                y,
+                turn,
+                size,
+                arc,
+                ..
+            } => {
+                let all = [x, y, turn, size, &Some(*arc)];
+                if all.iter().any(|v| v.is_some_and(|v| !v.is_finite())) {
+                    return Err("prop has a non-finite value".into());
+                }
+            }
+            Step::AwaitClick {
+                then, otherwise, ..
+            } => {
+                validate(then)?;
+                validate(otherwise)?;
+            }
+            Step::Go { .. }
+            | Step::Wait { .. }
+            | Step::Turn { .. }
+            | Step::LetGo
+            | Step::PutAway { .. }
+            | Step::Say => {}
         }
     }
     Ok(())
@@ -507,6 +703,7 @@ steps = [{ do = "random", of = [[{ do = "wait", ms = 1 }], [{ do = "go" }]] }]
         assert_eq!(
             steps[0],
             Step::Go {
+                to: None,
                 speed: Speed::Walk,
                 facing: Gait::Forward
             }
@@ -518,7 +715,8 @@ steps = [{ do = "random", of = [[{ do = "wait", ms = 1 }], [{ do = "go" }]] }]
                 dy: 0.0,
                 ms: 100,
                 facing: Gait::Forward,
-                offscreen: false
+                offscreen: false,
+                along: false,
             }
         );
         assert_eq!(Speed::Run.px_per_sec(), 220.0);
@@ -598,6 +796,33 @@ steps = [{ do = "random", of = [[{ do = "wait", ms = 1 }], [{ do = "go" }]] }]
     fn turn_parses() {
         let t: toml::Table = "[s]\nsteps = [{ do = \"turn\" }]".parse().unwrap();
         let cat = Catalogue::parse(&t.to_string());
-        assert_eq!(cat.get("s").unwrap().steps, vec![Step::Turn]);
+        assert_eq!(
+            cat.get("s").unwrap().steps,
+            vec![Step::Turn { to: Way::Round }]
+        );
+    }
+
+    #[test]
+    fn things_and_clicks_parse_and_are_found_inside_other_steps() {
+        let c = Catalogue::parse(
+            r#"
+[gift]
+steps = [
+    { do = "reach", side = "both", shoulder = -20.0, elbow = -95.0, ms = 200 },
+    { do = "prop", thing = "gift", at = "chest" },
+    { do = "await_click", ms = 5000, then = [{ do = "say" }, { do = "go", to = "home" }],
+      otherwise = [{ do = "put_away", thing = "gift" }] },
+    { do = "let_go" },
+]
+[odd_thing]
+steps = [{ do = "prop", thing = "kazoo", at = "left" }]
+[odd_branch]
+steps = [{ do = "await_click", ms = 1, then = [{ do = "sound", cue = "kazoo" }], otherwise = [] }]
+"#,
+        );
+        assert_eq!(c.ids().collect::<Vec<_>>(), ["gift"]);
+        let gift = c.get("gift").unwrap();
+        assert!(gift.says() && gift.uses(Thing::Gift) && !gift.uses(Thing::Ball));
+        assert!(!gift.goes_to_place(), "home isn't the place he was given");
     }
 }

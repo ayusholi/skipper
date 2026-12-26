@@ -11,8 +11,8 @@ use jiff::{Timestamp, ZonedDateTime};
 use rusqlite::Connection;
 use skipper_protocol::command::{self, Command, EXAMPLES, short_duration};
 use skipper_protocol::{
-    Action, BodyEvent, BrainCommand, Hand, MORE_WINDOWS, Mood, Outcome, ReflexKind, SoundName,
-    TimeOfDay, Work,
+    Action, BodyEvent, BrainCommand, Hand, MORE_WINDOWS, Mood, Outcome, Place, ReflexKind,
+    SoundName, TimeOfDay, Work,
 };
 use tracing::{debug, info, warn};
 
@@ -73,6 +73,9 @@ const ASK_LASTS: i64 = 10 * 60;
 const ACTIVITY_WAIT: i64 = 30;
 /// An activity whose end never gets reported is given up on after this.
 const ACTIVITY_LASTS: i64 = 120;
+/// The activity that shows what is waiting, and how far ahead it looks for a reminder.
+const NOTICE_BOARD: &str = "notice_board";
+const NOTICE_AHEAD: i64 = 24 * 60 * 60;
 /// No input for this long is idle; for this long, away (from the routine's view).
 const USER_IDLE: i64 = 120;
 const USER_AWAY: i64 = 900;
@@ -185,6 +188,8 @@ struct Device {
     cause: Option<(String, String)>,
     /// What is to be performed next instead of a pick.
     follow_up: Option<String>,
+    /// They took the break he suggested: something to celebrate once they are back.
+    rested: bool,
     /// The latest idle reading, and when it arrived.
     idle_reading: Option<(i64, Timestamp)>,
 }
@@ -432,6 +437,7 @@ impl Mind {
                 performing: None,
                 cause: None,
                 follow_up: None,
+                rested: false,
                 idle_reading: None,
             })
     }
@@ -522,7 +528,12 @@ impl Mind {
             BodyEvent::UserActive { idle_seconds, .. } => {
                 self.idle(body, Duration::from_secs(idle_seconds), &mut out)
             }
-            BodyEvent::Back { work } => self.came_back(body, &work, &mut out),
+            BodyEvent::Back { work } => {
+                if std::mem::take(&mut self.device(body).rested) {
+                    self.soon(body, "celebrate_work");
+                }
+                self.came_back(body, &work, &mut out)
+            }
             BodyEvent::UserIdle { seconds } => {
                 self.idle(body, Duration::from_secs(seconds), &mut out)
             }
@@ -558,7 +569,7 @@ impl Mind {
                 }
                 _ => self.acted(body, &request_id, ok, detail.as_deref(), &mut out),
             },
-            BodyEvent::BubbleClicked { id } => self.acknowledged(id.as_deref()),
+            BodyEvent::BubbleClicked { id } => self.acknowledged(body, id.as_deref()),
             BodyEvent::QuietChanged { quiet } => self.device(body).quiet = quiet,
             BodyEvent::FullscreenChanged { fullscreen } => {
                 self.device(body).fullscreen = fullscreen
@@ -616,10 +627,8 @@ impl Mind {
             ReflexKind::WavedHello => self.persona.appraise(Appraisal::Welcomed, now),
             ReflexKind::Dropped => {
                 // A rough drop makes him huff, through the usual filters.
-                if self.persona.huffing(now) && self.device(body).performing.is_none() {
-                    self.device(body).follow_up = Some("confused".into());
-                    let wait = self.routine.brief();
-                    self.schedule(body, wait);
+                if self.persona.huffing(now) {
+                    self.soon(body, "confused");
                 }
             }
             other => debug!("{body}: reflex {other:?}"),
@@ -667,6 +676,41 @@ impl Mind {
             || self.work.asking(body)
             || self.asks.values().any(|a| a.body == body)
             || self.device(body).fullscreen
+    }
+
+    /// `activity` answers what just happened, unless he is in the middle of another.
+    fn soon(&mut self, body: &str, activity: &str) {
+        if self.device(body).performing.is_none() {
+            self.device(body).follow_up = Some(activity.into());
+            let wait = self.routine.brief();
+            self.schedule(body, wait);
+        }
+    }
+
+    /// What he has to say while at `activity`, if it has words of its own.
+    fn words_for(&mut self, activity: &str) -> Option<String> {
+        if activity == NOTICE_BOARD {
+            return self.next_reminder();
+        }
+        let name = self.routine.get(activity)?.line.clone()?;
+        let Some(event) = Event::from_key(&name) else {
+            warn!("activity `{activity}` names unknown line `{name}`");
+            return None;
+        };
+        let (sass, now) = (self.sass(), self.now());
+        self.persona.line(event, sass, &[], false, now)
+    }
+
+    /// The first reminder of the next day or so, for his notice board.
+    fn next_reminder(&self) -> Option<String> {
+        let local = self.clock.now();
+        let now = local.timestamp();
+        let next = ok(reminders::all(&self.db))
+            .into_iter()
+            .filter(|r| (0..NOTICE_AHEAD).contains(&(r.due.as_second() - now.as_second())))
+            .min_by_key(|r| r.due)?;
+        let when = reminders::describe(next.due, &local);
+        Some(format!("Next reminder, {when}: {}", next.text))
     }
 
     fn schedule(&mut self, body: &str, after: Duration) {
@@ -725,24 +769,17 @@ impl Mind {
                 self.schedule_gap(&body);
                 continue;
             };
-            let (activity, place, line) = (chosen.id.clone(), chosen.place, chosen.line.clone());
+            let (activity, place) = (chosen.id.clone(), chosen.place);
             let why = if followed {
-                "It followed from what he'd just done."
+                "It followed from what had just happened."
             } else {
                 Routine::reason(chosen, &situation.mood)
             };
             let cause = (chosen.doing.clone(), why.to_string());
-            let line = line.and_then(|name| match Event::from_key(&name) {
-                Some(event) => {
-                    let sass = self.sass();
-                    self.persona.line(event, sass, &[], false, now)
-                }
-                None => {
-                    warn!("activity `{activity}` names unknown line `{name}`");
-                    None
-                }
-            });
-            let remark = self.remark().filter(|_| line.is_none() && !situation.quiet);
+            let line = self.words_for(&activity);
+            // The board says there is a reminder when it comes with words.
+            let free = line.is_none() && !situation.quiet && activity != NOTICE_BOARD;
+            let remark = self.remark().filter(|_| free);
             let line = line.or_else(|| remark.as_ref().map(|r| r.fixed.clone()));
             let fixed = Out {
                 to: body.clone(),
@@ -1249,6 +1286,7 @@ impl Mind {
             );
             ok(relationship::record(&self.db, NudgeKind::Break, taken, now));
             self.suit_breaks(taken);
+            self.device(body).rested = taken;
             self.outcome("break_nudge", if taken { "taken" } else { "ignored" });
         }
         let after = self.break_after();
@@ -1284,6 +1322,10 @@ impl Mind {
             let minutes = minutes.to_string();
             let vars = [("minutes", minutes.as_str())];
             self.say(body, Event::BreakNudge, &vars, Delivery::default(), out);
+            // With the sign held up beside the work, if there is room for him.
+            if self.device(body).performing.is_none() {
+                self.act_out(body, "break_reminder", Place::NearWork, false, out);
+            }
         }
     }
 
@@ -1451,6 +1493,7 @@ impl Mind {
             let now = self.now();
             self.persona.cheer(now);
             self.deed(&format!("Closed {}", ask.app), "You said yes.");
+            self.soon(body, "thumbs_up");
             (Stimulus::CloseDone, Event::AppClosed)
         } else {
             let now = self.now();
@@ -1470,7 +1513,7 @@ impl Mind {
     }
 
     /// A reminder's bubble was clicked: it's done with.
-    fn acknowledged(&mut self, id: Option<&str>) {
+    fn acknowledged(&mut self, body: &str, id: Option<&str>) {
         let Some(id) = id
             .and_then(|i| i.strip_prefix(REMINDER_ID))
             .and_then(|n| n.parse().ok())
@@ -1481,6 +1524,7 @@ impl Mind {
             let now = self.now();
             self.persona.appraise(Appraisal::ReminderDone, now);
             self.outcome(&format!("reminder(#{id})"), "acknowledged");
+            self.soon(body, "clap");
         }
     }
 
@@ -1883,7 +1927,7 @@ fn sound_for(event: Event) -> SoundName {
         ReminderDue | ReminderOverdue | AppClosed | Thanks => Trill,
         MailNudge => Chirp,
         FocusOver | TaskDone => Trill,
-        PlanAsk | FocusStart | WelcomeBack | Debrief => Rise,
+        PlanAsk | FocusStart | WelcomeBack | Debrief | Gift => Rise,
         WorkRepo | WorkApp => Rise,
         ReminderSet | WakeUp | Muted | SassSet | SecurityMail | GreetingMorning
         | GreetingAfternoon | GreetingEvening | GreetingNight => Rise,
