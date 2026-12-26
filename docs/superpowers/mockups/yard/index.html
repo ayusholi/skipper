@@ -1,0 +1,44 @@
+<!DOCTYPE html><html lang="en"><meta charset="utf-8"><title>Skipper's corner (mockup)</title>
+<style>
+@font-face{font-family:Jost;src:url(../control-panel/fonts/jost.ttf);font-weight:100 900}
+body{margin:0;padding:28px 32px;width:1336px;font:17px/1.4 Jost,sans-serif;background:#e8eef1;color:#14233b}
+h2{font-size:19px;font-weight:600;margin:0 0 2px}p{margin:0 0 10px;color:#40536b;max-width:60ch}
+.g{display:grid;grid-template-columns:1fr 1fr;gap:24px}
+svg{display:block;width:100%;border-radius:8px}
+</style>
+<svg width="0" height="0" style="position:absolute"><defs>
+<linearGradient id="wall" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5b7fa6"/><stop offset="1" stop-color="#8fa9bf"/></linearGradient>
+<radialGradient id="sh"><stop offset="0" stop-color="#000" stop-opacity=".35"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
+<g id="cube"><path d="M0 -20L12 -25L24 -20V0L12 5L0 0Z" fill="#c98f1d" stroke="#2b2a2e" stroke-width="1.6" stroke-linejoin="round"/><path d="M0 -20L12 -15L24 -20L12 -25Z" fill="#f2bf45" stroke="#2b2a2e" stroke-width="1.2" stroke-linejoin="round"/><path d="M12 -15V5" stroke="#2b2a2e" stroke-width="1.2"/><path d="M12 -15L24 -20V0L12 5Z" fill="#a87314" stroke="#2b2a2e" stroke-width="1.2" stroke-linejoin="round"/><path d="M3 -12L9 -9.5M3 -7L7 -5.4" stroke="#7a5310" stroke-width="1.3" stroke-linecap="round"/></g>
+<g id="cubem"><use href="#cube"/><path d="M0 -20L12 -15V5L0 0Z" fill="#2fb39b" stroke="#2b2a2e" stroke-width="1.2" stroke-linejoin="round"/><path d="M12 -15L24 -20V0L12 5Z" fill="#1f8573" stroke="#2b2a2e" stroke-width="1.2" stroke-linejoin="round"/><path d="M0 -20L12 -15L24 -20L12 -25Z" fill="#72f5d6" stroke="#2b2a2e" stroke-width="1.2" stroke-linejoin="round"/></g>
+<g id="pot"><path d="M-11 -13H11L8 1H-8Z" fill="#7d8b99" stroke="#2b2a2e" stroke-width="1.6" stroke-linejoin="round"/><path d="M-12.5 -17H12.5V-12H-12.5Z" fill="#a5b2bd" stroke="#2b2a2e" stroke-width="1.6" stroke-linejoin="round"/><circle cx="-6" cy="-6" r="1.1" fill="#2b2a2e"/><circle cx="6" cy="-6" r="1.1" fill="#2b2a2e"/></g>
+<path id="leaf" d="M0 0C3 -9 12 -11 17 -8C14 -1 7 2 0 0Z" fill="#5fb548" stroke="#24401f" stroke-width="1.3" stroke-linejoin="round"/>
+<g id="p0"><use href="#pot"/><path d="M-8 -17Q0 -21 8 -17Z" fill="#4a3a2c"/></g>
+<g id="p1"><path d="M0 -17V-24" stroke="#3f7d31" stroke-width="2.2" stroke-linecap="round"/><g transform="translate(0 -23) scale(.55)"><use href="#leaf"/><use href="#leaf" transform="scale(-1 1)"/></g><use href="#p0"/></g>
+<g id="p2"><path d="M0 -17Q1 -28 0 -38" stroke="#3f7d31" stroke-width="2.4" fill="none" stroke-linecap="round"/><g transform="translate(0 -27) scale(.75)"><use href="#leaf"/></g><g transform="translate(0 -32) scale(-.75 .75)"><use href="#leaf"/></g><g transform="translate(0 -37) scale(.5)"><use href="#leaf" transform="rotate(-40)"/></g><use href="#p0"/></g>
+<g id="p3"><path d="M0 -17Q2 -36 0 -54" stroke="#3f7d31" stroke-width="2.6" fill="none" stroke-linecap="round"/><g transform="translate(1 -26)"><use href="#leaf"/></g><g transform="translate(1 -33) scale(-1 1)"><use href="#leaf"/></g><g transform="translate(1 -42) scale(.8)"><use href="#leaf"/></g><g transform="translate(0 -48) scale(-.7 .7)"><use href="#leaf"/></g><g transform="translate(0 -53) scale(.5)"><use href="#leaf" transform="rotate(-50)"/></g><use href="#p0"/></g>
+<g id="p4"><use href="#p3"/><g transform="translate(0 -60)"><g fill="#ff7a5c" stroke="#7a2a1a" stroke-width="1.1"><circle cx="0" cy="-6" r="4.6"/><circle cx="6" cy="-1.5" r="4.6"/><circle cx="3.6" cy="5" r="4.6"/><circle cx="-3.6" cy="5" r="4.6"/><circle cx="-6" cy="-1.5" r="4.6"/></g><circle r="3.6" fill="#ffc93c" stroke="#7a5310" stroke-width="1"/></g></g>
+<g id="crate"><path d="M0 -20H40V0H0Z" fill="#9a7146" stroke="#2b2a2e" stroke-width="1.6"/><path d="M0 -13H40M0 -6.5H40" stroke="#5d4226" stroke-width="1.2"/><g stroke="#2b2a2e" stroke-width="1.1"><path d="M5 -20V-31L14 -33V-20Z" fill="#f7f3df"/><path d="M15 -20L18 -30L27 -27L25 -20Z" fill="#72c7f5"/><circle cx="32" cy="-23" r="5.5" fill="#ff7a5c"/></g><path d="M0 -20H40V-13H0Z" fill="#b28655" stroke="#2b2a2e" stroke-width="1.6"/></g>
+<g id="desk"><path d="M0 -26H62V-20H0Z" fill="#b28655" stroke="#2b2a2e" stroke-width="1.6"/><path d="M5 -20V0M57 -20V0" stroke="#2b2a2e" stroke-width="4.6"/><path d="M5 -20V-1M57 -20V-1" stroke="#7d5a35" stroke-width="2"/><path d="M34 -26L52 -27L56 -42L38 -41Z" fill="#33404d" stroke="#2b2a2e" stroke-width="1.6" stroke-linejoin="round"/><path d="M8 -26C7 -36 15 -36 14 -26Z" fill="#e8eef1" stroke="#2b2a2e" stroke-width="1.3"/></g>
+<g id="desk2"><path d="M4 -20V0M58 -20V0" stroke="#2b2a2e" stroke-width="4"/><path d="M4 -20V-1M58 -20V-1" stroke="#7d5a35" stroke-width="2"/><path d="M0 -25H62V-19H0Z" fill="#b28655" stroke="#2b2a2e" stroke-width="1.3"/><path d="M42 -25L55 -25L57 -37L44 -37Z" fill="#33404d" stroke="#2b2a2e" stroke-width="1.3" stroke-linejoin="round"/><path d="M5 -25V-33H10V-25Z" fill="#e8eef1" stroke="#2b2a2e" stroke-width="1.2"/></g>
+<g id="easel"><path d="M10 0L24 -72L38 0M24 -60V-4" stroke="#7d5a35" stroke-width="3.4" fill="none" stroke-linecap="round"/><path d="M-6 -66H54V-22H-6Z" fill="#f7f3df" stroke="#2b2a2e" stroke-width="1.8"/><g><path d="M0 -28V-36H5V-28ZM8 -28V-50H13V-28ZM16 -28V-42H21V-28ZM24 -28V-58H29V-28ZM32 -28V-46H37V-28ZM40 -28V-33H45V-28Z" fill="#2fb39b"/><circle cx="44" cy="-56" r="5" fill="#ffc93c"/></g></g>
+<g id="him"><ellipse cx="60" cy="112" rx="42" ry="6" fill="url(#sh)"/><image href="skipper.png" x="-20" y="-12" width="160" height="140"/></g>
+</defs></svg>
+<div class="g">
+<div><h2>A good day</h2><p>One cube per finished task, green for the main one. The crate holds things you told him to keep. The plant has grown with your focus time.</p>
+<svg viewBox="0 0 330 170"><rect width="330" height="170" fill="url(#wall)"/><rect y="150" width="330" height="20" fill="#3f566c"/>
+<use href="#him" transform="translate(190 38)"/><ellipse cx="68" cy="151" rx="50" ry="4" fill="url(#sh)"/><use href="#p3" transform="translate(28 150)"/><use href="#crate" transform="translate(48 150)"/>
+<use href="#cube" transform="translate(104 146)"/><use href="#cube" transform="translate(130 146)"/><use href="#cube" transform="translate(156 146)"/><use href="#cube" transform="translate(117 125)"/><use href="#cubem" transform="translate(143 125)"/></svg></div>
+<div><h2>While you focus</h2><p>He sits down at his own desk and works too, with the minutes left on his face. If you drift, he looks up.</p>
+<svg viewBox="0 0 330 170"><rect width="330" height="170" fill="url(#wall)"/><rect y="150" width="330" height="20" fill="#3f566c"/>
+<use href="#him" transform="translate(180 30)"/><g transform="translate(176 154) scale(2.05 1.25)"><use href="#desk2"/></g><use href="#p2" transform="translate(60 150)"/><use href="#cube" transform="translate(88 146)"/></svg></div>
+<div><h2>The plant</h2><p>Seed, then 1, 3, 8 and 20 hours of focus in the month. It never wilts. A new seed on the 1st; finished plants stay on the panel.</p>
+<svg viewBox="0 0 330 100"><rect width="330" height="100" fill="url(#wall)"/><rect y="84" width="330" height="16" fill="#3f566c"/>
+<use href="#p0" transform="translate(40 85)"/><use href="#p1" transform="translate(102 85)"/><use href="#p2" transform="translate(164 85)"/><use href="#p3" transform="translate(226 85)"/><use href="#p4" transform="translate(290 85)"/></svg></div>
+<div><h2>Sunday evening</h2><p>He paints your week: focus by day. It goes on the panel too.</p>
+<svg viewBox="0 0 330 100"><rect width="330" height="100" fill="url(#wall)"/><rect y="90" width="330" height="10" fill="#3f566c"/>
+<use href="#easel" transform="translate(96 91)"/><g transform="translate(170 6) scale(.78)"><use href="#him"/></g></svg></div>
+</div>
+<h2 style="margin-top:22px">True size, in the corner of the screen</h2>
+<svg viewBox="0 0 1336 190" style="border-radius:8px"><rect width="1336" height="190" fill="url(#wall)"/><use href="#him" transform="translate(1200 62)"/><use href="#p3" transform="translate(1050 182)"/><use href="#crate" transform="translate(1068 182)"/><use href="#cube" transform="translate(1116 178)"/><use href="#cube" transform="translate(1142 178)"/><use href="#cube" transform="translate(1168 178)"/><use href="#cube" transform="translate(1129 157)"/><use href="#cubem" transform="translate(1155 157)"/></svg>
+</html>
