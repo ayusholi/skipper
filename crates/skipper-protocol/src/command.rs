@@ -28,6 +28,11 @@ pub enum Command {
     Activity(u8),
     /// Open the control panel.
     Panel,
+    /// A fact to keep, as typed.
+    Remember(String),
+    Forget(String),
+    /// What he knows, about this or at all.
+    Recall(Option<String>),
     Thanks,
     /// An app by the name the user calls it, lowercased. The body works out which.
     Open(String),
@@ -95,6 +100,27 @@ fn recognise(input: &str) -> Option<Command> {
         {
             Some(Command::Panel)
         }
+        // "Remember to" is a task; anything else is a fact.
+        ["remember", "to", _, ..] => Some(Command::AddTask(words[2..].join(" "))),
+        ["remember", "that", _, ..] => Some(Command::Remember(words[2..].join(" "))),
+        ["remember", _, ..] => Some(Command::Remember(words[1..].join(" "))),
+        ["forget", "that" | "about", _, ..] => Some(Command::Forget(words[2..].join(" "))),
+        ["forget", _, ..] => Some(Command::Forget(words[1..].join(" "))),
+        ["memory" | "memories"] => Some(Command::Recall(None)),
+        [
+            "what",
+            "do",
+            "you",
+            "know" | "remember" | "know?" | "remember?",
+            rest @ ..,
+        ] => match rest {
+            [] => Some(Command::Recall(None)),
+            ["about", _, ..] => {
+                let about = words[5..].join(" ");
+                Some(Command::Recall(Some(about.trim_end_matches('?').into())))
+            }
+            _ => None,
+        },
         ["thank", "you", rest @ ..] | ["thanks" | "cheers", rest @ ..]
             if matches!(
                 rest,
@@ -594,6 +620,37 @@ mod tests {
             "stop nagging about breaks for 3 weeks",
         ] {
             assert_eq!(parse(bad), Command::Unknown, "{bad}");
+        }
+    }
+
+    #[test]
+    fn remembering() {
+        let fact = |t: &str| t.to_string();
+        for (text, command) in [
+            (
+                "remember I write best early",
+                Command::Remember(fact("I write best early")),
+            ),
+            (
+                "Remember that Priya reads it",
+                Command::Remember(fact("Priya reads it")),
+            ),
+            ("remember to call mum", Command::AddTask(fact("call mum"))),
+            ("forget about Priya", Command::Forget(fact("Priya"))),
+            (
+                "don't forget to call mum",
+                Command::AddTask(fact("call mum")),
+            ),
+            (
+                "what do you know about Priya?",
+                Command::Recall(Some(fact("Priya"))),
+            ),
+            ("what do you remember?", Command::Recall(None)),
+            ("memories", Command::Recall(None)),
+            ("remember", Command::Unknown),
+            ("what do you know how to do", Command::Unknown),
+        ] {
+            assert_eq!(parse(text), command, "{text}");
         }
     }
 

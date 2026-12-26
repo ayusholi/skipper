@@ -9,6 +9,7 @@ use skipper_brain::config::GmailConfig;
 use skipper_brain::gmail::auth;
 use skipper_brain::gmail::http::Http;
 use skipper_brain::gmail::watch;
+use skipper_brain::llm::{self, Model};
 use skipper_brain::mind::{Mind, Settings};
 use skipper_brain::server::{self, State, Timing};
 use skipper_brain::token::{self, SecretStore, Source};
@@ -163,6 +164,12 @@ fn run() -> Result<(), String> {
             if let Some(api) = gmail {
                 info!("gmail: checking every {} s", every.as_secs());
                 tokio::spawn(watch::watch(state.clone(), api, every));
+            }
+            if config.llm.enabled {
+                let (name, limit) = (config.llm.model, config.llm.calls_per_day);
+                info!("model: {name}, at most {limit} calls a day");
+                let program = "claude".into();
+                tokio::spawn(llm::worker(state.clone(), Model { program, name }));
             }
             serve(config.listen, state).await
         })

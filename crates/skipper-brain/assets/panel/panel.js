@@ -92,7 +92,7 @@ function second() {
 }
 
 const turn = Object.fromEntries(DIALS.map((d) => [d[0], dial(d)]));
-let pressing = 0;
+let pressing = 0, heard;
 function show({ up_seconds, him }) {
   const h = Math.floor(up_seconds / 3600), days = Math.floor(h / 24);
   const up = h < 1 ? "under an hour" : days ? `${plural(days, "day")} ${h % 24} h` : `${h} h`;
@@ -105,10 +105,78 @@ function show({ up_seconds, him }) {
   if (changed("log", him.log)) tape(him.log);
   for (const [key] of DIALS) if (changed(key, him[key])) turn[key](him[key]);
   $("quiet").checked = him.quiet; $("quiet").disabled = !him.connected;
+  $("calls").textContent = him.calls ? `Fresh lines today: ${him.calls[0]} of ${him.calls[1]}.` : "He uses stock lines. For fresh ones, set enabled = true under [llm] in brain.toml.";
+  // What he took a moment to say. The first look only finds out where he'd got to.
+  if (heard !== undefined && heard !== him.said[0]) reply(him.said[1]);
+  heard = him.said[0];
+  if (him.doing === "Thinking") setTimeout(look, 600);
   focusEnds = him.focus ? Date.now() + him.focus.seconds_left * 1000 : 0;
   second();
 }
 function link(on, words) { $("lamp").classList.toggle("on", on); $("link").textContent = words; }
+
+// ---- his memory ----
+
+let page = "today", editing = false;
+function open(name) {
+  page = name; editing = false; delete seen.memory;
+  for (const part of document.querySelectorAll("[data-page]")) part.hidden = part.dataset.page !== name;
+  for (const key of document.querySelectorAll("[data-open]")) {
+    const on = key.dataset.open === name;
+    key.classList.toggle("lit", on); on ? key.setAttribute("aria-current", "page") : key.removeAttribute("aria-current");
+  }
+  look();
+}
+for (const key of document.querySelectorAll("[data-open]")) key.onclick = () => open(key.dataset.open);
+
+function press(words, label, act) {
+  const b = el("button", words); b.type = "button"; b.setAttribute("aria-label", label); b.onclick = () => act(b);
+  return b;
+}
+/** Deleting can't be undone, so it takes a second press. */
+function remover(text, wish) {
+  return press("Delete", `Delete: ${text}`, (b) => {
+    if (b.classList.contains("sure")) return send(wish);
+    b.textContent = "Delete for good"; b.classList.add("sure");
+    b.onblur = () => { b.textContent = "Delete"; b.classList.remove("sure"); };
+  });
+}
+function note(m) {
+  const li = el("li"), text = el("span", m.text), row = el("div");
+  row.append(el("small", { you: "About you", project: "Project" }[m.kind]), press("Edit", `Edit: ${m.text}`, () => {
+    editing = true;
+    const box = el("textarea"); box.value = m.text; box.rows = 3; box.maxLength = 300; box.setAttribute("aria-label", "Change this memory");
+    const stop = () => { editing = false; delete seen.memory; look(); };
+    box.onkeydown = async (e) => {
+      if (e.key === "Escape") stop();
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      if (!box.value.trim() || (await send({ edit: { id: m.id, text: box.value } }))) stop();
+    };
+    li.replaceChildren(box, el("small", "Enter saves it, Esc leaves it as it was.")); box.focus();
+  }), remover(m.text, { forget: m.id }));
+  if (!row.firstChild.textContent) row.firstChild.remove();
+  li.append(text, row);
+  return li;
+}
+function memory({ facts, views, diary }) {
+  const fill = (id, rows, none) => $(id).replaceChildren(...(rows.length ? rows : [el("p", none)]));
+  fill("facts", facts.map(note), $("find").value.trim() ? "Nothing matches that." : "Nothing yet. Tell him something worth keeping.");
+  fill("views", views.map(note), "None yet. He forms them as the days go by.");
+  fill("diary", diary.map(([day, text]) => {
+    const li = el("li"), date = new Date(`${day}T12:00`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }), row = el("div");
+    row.append(el("small", date), remover(`diary for ${date}`, { forget_day: day })); li.append(el("span", text), row);
+    return li;
+  }), "The first entry comes this evening.");
+}
+async function recall() {
+  const find = $("find").value, got = await fetch(`/panel/memory?find=${encodeURIComponent(find)}`);
+  if (!got.ok) throw new Error(got.status);
+  const all = await got.json();
+  // Not under someone's hands, and not for a search already changed.
+  if (!editing && find === $("find").value && changed("memory", [all, find])) memory(all);
+}
+$("find").oninput = () => look();
 
 // ---- talking to the brain ----
 
@@ -127,12 +195,13 @@ async function look() {
     const state = await got.json();
     // An answer from before the latest press would put things back.
     if (mine === turnNumber && !pressing) show(state);
+    if (page === "memory") await recall();
   } catch { link(false, "No answer from the brain. Trying again."); }
 }
 let hush;
 function reply(text) {
   $("reply").textContent = text; document.body.classList.toggle("replying", !!text);
-  clearTimeout(hush); hush = setTimeout(() => reply(""), REPLY_LASTS);
+  clearTimeout(hush); hush = setTimeout(() => reply(""), REPLY_LASTS + 40 * text.length);
   if (!text) clearTimeout(hush);
 }
 /** True if it got there. */
@@ -157,11 +226,12 @@ function form(id, box, wish) {
     e.preventDefault();
     const text = box.value.trim();
     // Kept if it didn't get there.
-    if (text && (await send({ say: wish(text) })) && box.value.trim() === text) box.value = "";
+    if (text && (await send(wish(text))) && box.value.trim() === text) box.value = "";
   };
 }
-form("add", $("add").elements[0], (text) => `add ${text}`);
-form("say", $("words"), (text) => text);
+form("add", $("add").elements[0], (text) => ({ say: `add ${text}` }));
+form("teach", $("teach").elements[0], (text) => ({ remember: text }));
+form("say", $("words"), (text) => ({ say: text }));
 $("quiet").onchange = (e) => send({ say: e.target.checked ? "quiet" : "wake up" });
 $("go").onclick = () => {
   if (focusEnds > Date.now()) return send({ say: "stop" });
@@ -171,4 +241,4 @@ $("go").onclick = () => {
 };
 document.addEventListener("visibilitychange", look);
 second(); setInterval(second, 1000);
-look(); setInterval(look, EVERY);
+open("today"); setInterval(look, EVERY);

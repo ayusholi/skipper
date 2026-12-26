@@ -62,10 +62,24 @@ main { flex: 1; display: flex; flex-direction: column; }
 #tasks p { opacity: .85; }
 #tasks span { overflow-wrap: anywhere; }
 #tasks small { display: block; font-size: 15px; font-weight: 400; opacity: .8; }
-#add { display: flex; gap: 10px; }
-#add input { flex: 1; min-width: 0; background: none; border: 0; border-bottom: 2px solid var(--plan); padding: 4px 2px; }
-#add input::placeholder { color: inherit; opacity: .65; }
-#add button { background: none; border: 0; color: var(--plan); font-weight: 600; cursor: pointer; padding: 4px 8px; }
+.add { display: flex; gap: 10px; }
+.add input { flex: 1; min-width: 0; background: none; border: 0; border-bottom: 2px solid var(--plan); padding: 4px 2px; }
+.add input::placeholder, #find::placeholder { color: inherit; opacity: .65; }
+.add button { background: none; border: 0; color: var(--plan); font-weight: 600; cursor: pointer; padding: 4px 8px; }
+
+[hidden] { display: none !important; }
+#find { background: none; border: 0; border-bottom: 1px solid #ffc93c66; padding: 2px; margin-bottom: 6px; }
+.notes { list-style: none; padding: 0; }
+#facts { flex: 1; overflow: auto; }
+.scroll { flex: 1; overflow: auto; }
+.scroll h2 { margin-bottom: 6px; } .scroll .notes { margin-bottom: 16px; }
+.notes li { padding: 5px 0; line-height: 1.3; }
+.notes span { overflow-wrap: anywhere; }
+.notes small { opacity: .8; font-size: 15px; margin-right: 8px; }
+.notes button { background: none; border: 0; padding: 0 8px 0 0; font-size: 15px; text-decoration: underline; text-underline-offset: 3px; opacity: .8; cursor: pointer; }
+.notes button:hover, .notes button.sure { opacity: 1; } .notes button.sure { font-weight: 600; }
+.notes textarea { display: block; width: 100%; font: inherit; color: inherit; background: #0004; border: 1px solid currentColor; border-radius: 6px; padding: 4px 8px; resize: none; }
+.notes p, #calls { opacity: .85; } #calls { font-size: 15px; }
 
 #chart { display: flex; align-items: flex-end; gap: 2px; height: 122px; border-bottom: 1px solid #72f5d655; }
 #chart button { flex: 1; height: 100%; display: flex; align-items: flex-end; justify-content: center; background: none; border: 0; padding: 0; }

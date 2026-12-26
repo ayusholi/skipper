@@ -69,6 +69,25 @@ pub fn add(db: &Connection, text: &str, due: Option<Date>, now: Timestamp) -> Re
     })
 }
 
+/// Add a task whose words came from mail. One the user had typed already stays theirs.
+pub fn add_from_mail(db: &Connection, text: &str, now: Timestamp) -> Result<()> {
+    let known = open(db)?
+        .iter()
+        .any(|t| t.text.to_lowercase() == text.to_lowercase());
+    let task = add(db, text, None, now)?;
+    if !known {
+        db.execute("UPDATE tasks SET from_mail = 1 WHERE id = ?1", [task.id])?;
+    }
+    Ok(())
+}
+
+/// The words of every task that came from mail, which never leave the laptop.
+pub fn from_mail(db: &Connection) -> Result<Vec<String>> {
+    db.prepare("SELECT text FROM tasks WHERE from_mail = 1")?
+        .query_map([], |r| r.get(0))?
+        .collect()
+}
+
 /// Add these, all or none; the first becomes the main objective.
 pub fn plan(db: &Connection, wanted: &[(String, Option<Date>)], now: Timestamp) -> Result<()> {
     let change = db.unchecked_transaction()?;
@@ -104,8 +123,12 @@ pub fn remove(db: &Connection, id: i64) -> Result<()> {
 }
 
 pub fn done_since(db: &Connection, from: Timestamp) -> Result<Vec<Task>> {
-    db.prepare("SELECT id, text, due FROM tasks WHERE done >= ?1 ORDER BY done, id")?
-        .query_map([from.as_second()], read)?
+    done_between(db, from.as_second(), i64::MAX)
+}
+
+pub fn done_between(db: &Connection, from: i64, to: i64) -> Result<Vec<Task>> {
+    db.prepare("SELECT id, text, due FROM tasks WHERE done >= ?1 AND done < ?2 ORDER BY done, id")?
+        .query_map([from, to], read)?
         .collect()
 }
 
@@ -156,7 +179,7 @@ pub fn close_focus(db: &Connection, now: Timestamp) -> Result<()> {
 pub fn focused_since(db: &Connection, from: Timestamp, now: Timestamp) -> Result<i64> {
     db.query_row(
         "SELECT coalesce(sum(coalesce(finished, max(started, min(ends, ?2))) - started), 0)
-         FROM focus WHERE started >= ?1",
+         FROM focus WHERE started >= ?1 AND started <= ?2",
         [from.as_second(), now.as_second()],
         |r| r.get(0),
     )

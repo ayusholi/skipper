@@ -25,7 +25,7 @@ talk to him, and slowly become someone in particular.
       Diary              25 Dec  Two objectives down...          delete
 
 ## What leaves the laptop
-Nothing, until `enabled = true` is set under `[claude]` in `brain.toml`, as with Gmail. Then, per line or
+Nothing, until `enabled = true` is set under `[llm]` in `brain.toml`, as with Gmail. Then, per line or
 answer, to Claude through the Claude Code already installed and signed in here:
 
 | Sent | Never sent |
@@ -51,7 +51,7 @@ Tasks accepted from mail look like any other today, so migration 0008 marks them
   built-in word search; `diary (day, text)`; `tasks.from_mail`.
 - **Choosing what he recalls:** word matches first, then the most recent, 8 at most. No embeddings: a few
   hundred short facts don't need them. The limit is that "car" won't find "van".
-- **One caller, `src/claude.rs`:** runs `claude -p` with no tools, no plugins or project settings, nothing
+- **One caller, `src/llm.rs`** (neutral names, because a local model on your server is to replace Claude): runs `claude -p` with no tools, no plugins or project settings, nothing
   saved, the text on standard input (arguments are visible to other programs). One call at a time.
 - **Never in the way.** `Mind` stays instant: it hands out a request and carries on. If no good line is back
   in 5 s, or it fails, the fixed line is said instead. Talking waits up to 20 s with a thinking face.
@@ -76,7 +76,7 @@ Acting on what you say in free talk, a daily question, resurfacing links, the pl
 jobs (stage 4); memory shared between several Skippers (stage 5).
 
 ## Rule changes
-"No LLM calls until Step B12" becomes: only through `src/claude.rs`, only when switched on, never with
+"No LLM calls until Step B12" becomes: only through `src/llm.rs`, only when switched on, never with
 anything in the right-hand column above.
 
 ## Checks

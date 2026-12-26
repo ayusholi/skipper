@@ -51,14 +51,17 @@ crates/skipper-brain/        the brain
   src/mind/                  events in, commands out
   src/mind/work.rs           the plan, focus sessions, back from a break, debrief
   src/mind/panel.rs          the control panel's state, the log of deeds (what and why), the talk and activity dials
+  src/mind/voice.rs          fresh lines, talk and the diary: what a model is told, checking what comes back
+  src/llm.rs, memory.rs      the one place that calls a model; facts, views and diary in the database
   src/panel.rs               the control panel's web routes: one-time code, cookie, files
   src/reminders.rs, breaks.rs, tasks.rs
   src/usage.rs, found.rs     screen time and best hours; possible tasks noticed in mail
   src/server.rs, registry.rs, token.rs     /health, /ws, connected bodies, auth
   src/db.rs, config.rs, clock.rs, paths.rs, logs.rs
-  assets/                    persona.toml, appraisals.toml, quips.toml, activities.toml, panel/ (built into the binary)
+  assets/                    persona.toml, appraisals.toml, quips.toml, activities.toml, character.md, panel/ (built into the binary)
   migrations/                numbered SQL files (0004_activity.sql: activity log, 0005_work.sql: tasks and focus,
-                             0006_usage.sql: screen time, found tasks, 0007_deeds.sql: what he did and why)
+                             0006_usage.sql: screen time, found tasks, 0007_deeds.sql: what he did and why,
+                             0008_memory.sql: memories and diary)
 
 gnome-extension/             the GNOME add-on: app in front and window frames, never titles
 
@@ -105,5 +108,8 @@ quiet hours, plus a canned "brain offline" line. It queues typed text and resend
   for my yes) or `never`. Closing apps is always `confirm`.
 - The personality engine decides whether and when Skipper acts. Text generation (quip bank now,
   LLM later) only decides the words.
-- No LLM calls until Step B12. Leave clear trait seams (`Classifier`, `LineWriter`) where an LLM
-  will plug in later.
+- A model is called only through `src/llm.rs`, only when `[llm] enabled = true`. Claude Code is what it calls
+  for now; a local model on the user's server is to replace it, so nothing else may know which model it is.
+- What is sent is put together only in `Mind::briefing` (`src/mind/voice.rs`). Never send mail or tasks from
+  mail, reminders, window titles, or repository names. The test `nothing_private_is_ever_sent` guards this.
+- A model's answer can be said or remembered, never acted on. A fixed line stands by for every one.

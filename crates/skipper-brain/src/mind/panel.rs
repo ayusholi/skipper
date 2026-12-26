@@ -7,7 +7,9 @@ use serde::Serialize;
 use skipper_protocol::BrainCommand;
 use tracing::warn;
 
+use super::voice::Moment;
 use super::{DAY, Mind, Out, ok, plain, sentence};
+use crate::memory::{self, Kind, Memory};
 use crate::persona::relationship::{self, Topic};
 use crate::tasks;
 use crate::token;
@@ -20,6 +22,8 @@ const DEEDS_SHOWN: usize = 60;
 /// The same deed for the same reason is logged once in this long.
 const SAME_DEED: i64 = 3600;
 const APPS_SHOWN: usize = 4;
+const MEMORIES_SHOWN: usize = 50;
+const DIARY_SHOWN: usize = 60;
 /// Stands in for a robot when none is connected.
 const NOBODY: &str = "panel";
 
@@ -50,6 +54,10 @@ pub struct View {
     pub mood: [f32; 4],
     /// Time, what and why, newest first.
     pub log: Vec<(String, String, String)>,
+    /// The latest thing he took a moment to say, and a number that changes with it.
+    pub said: (u64, String),
+    /// A model's calls today and the limit. None: switched off.
+    pub calls: Option<(u32, u32)>,
 }
 
 #[derive(Debug, Serialize)]
@@ -63,6 +71,35 @@ pub struct TaskView {
     pub id: i64,
     pub text: String,
     pub note: String,
+}
+
+/// Something to say in passing.
+#[derive(Debug, PartialEq)]
+pub(super) struct Remark {
+    pub(super) fixed: String,
+    must: Vec<String>,
+}
+
+impl Remark {
+    pub(super) fn moment(self) -> Moment {
+        let fact = self.fixed;
+        Moment {
+            what: format!(
+                "You are on your rounds, passing by. Mention this, or tie it to something you remember: {fact}"
+            ),
+            must: self.must,
+            more: String::new(),
+        }
+    }
+}
+
+/// The memory page.
+#[derive(Debug, Serialize)]
+pub struct MemoryView {
+    /// Newest first, or the best matches.
+    pub facts: Vec<Memory>,
+    pub views: Vec<Memory>,
+    pub diary: Vec<(String, String)>,
 }
 
 impl Mind {
@@ -137,19 +174,26 @@ impl Mind {
     }
 
     /// Something true to say while he's about, when the talk dial is up.
-    pub(super) fn remark(&self) -> Option<String> {
+    pub(super) fn remark(&self) -> Option<Remark> {
         if fastrand::f32() >= REMARK_ODDS[usize::from(self.talk())] {
             return None;
         }
         let task = self.open_tasks().into_iter().next().map(|t| {
             let when = super::work::when(&t, self.clock.now().date());
-            format!("Still open: {}{when}.", super::work::shown(&t))
+            let task = super::work::shown(&t);
+            Remark {
+                fixed: format!("Still open: {task}{when}."),
+                must: vec![task],
+            }
         });
         let from = self.start_of_day().as_second();
         let minutes = self.used(from, from + DAY).seconds / 60;
         let screen = (self.settings.track_apps && minutes >= 30).then(|| {
             let spent = super::work::hours(minutes * 60);
-            format!("{spent} at the screen so far.")
+            Remark {
+                fixed: format!("{spent} at the screen so far."),
+                must: vec![spent],
+            }
         });
         match (task, screen) {
             (Some(task), Some(screen)) => Some(if fastrand::bool() { task } else { screen }),
@@ -232,9 +276,10 @@ impl Mind {
             connected: body.is_some(),
             doing,
             why,
-            busy: body
-                .as_deref()
-                .is_some_and(|b| self.device(b).performing.is_some()),
+            busy: self.pondering(body.as_deref().unwrap_or(NOBODY))
+                || body
+                    .as_deref()
+                    .is_some_and(|b| self.device(b).performing.is_some()),
             quiet: body.as_deref().is_some_and(|b| self.device(b).quiet),
             focus: session.map(|s| Focus {
                 seconds_left: (s.ends - now.as_second()).max(0),
@@ -257,12 +302,17 @@ impl Mind {
             activity: self.activity(),
             mood: [mood.energy, mood.irritation, mood.pride, mood.concern],
             log: ok(self.deeds()),
+            said: self.voice.said.clone(),
+            calls: self.calls(),
         }
     }
 
     /// What he's at, and the reason.
     fn doing(&mut self, body: Option<&str>) -> (String, String) {
         let say = |doing: &str, why: &str| (doing.to_string(), why.to_string());
+        if self.pondering(body.unwrap_or(NOBODY)) {
+            return say("Thinking", "You asked him something.");
+        }
         let Some(body) = body else {
             return say("Not on your screen", "The robot isn't running.");
         };
@@ -342,6 +392,51 @@ impl Mind {
     pub fn panel_reopen(&mut self, id: i64) -> (String, Vec<Out>) {
         ok(tasks::reopen(&self.db, id));
         ("Back on the list.".into(), Vec::new())
+    }
+
+    // ---- his memory ------------------------------------------------------------------
+
+    pub fn memory_view(&self, find: &str) -> MemoryView {
+        let found = if find.trim().is_empty() {
+            memory::all(&self.db)
+        } else {
+            memory::find(&self.db, find, MEMORIES_SHOWN)
+        };
+        let (views, facts) = ok(found).into_iter().partition(|m| m.kind == Kind::View);
+        MemoryView {
+            facts,
+            views,
+            diary: ok(memory::diary(&self.db, DIARY_SHOWN)),
+        }
+    }
+
+    pub fn panel_remember(&mut self, text: &str) -> (String, Vec<Out>) {
+        let kept = ok(memory::add(&self.db, Kind::You, text, self.now()));
+        let reply = if kept.is_some() {
+            "On file."
+        } else {
+            "I have that already."
+        };
+        (reply.into(), Vec::new())
+    }
+
+    pub fn panel_edit(&mut self, id: i64, text: &str) -> (String, Vec<Out>) {
+        let reply = if ok(memory::edit(&self.db, id, text)) {
+            "Corrected."
+        } else {
+            "That one couldn't be changed."
+        };
+        (reply.into(), Vec::new())
+    }
+
+    pub fn panel_forget(&mut self, id: i64) -> (String, Vec<Out>) {
+        ok(memory::remove(&self.db, id));
+        ("Forgotten.".into(), Vec::new())
+    }
+
+    pub fn panel_forget_day(&mut self, day: &str) -> (String, Vec<Out>) {
+        ok(memory::remove_diary(&self.db, day));
+        ("That page is gone.".into(), Vec::new())
     }
 
     /// "panel": have the body open the page, with a code in the address.

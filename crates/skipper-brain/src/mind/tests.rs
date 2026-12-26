@@ -1611,3 +1611,6 @@ mod work_tests;
 
 #[path = "panel_tests.rs"]
 mod panel_tests;
+
+#[path = "voice_tests.rs"]
+mod voice_tests;

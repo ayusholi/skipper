@@ -30,11 +30,14 @@ use crate::persona::routine::{Routine, Situation, UserState};
 use crate::persona::{self, Behaviour, Context, Decision, Persona, Risk, Stimulus};
 use crate::reminders;
 use crate::usage;
+use voice::Moment;
 
 mod panel;
+mod voice;
 mod work;
 
-pub use panel::View;
+pub use panel::{MemoryView, View};
+pub use voice::Request;
 
 /// How long after a break nudge counts as having ignored it.
 const IGNORED_AFTER: i64 = 15 * 60;
@@ -93,6 +96,9 @@ pub struct Settings {
     pub quiet_hours: QuietHours,
     /// Where the brain listens, for the control panel's address.
     pub listen: SocketAddr,
+    /// A model finds his words, at most this many times a day.
+    pub llm: bool,
+    pub llm_calls: u32,
 }
 
 impl Settings {
@@ -124,6 +130,8 @@ impl From<&Config> for Settings {
             debrief_at: c.debrief_at,
             quiet_hours: c.quiet_hours,
             listen: c.listen,
+            llm: c.llm.enabled,
+            llm_calls: c.llm.calls_per_day,
         }
     }
 }
@@ -237,6 +245,8 @@ pub struct Mind {
     mail_watch: Option<MailWatch>,
     /// The plan and focus sessions.
     work: work::State,
+    /// Words being waited for.
+    voice: voice::State,
     /// Opens the control panel, once.
     panel_code: Option<(String, Timestamp)>,
     saved: Timestamp,
@@ -281,6 +291,7 @@ impl Mind {
             sign_in_expired: false,
             mail_watch: None,
             work: work::State::default(),
+            voice: voice::State::default(),
             panel_code: None,
             saved,
             offered: HashMap::new(),
@@ -534,6 +545,7 @@ impl Mind {
         self.ring(&mut out);
         self.work_tick(&mut out);
         self.nudge_mail(&mut out);
+        self.voice_tick(&mut out);
         self.activities(&mut out);
         self.asks
             .retain(|_, a| now.as_second() - a.asked.as_second() < ASK_LASTS);
@@ -682,8 +694,9 @@ impl Mind {
                     None
                 }
             });
-            let line = line.or_else(|| self.remark().filter(|_| !situation.quiet));
-            out.push(Out {
+            let remark = self.remark().filter(|_| line.is_none() && !situation.quiet);
+            let line = line.or_else(|| remark.as_ref().map(|r| r.fixed.clone()));
+            let fixed = Out {
                 to: body.clone(),
                 command: BrainCommand::Perform {
                     activity: activity.clone(),
@@ -691,7 +704,8 @@ impl Mind {
                     line,
                     asked: false,
                 },
-            });
+            };
+            self.deliver(remark.map(panel::Remark::moment), fixed, out);
             self.note(format!("perform {activity}"));
             let device = self.device(&body);
             device.performing = Some((activity, now));
@@ -1052,7 +1066,7 @@ impl Mind {
             return warn!("no line for {}", event.key());
         };
         let mood = how.mood.unwrap_or_else(|| self.persona.face(now));
-        out.push(Out {
+        let fixed = Out {
             to: body.to_string(),
             command: BrainCommand::Say {
                 text: format!("{line}{}", how.more),
@@ -1061,17 +1075,26 @@ impl Mind {
                 sound: Some(sound_for(event)),
                 id: how.id,
             },
-        });
+        };
+        let moment = Moment::of(event, vars, &how.more).filter(|_| !how.plain);
+        self.deliver(moment, fixed, out);
     }
 
     /// Tell any body whose face is out of date.
     fn faces(&mut self, out: &mut Vec<Out>) {
-        let face = self.persona.face(self.now());
-        for (body, device) in &mut self.devices {
+        let usual = self.persona.face(self.now());
+        let bodies: Vec<String> = self.devices.keys().cloned().collect();
+        for body in bodies {
+            let face = if self.pondering(&body) {
+                Mood::Thinking
+            } else {
+                usual
+            };
+            let device = self.device(&body);
             if device.connected && device.face != Some(face) {
                 device.face = Some(face);
                 out.push(Out {
-                    to: body.clone(),
+                    to: body,
                     command: BrainCommand::SetMood { mood: face },
                 });
             }
@@ -1514,6 +1537,9 @@ impl Mind {
             Command::Activity(level) => self.turn(body, "activity", level, out),
             Command::Panel if age_seconds > ORDER_STALE => out.push(late(body)),
             Command::Panel => self.open_panel(body, out),
+            Command::Remember(fact) => self.remember_this(body, &fact, out),
+            Command::Forget(words) => self.forget_this(body, &words, out),
+            Command::Recall(about) => self.recall_this(body, about, out),
             Command::Thanks => {
                 self.persona.appraise(Appraisal::Thanks, now.timestamp());
                 self.say(body, Event::Thanks, &[], reply, out);
@@ -1540,6 +1566,7 @@ impl Mind {
                 tasks if tasks.is_empty() => {}
                 tasks => self.plan(body, tasks, out),
             },
+            Command::Unknown if self.settings.llm => self.chat(body, text, age_seconds, out),
             Command::Unknown => {
                 let example = EXAMPLES[fastrand::usize(..EXAMPLES.len())];
                 self.say(

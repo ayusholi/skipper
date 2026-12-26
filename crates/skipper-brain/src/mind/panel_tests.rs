@@ -171,7 +171,10 @@ fn the_talk_dial_hushes_him_and_adds_remarks() {
     assert!(!r.mind.muted(Topic::Breaks), "breaks are for his health");
     r.typed("talk 3");
     assert!(!r.mind.muted(Topic::Greetings));
-    let said: Vec<_> = (0..200).filter_map(|_| r.mind.remark()).collect();
+    let said: Vec<_> = (0..200)
+        .filter_map(|_| r.mind.remark())
+        .map(|r| r.fixed)
+        .collect();
     assert!(
         (50..150).contains(&said.len()),
         "about half: {}",

@@ -50,6 +50,7 @@ pub fn routes() -> Router<Arc<State>> {
     Router::new()
         .route("/panel", get(page))
         .route("/panel/state", get(state))
+        .route("/panel/memory", get(memory))
         .route("/panel/do", post(act))
         .route("/panel/{file}", get(asset))
         .layer(DefaultBodyLimit::max(MAX_BODY))
@@ -117,6 +118,24 @@ async fn state(Shared(state): Shared<Arc<State>>, headers: HeaderMap) -> Respons
         .into_response()
 }
 
+#[derive(Deserialize)]
+struct Search {
+    #[serde(default)]
+    find: String,
+}
+
+async fn memory(
+    Shared(state): Shared<Arc<State>>,
+    Query(search): Query<Search>,
+    headers: HeaderMap,
+) -> Response {
+    if !allowed(&state, &headers) {
+        return closed();
+    }
+    let view = state.memory_view(&search.find);
+    ([(CACHE_CONTROL, "no-store")], Json(view)).into_response()
+}
+
 /// What the page can ask for. Anything he understands can be `say`d.
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
@@ -124,6 +143,10 @@ pub enum Wish {
     Say(String),
     Done(i64),
     Reopen(i64),
+    Remember(String),
+    Edit { id: i64, text: String },
+    Forget(i64),
+    ForgetDay(String),
 }
 
 async fn act(

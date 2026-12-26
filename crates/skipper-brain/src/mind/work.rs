@@ -9,9 +9,11 @@ use skipper_protocol::command::{Due, short_duration, split_due};
 use skipper_protocol::{BrainCommand, Mood, Place, Work};
 use tracing::warn;
 
+use super::voice::Moment;
 use super::{ASK_LASTS, DAY, Delivery, Mind, Out, clip, envelope, ok, plain};
 use crate::found;
 use crate::mail;
+use crate::memory;
 use crate::persona::appraisal::Appraisal;
 use crate::persona::event::Event;
 use crate::persona::relationship::{self, Topic};
@@ -37,10 +39,12 @@ const TASK_SHOWN: usize = 60;
 const DEBRIEF_SHOWN: usize = 3;
 /// Found tasks are asked about this many at a time, this far apart.
 const FOUND_SHOWN: usize = 3;
+/// Memories listed when it isn't clear which one to forget.
+const FORGET_SHOWN: usize = 4;
 const FOUND_GAP: i64 = 2 * 3600;
 /// Less screen time than this isn't worth a line.
 const SCREEN_WORTH: i64 = 30 * 60;
-const APPS_SHOWN: usize = 3;
+pub(super) const APPS_SHOWN: usize = 3;
 const PLAN_HINT: &str = "main thing, second, third";
 /// The days he last asked for a plan and gave a debrief, kept in `meta`.
 const PLANNED: &str = "plan_asked";
@@ -52,6 +56,8 @@ enum About {
     Done(Task),
     /// Are these yours? Not on the list yet.
     Found(Vec<Task>),
+    /// Forget this memory?
+    Forget(i64),
 }
 
 struct Question {
@@ -327,7 +333,7 @@ impl Mind {
         let line = self.persona.line(Event::FocusOver, sass, &vars, false, now);
         let text = line.unwrap_or_else(|| format!("Is {name} done?"));
         let ask = self.ask(body, About::Done(task), text, "Done", "Not yet");
-        out.push(ask);
+        self.deliver(Moment::of(Event::FocusOver, &vars, ""), ask, out);
     }
 
     fn close_session(&mut self) {
@@ -387,7 +393,7 @@ impl Mind {
         out.push(ask);
     }
 
-    fn is_evening(&self) -> bool {
+    pub(super) fn is_evening(&self) -> bool {
         let (now, at) = (self.clock.now(), self.settings.debrief_at);
         (now.hour(), now.minute()) >= (at.hour as i8, at.minute as i8)
     }
@@ -498,7 +504,7 @@ impl Mind {
             (About::Found(tasks), yes) => {
                 for task in &tasks {
                     if yes {
-                        ok(tasks::add(&self.db, &task.text, None, self.now()).map(Some));
+                        ok(tasks::add_from_mail(&self.db, &task.text, self.now()));
                     }
                     ok(found::settle(&self.db, task.id));
                 }
@@ -507,6 +513,11 @@ impl Mind {
                     self.reply(body, text, out);
                 }
             }
+            (About::Forget(id), true) => {
+                ok(memory::remove(&self.db, id));
+                self.reply(body, "Forgotten.", out);
+            }
+            (About::Forget(_), false) => self.reply(body, "It stays on file.", out),
             (About::Done(task), true) => self.completed(body, &task, out),
             (About::Done(task), false) => {
                 let text = format!("{} stays open. Type focus 15m to go on.", shown(&task));
@@ -748,6 +759,33 @@ impl Mind {
                 "Nothing to report. No tasks and no focus time today.",
                 out,
             ),
+        }
+    }
+
+    /// Forgetting can't be undone, so it is asked first.
+    pub(super) fn forget_this(&mut self, body: &str, words: &str, out: &mut Vec<Out>) {
+        let mut found = ok(memory::find(&self.db, words, FORGET_SHOWN));
+        if let Some(at) = found
+            .iter()
+            .position(|m| m.text.eq_ignore_ascii_case(words.trim()))
+        {
+            found = vec![found.swap_remove(at)];
+        }
+        match found.as_slice() {
+            [] => {
+                let text = format!("I have nothing on {}.", clip(words.trim(), TASK_SHOWN));
+                self.reply(body, text, out);
+            }
+            [one] => {
+                let text = format!("Forget this?\n{}", one.text);
+                let ask = self.ask(body, About::Forget(one.id), text, "Forget it", "Keep it");
+                out.push(ask);
+            }
+            several => {
+                let list: Vec<String> = several.iter().map(|m| format!("- {}", m.text)).collect();
+                let text = format!("Which one? Use more of its words.\n{}", list.join("\n"));
+                self.reply(body, text, out);
+            }
         }
     }
 

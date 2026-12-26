@@ -5,7 +5,7 @@ edition = "2024"
 
 [dependencies]
 skipper-protocol = { path = "../skipper-protocol" }
-tokio = { version = "1.54", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time"] }
+tokio = { version = "1.54", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 axum = { version = "0.8.9", features = ["ws"] }
 rusqlite = { version = "0.43", features = ["bundled"] }
 keyring = "4.2"

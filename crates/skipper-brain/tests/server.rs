@@ -19,10 +19,14 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 async fn start_with(timing: Timing) -> (SocketAddr, Arc<State>) {
+    start_as(timing, Settings::default()).await
+}
+
+async fn start_as(timing: Timing, settings: Settings) -> (SocketAddr, Arc<State>) {
     let mind = Mind::new(
         db::open_in_memory().unwrap(),
         Arc::new(SystemClock),
-        Settings::default(),
+        settings,
         1,
     )
     .unwrap();
@@ -415,4 +419,56 @@ async fn a_code_opens_the_panel_once_and_only_its_own_page_may_act() {
     assert_eq!(state["him"]["tasks"].as_array().unwrap().len(), 1);
     assert_eq!(state["him"]["tasks"][0]["text"], "<b>rent</b>");
     assert_eq!(state["him"]["connected"], true);
+}
+
+/// The real worker with a stand-in for Claude Code: a script that notes what it was given.
+#[tokio::test]
+async fn a_model_is_asked_quietly_and_its_answer_said() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("skipper-llm-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let program = dir.join("claude");
+    let script = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > {0}/args\npwd > {0}/pwd\ncat > {0}/input\necho 'Holding the corner.'\n",
+        dir.display()
+    );
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let settings = Settings {
+        llm: true,
+        ..Default::default()
+    };
+    let (address, state) = start_as(Timing::default(), settings).await;
+    let model = skipper_brain::llm::Model {
+        program: program.display().to_string(),
+        name: "sonnet".into(),
+    };
+    tokio::spawn(skipper_brain::llm::worker(state, model));
+    let mut laptop = body(address).await;
+    send(&mut laptop, hello("laptop", DeviceKind::Laptop)).await;
+    let text = "how is the quiet corner".to_string();
+    send(
+        &mut laptop,
+        BodyEvent::UserText {
+            text,
+            age_seconds: 0,
+        },
+    )
+    .await;
+    loop {
+        let command = next(&mut laptop).await.expect("still connected").message;
+        if let BrainCommand::Say { text, .. } = command {
+            assert_eq!(text, "Holding the corner.");
+            break;
+        }
+    }
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+    let args = read("args");
+    // What programs on the machine can see holds nothing about the user.
+    assert!(!args.contains("quiet corner") && args.contains("--safe-mode"));
+    assert!(args.contains("--tools\n\n"), "no tools: {args}");
+    assert!(read("input").contains("how is the quiet corner"));
+    assert!(read("pwd").trim().ends_with("/skipper"));
+    std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -92,7 +92,11 @@ Only the command box ever takes the keyboard.
 | `talk 0` … `talk 3` | How much he says unasked: only reminders and breaks … a fact with every other activity |
 | `activity 0` … `activity 3` | How often he finds himself something to do: only with a cause … constantly |
 | `panel` | Opens the control panel |
+| `remember I write best in the mornings` | Kept, word for word (`remember to ...` is a task) |
+| `what do you know about Priya` / `memories` | What he has on that; the latest |
+| `forget Priya` | Drops it, after a yes |
 | `thanks` | He appreciates it |
+| anything else | A real answer, with [fresh lines](#memory-and-talk) switched on |
 
 The brain understands and answers all of these. A reminder rings with a bubble that stays
 until you click it, and is kept in the brain's database until then, so one you never saw comes
@@ -111,6 +115,37 @@ Nothing on the page comes from the internet. The log is kept for 30 days in `bra
 
 To change the look, edit `crates/skipper-brain/assets/panel/theme.css` and run `./install.sh`.
 
+## Memory and talk
+
+He keeps what you tell him to `remember`, writes a short diary entry each evening, and shows both on the
+panel under **Memory**, where you can search, correct or delete any of it. All of it is in `brain.db`.
+
+With fresh lines switched on he also answers when you talk to him, writes greetings, break nudges,
+finished-task lines and the debrief for the moment, keeps lasting things you mention (always saying "Noted"),
+and slowly forms up to 12 views of his own. In `~/.config/skipper/brain.toml`:
+
+```toml
+[llm]
+enabled = true
+model = "sonnet"
+calls_per_day = 100
+```
+
+Then `systemctl --user restart skipper-brain`. It uses the Claude Code installed and signed in here, and
+counts against that account. If an answer is late, wrong or over the limit he uses a stock line.
+
+| Sent to Claude | Never sent |
+| --- | --- |
+| What you type that isn't a command, and the last 10 things said | Mail, and tasks he found in it |
+| Up to 8 memories, his views, the last diary entry | Window titles, websites, files |
+| Open tasks you typed, focus state, screen time by app | Reminders, repository and branch names |
+| His mood, the sass dial, the time | Tokens and passwords he holds |
+
+Claude Code adds the folder it runs in (`/tmp/skipper`), the Linux version, the date and a device number.
+A mistyped command counts as talk, so it is sent too. His character is in
+`crates/skipper-brain/assets/character.md`. To use another model, such as one on your own server, change
+`ask` in `crates/skipper-brain/src/llm.rs`.
+
 ## Your working day
 
 - **Plan.** Once a day before 17:00 he asks for your main objective and up to three more tasks.
@@ -125,7 +160,7 @@ To change the look, edit `crates/skipper-brain/assets/panel/theme.css` and run `
 - Break nudges wait for a 10-second pause in your typing, for up to 10 minutes.
 
 In `brain.toml`: `ask_for_plan = false` stops the daily question; `debrief_at = "21:00"` sets the time.
-Tasks and sessions are in `brain.db` and never leave the laptop.
+Tasks and sessions are in `brain.db`. They stay on the laptop unless [fresh lines](#memory-and-talk) are on.
 
 ### Tasks from your mail
 
@@ -305,7 +340,7 @@ crates/skipper/            the body: the robot window, what it draws, hears and 
 crates/skipper-brain/      the brain service: /health, /ws, /panel, token, database, logs
   src/persona/             traits, mood, drives, behaviour picker, routine, line writer
   src/mind/                events in, commands out
-  assets/                  persona, appraisals, quips, the activity table; panel/ is the control panel's page
+  assets/                  persona, character, appraisals, quips, the activity table; panel/ is the control panel's page
   migrations/              database schema
 crates/skipper-protocol/   body/brain messages and the text-command parser
 ```

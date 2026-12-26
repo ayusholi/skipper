@@ -35,6 +35,7 @@ pub struct Config {
     // TOML tables, so they have to stay after the plain values.
     pub quiet_hours: QuietHours,
     pub gmail: GmailConfig,
+    pub llm: LlmConfig,
 }
 
 /// Off until switched on: nothing is asked of Google otherwise.
@@ -51,6 +52,26 @@ impl Default for GmailConfig {
         GmailConfig {
             enabled: false,
             check_seconds: 60,
+        }
+    }
+}
+
+/// Off until switched on: he then says his own fixed lines, and nothing is sent anywhere.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LlmConfig {
+    /// Needs Claude Code installed and signed in.
+    pub enabled: bool,
+    pub model: String,
+    pub calls_per_day: u32,
+}
+
+impl Default for LlmConfig {
+    fn default() -> LlmConfig {
+        LlmConfig {
+            enabled: false,
+            model: "sonnet".into(),
+            calls_per_day: 100,
         }
     }
 }
@@ -104,6 +125,7 @@ impl Default for Config {
             },
             quiet_hours: QuietHours::default(),
             gmail: GmailConfig::default(),
+            llm: LlmConfig::default(),
         }
     }
 }
@@ -156,6 +178,17 @@ mod tests {
         assert!(!load_or_create(&path).unwrap().gmail.enabled);
         std::fs::write(&path, "[gmail]\nenabled = true\n").unwrap();
         assert!(load_or_create(&path).unwrap().gmail.enabled);
+    }
+
+    #[test]
+    fn the_model_is_off_until_switched_on() {
+        let path = test_dir("config-llm").join("brain.toml");
+        assert!(!load_or_create(&path).unwrap().llm.enabled);
+        std::fs::write(&path, "sass_level = 1\n").unwrap();
+        assert!(!load_or_create(&path).unwrap().llm.enabled);
+        std::fs::write(&path, "[llm]\nenabled = true\n").unwrap();
+        let llm = load_or_create(&path).unwrap().llm;
+        assert_eq!((llm.enabled, llm.calls_per_day), (true, 100));
     }
 
     #[test]

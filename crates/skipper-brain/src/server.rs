@@ -16,11 +16,12 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::json;
 use skipper_protocol::{BodyEvent, BrainCommand, Envelope, PROTOCOL_VERSION};
+use tokio::sync::Notify;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tracing::{info, warn};
 
 use crate::gmail::Check;
-use crate::mind::{Mind, Out, View};
+use crate::mind::{MemoryView, Mind, Out, Request, View};
 use crate::panel::{self, Wish};
 use crate::registry::{Body, Registry};
 use crate::token::{self, Token};
@@ -65,6 +66,8 @@ pub struct State {
     outboxes: Mutex<HashMap<String, (u64, UnboundedSender<BrainCommand>)>>,
     /// Browsers let in to the control panel, newest last. Forgotten when the brain stops.
     panels: Mutex<VecDeque<String>>,
+    /// The mind has something to ask a model.
+    asking: Notify,
 }
 
 impl State {
@@ -78,6 +81,7 @@ impl State {
             mind: Mutex::new(mind),
             outboxes: Mutex::default(),
             panels: Mutex::default(),
+            asking: Notify::new(),
         })
     }
 
@@ -121,6 +125,8 @@ impl State {
                 let _ = outbox.send(command);
             }
         }
+        // Whether or not there is anything to ask: the worker looks for itself.
+        self.asking.notify_one();
     }
 
     fn attach(&self, body: &str, connection: u64, outbox: UnboundedSender<BrainCommand>) {
@@ -150,6 +156,23 @@ impl State {
         }
     }
 
+    // ---- the model ------------------------------------------------------------------
+
+    /// Waits until there is something to ask.
+    pub async fn next_request(&self) -> Request {
+        loop {
+            let request = self.mind().next_request();
+            if let Some(request) = request {
+                return request;
+            }
+            self.asking.notified().await;
+        }
+    }
+
+    pub fn answered(&self, id: u64, answer: Result<String, String>) {
+        self.think(|mind| mind.answered_by_model(id, answer));
+    }
+
     // ---- the control panel --------------------------------------------------------
 
     /// Swap a fresh code for a session, once.
@@ -172,6 +195,10 @@ impl State {
             .any(|kept| token::same(kept.as_bytes(), session.as_bytes()))
     }
 
+    pub fn memory_view(&self, find: &str) -> MemoryView {
+        self.mind().memory_view(find)
+    }
+
     pub fn panel_view(&self) -> View {
         self.mind().view()
     }
@@ -184,6 +211,10 @@ impl State {
                 Wish::Say(text) => mind.panel_said(&text),
                 Wish::Done(id) => mind.panel_done(id),
                 Wish::Reopen(id) => mind.panel_reopen(id),
+                Wish::Remember(text) => mind.panel_remember(&text),
+                Wish::Edit { id, text } => mind.panel_edit(id, &text),
+                Wish::Forget(id) => mind.panel_forget(id),
+                Wish::ForgetDay(day) => mind.panel_forget_day(&day),
             };
             reply = said;
             out
