@@ -246,6 +246,40 @@ pub fn place_bubble(
     }
 }
 
+/// `place_bubble`, but above `corner` if it would land on that.
+pub fn place_bubble_over(
+    robot: Rect,
+    bubble: (i32, i32),
+    area: Rect,
+    avoid: Option<Rect>,
+    corner: Option<Rect>,
+) -> BubblePlacement {
+    let p = place_bubble(robot, bubble, area, avoid);
+    match corner {
+        Some(c) if c.intersects(&Rect::new(p.x, p.y, bubble.0, bubble.1)) => {
+            let above = Rect::new(area.x, area.y, area.w, c.y - area.y);
+            place_bubble(robot, bubble, above, avoid)
+        }
+        _ => p,
+    }
+}
+
+/// Where his corner of `size` goes: on the floor beside the figure, on the left if there's
+/// room and else on the right.
+pub fn place_corner(robot: Rect, size: (i32, i32), area: Rect) -> Rect {
+    let (w, h) = size;
+    // Up to his treads, which are narrower than his head.
+    let overlap = robot.w / 10;
+    let left = robot.x + overlap - w;
+    let x = if left >= area.x {
+        left
+    } else {
+        robot.x + robot.w - overlap
+    };
+    let y = (robot.y + robot.h - h).clamp(area.y, (area.y + area.h - h).max(area.y));
+    Rect::new(x, y, w, h)
+}
+
 /// Top-left for a context menu of `size` opened at `at` (root px): down-right of the
 /// cursor when it fits, flipped up/left when it doesn't, always inside `area`.
 pub fn place_menu(at: (i32, i32), size: (i32, i32), area: Rect) -> (i32, i32) {
@@ -289,6 +323,24 @@ pub fn place_badges(robot: Rect, cell: (i32, i32), count: usize, area: Rect) -> 
 mod tests {
     use super::*;
     use crate::render::robot::BOX;
+
+    #[test]
+    fn his_corner_stands_on_his_floor_and_the_bubble_above_it() {
+        let area = Rect::new(0, 0, 1920, 1080);
+        let robot = Rect::new(1780, 950, 120, 120);
+        let corner = place_corner(robot, (160, 60), area);
+        assert_eq!(corner, Rect::new(1632, 1010, 160, 60));
+        let p = place_bubble_over(robot, (300, 100), area, None, Some(corner));
+        assert!(p.tail_right && p.y + 100 <= corner.y, "{p:?}");
+        assert!((0..100).contains(&p.tail_y));
+        // Nothing in the way: as ever.
+        let far = Some(Rect::new(0, 0, 50, 50));
+        let plain = place_bubble(robot, (300, 100), area, None);
+        assert_eq!(place_bubble_over(robot, (300, 100), area, None, far), plain);
+        // No room on the left.
+        let corner = place_corner(Rect::new(20, 950, 120, 120), (160, 60), area);
+        assert_eq!(corner.x, 128);
+    }
 
     #[test]
     fn rect_helpers() {

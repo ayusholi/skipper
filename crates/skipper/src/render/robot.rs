@@ -13,6 +13,7 @@ use tiny_skia::{
 };
 
 use super::arm::{self, ArmPose, Side};
+use super::corner;
 use super::face::draw_face;
 use super::paint::*;
 use crate::render::animation::{Body, Expression, Facing, Pose};
@@ -71,6 +72,8 @@ pub struct FrameKey {
     /// Left then right arm.
     arms: [Option<ArmKey>; 2],
     body: BodyKey,
+    carry: Option<bool>,
+    desk: bool,
 }
 
 /// Facing, then head tilt, lean (whole degrees), crouch, lie and spin (5% steps), jolt (whole px).
@@ -170,6 +173,8 @@ impl RobotRenderer {
                 q(body.spin, 20.0),
                 body.jolt as i32,
             ),
+            carry: pose.carry,
+            desk: pose.desk,
         }
     }
 
@@ -210,11 +215,20 @@ impl RobotRenderer {
                 // Already folded into bob and tread.
                 ..Body::NEUTRAL
             },
+            carry: key.carry,
+            desk: key.desk,
         }
     }
 
     /// Render `pose` into `pm`, bob snapped to whole physical pixels.
     pub fn render(&mut self, pm: &mut Pixmap, pose: &Pose) {
+        self.render_figure(pm, pose);
+        if pose.desk {
+            corner::desk(pm, self.scale);
+        }
+    }
+
+    fn render_figure(&mut self, pm: &mut Pixmap, pose: &Pose) {
         let key = self.key(pose);
         let scale = self.scale;
         let snapped = self.snapped(key);
@@ -228,6 +242,7 @@ impl RobotRenderer {
             || key.bolt.is_some()
             || key.thruster > 0
             || key.arms.iter().any(Option::is_some)
+            || key.carry.is_some()
             || !upright
         {
             // Head mid-swing, arm moving or body posed: changes every frame, not worth caching.
@@ -366,6 +381,9 @@ fn draw_figure(pm: &mut Pixmap, pose: &Pose, ts: Transform) {
     draw_face(pm, pose, head_ts);
     // In front of the head, so a salute or a reach past it shows.
     let arm_ts = arm_ts(pose, ts);
+    if let Some(main) = pose.carry {
+        corner::cube(pm, main, arm_ts.pre_translate(48.0, 109.0));
+    }
     for a in pose.arms.iter().flatten() {
         arm::draw_arm(pm, a, arm_ts);
     }

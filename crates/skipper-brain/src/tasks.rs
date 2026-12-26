@@ -176,6 +176,13 @@ pub fn done_between(db: &Connection, from: i64, to: i64) -> Result<Vec<Task>> {
         .collect()
 }
 
+/// For each task finished since `from`, oldest first: was it the main one of a plan?
+pub fn finished_since(db: &Connection, from: i64) -> Result<Vec<bool>> {
+    db.prepare("SELECT main FROM tasks WHERE done >= ?1 ORDER BY done, id")?
+        .query_map([from], |r| r.get(0))?
+        .collect()
+}
+
 pub fn start_focus(db: &Connection, task: Option<i64>, now: i64, ends: i64) -> Result<()> {
     db.execute(
         "INSERT INTO focus (task, started, ends) VALUES (?1, ?2, ?3)",

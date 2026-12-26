@@ -120,14 +120,19 @@ const COMMON: [&str; 40] = [
     "you", "your",
 ];
 
-/// `text` as a search: its telling words, quoted so nothing in it is read as an operator.
-fn search(text: &str, joined: &str) -> Option<String> {
-    let words: Vec<String> = text
-        .to_lowercase()
+/// The words of `text` that say what it is about, in lower case.
+pub fn telling_words(text: &str) -> Vec<String> {
+    text.to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| w.chars().count() >= 3 && !COMMON.contains(w))
-        .map(|w| format!("\"{w}\""))
-        .collect();
+        .map(String::from)
+        .collect()
+}
+
+/// `text` as a search: its telling words, quoted so nothing in it is read as an operator.
+fn search(text: &str, joined: &str) -> Option<String> {
+    let words = telling_words(text);
+    let words: Vec<String> = words.iter().map(|w| format!("\"{w}\"")).collect();
     (!words.is_empty()).then(|| words.join(joined))
 }
 

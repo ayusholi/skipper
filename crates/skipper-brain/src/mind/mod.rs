@@ -32,11 +32,13 @@ use crate::reminders;
 use crate::usage;
 use voice::Moment;
 
+mod corner;
 mod day;
 mod panel;
 mod voice;
 mod work;
 
+use panel::url_action;
 pub use panel::{MemoryView, View};
 pub use voice::Request;
 
@@ -157,6 +159,8 @@ struct Device {
     last_active: Timestamp,
     /// The face it was last told to wear.
     face: Option<Mood>,
+    /// What it was last told stands in his corner.
+    corner: Option<BrainCommand>,
     /// When the next activity is due.
     next_activity: Option<Timestamp>,
     /// The activity it was sent, and when.
@@ -396,6 +400,7 @@ impl Mind {
                 late_noted: false,
                 last_active: now,
                 face: None,
+                corner: None,
                 next_activity: None,
                 performing: None,
                 cause: None,
@@ -410,6 +415,7 @@ impl Mind {
         device.connected = true;
         device.last_active = now;
         device.face = None;
+        device.corner = None;
         device.performing = None;
         device.follow_up = None;
         self.work.talked = Some(now);
@@ -427,6 +433,7 @@ impl Mind {
         if std::mem::take(&mut self.sign_in_expired) {
             out.push(self.sign_in_notice(body));
         }
+        self.corners(&mut out);
         out
     }
 
@@ -540,6 +547,7 @@ impl Mind {
             BodyEvent::Hello { .. } | BodyEvent::AppClosed { .. } => {}
         }
         self.faces(&mut out);
+        self.corners(&mut out);
         out
     }
 
@@ -560,6 +568,10 @@ impl Mind {
             self.save();
         }
         self.faces(&mut out);
+        // The rest shows with the next reading from the body, seconds from now.
+        if self.work.show_corner {
+            self.corners(&mut out);
+        }
         out
     }
 
@@ -1585,6 +1597,8 @@ impl Mind {
             Command::Panel => self.open_panel(body, out),
             Command::Remember(fact) => self.remember_this(body, &fact, out),
             Command::Forget(words) => self.forget_this(body, &words, out),
+            Command::Keep(text) => self.keep_this(body, &text, out),
+            Command::Crate(number) => self.open_crate(body, number, age_seconds, out),
             Command::Recall(about) => self.recall_this(body, about, out),
             Command::Thanks => {
                 self.persona.appraise(Appraisal::Thanks, now.timestamp());

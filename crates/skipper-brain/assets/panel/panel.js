@@ -159,7 +159,22 @@ function note(m) {
   li.append(text, row);
   return li;
 }
-function memory({ facts, views, diary }) {
+const GROWN = ["", "A sprout", "Small", "Tall", "In flower"], DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+function painted([sunday, week]) {
+  const li = el("li"), bars = el("div", "", "week"), most = Math.max(...week), total = week.reduce((a, b) => a + b, 0);
+  const until = new Date(`${sunday}T12:00`).toLocaleDateString("en-GB", { day: "numeric", month: "long" });
+  week.forEach((m, i) => { const bar = el("i"); bar.style.height = `${Math.max((m / most) * 100, 2)}%`; bar.title = `${DAYS[i]}, ${span(m)}`; bars.append(bar); });
+  bars.setAttribute("role", "img"); bars.setAttribute("aria-label", week.map((m, i) => `${DAYS[i]} ${span(m)}`).join(", "));
+  li.append(bars, el("small", `Week to ${until}, ${span(total)} of focus`));
+  return li;
+}
+function plant([month, size]) {
+  const li = el("li"), svg = (tag) => document.createElementNS("http://www.w3.org/2000/svg", tag), box = svg("svg"), use = svg("use");
+  use.setAttribute("href", `#p${size}`); box.setAttribute("aria-hidden", "true"); box.append(use);
+  li.append(box, el("span", month), el("small", GROWN[size]));
+  return li;
+}
+function memory({ facts, views, diary, kept, plants, paintings }) {
   const fill = (id, rows, none) => $(id).replaceChildren(...(rows.length ? rows : [el("p", none)]));
   fill("facts", facts.map(note), $("find").value.trim() ? "Nothing matches that." : "Nothing yet. Tell him something worth keeping.");
   fill("views", views.map(note), "None yet. He forms them as the days go by.");
@@ -168,6 +183,12 @@ function memory({ facts, views, diary }) {
     row.append(el("small", score ? `${date}, ${score} of 10` : date), remover(`diary for ${date}`, { forget_day: day })); li.append(el("span", text), row);
     return li;
   }), "The first entry comes this evening.");
+  fill("crate", kept.map((k) => {
+    const li = el("li"), row = el("div"); row.append(remover(k.text, { uncrate: k.id })); li.append(el("span", k.text), row);
+    return li;
+  }), "Empty. Tell him: keep, then a link or a note.");
+  fill("weeks", paintings.map(painted), "He paints the first one on Sunday evening.");
+  fill("plants", plants.map(plant), "One hour of focus this month brings up the first.");
 }
 async function recall() {
   const find = $("find").value, got = await fetch(`/panel/memory?find=${encodeURIComponent(find)}`);

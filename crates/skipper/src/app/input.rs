@@ -10,7 +10,7 @@ use winit::platform::x11::WindowType;
 
 use crate::render::input::{self, Field};
 use crate::window::Overlay;
-use crate::window::geometry::{Rect, figure_rect, place_bubble};
+use crate::window::geometry::{Rect, figure_rect, place_bubble_over};
 use crate::window::x11::X11;
 
 use super::{App, Error, Robot, robot_area};
@@ -19,7 +19,7 @@ use super::{App, Error, Robot, robot_area};
 const SETTLE: Duration = Duration::from_millis(200);
 
 /// Where a box of `size` goes next to the robot.
-fn beside(x11: &X11, robot: &Robot, size: (i32, i32)) -> (i32, i32) {
+fn beside(x11: &X11, robot: &Robot, size: (i32, i32), corner: Option<Rect>) -> (i32, i32) {
     let scale = robot.overlay.window.scale_factor() as f32;
     // `at` rather than the window's position, which lags behind a drag.
     let window = robot.overlay.window.inner_size();
@@ -29,11 +29,12 @@ fn beside(x11: &X11, robot: &Robot, size: (i32, i32)) -> (i32, i32) {
         window.width as i32,
         window.height as i32,
     );
-    let at = place_bubble(
+    let at = place_bubble_over(
         figure_rect(window, scale),
         size,
         robot_area(x11, robot),
         None,
+        corner,
     );
     (at.x, at.y)
 }
@@ -67,7 +68,7 @@ impl App {
         let previous = x11.active_window();
         let scale = robot.overlay.window.scale_factor() as f32;
         let (w, h) = input::size(scale);
-        let at = beside(x11, robot, (w as i32, h as i32));
+        let at = beside(x11, robot, (w as i32, h as i32), self.corner.rect());
         let mut overlay = Overlay::create_typing(
             event_loop,
             x11,
@@ -95,7 +96,8 @@ impl App {
             return;
         };
         let size = input.overlay.window.inner_size();
-        let (x, y) = beside(x11, robot, (size.width as i32, size.height as i32));
+        let size = (size.width as i32, size.height as i32);
+        let (x, y) = beside(x11, robot, size, self.corner.rect());
         input.overlay.move_to(x, y);
     }
 

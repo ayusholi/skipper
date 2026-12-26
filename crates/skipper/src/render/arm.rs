@@ -306,6 +306,19 @@ pub fn pose_at(m: Move, side: Side, elapsed: Duration) -> Option<ArmPose> {
     })
 }
 
+/// Both hands round a cube held against the chest.
+pub fn carrying() -> [Option<ArmPose>; 2] {
+    [Side::Left, Side::Right].map(|side| {
+        Some(ArmPose {
+            side,
+            out: 1.0,
+            shoulder: -20.0,
+            elbow: -95.0,
+            grip: 1.0,
+        })
+    })
+}
+
 /// Port, elbow and hand, logical robot coordinates.
 pub fn joints(p: &ArmPose) -> [(f32, f32); 3] {
     // A unit step `deg` from straight down, turning outward (left) then up.

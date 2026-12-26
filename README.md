@@ -97,6 +97,8 @@ Only the command box ever takes the keyboard.
 | `remember I write best in the mornings` | Kept, word for word (`remember to ...` is a task) |
 | `what do you know about Priya` / `memories` | What he has on that; the latest |
 | `forget Priya` | Drops it, after a yes |
+| `keep https://example.com/lease` / `keep ask Sam about the lease` | Into the crate, for when a task needs it |
+| `crate` / `crate 2` | What's in it, numbered; take one out (a link opens) |
 | `thanks` | He appreciates it |
 | anything else | A real answer, with [fresh lines](#memory-and-talk) switched on |
 
@@ -141,7 +143,8 @@ counts against that account. If an answer is late, wrong or over the limit he us
 | What you type that isn't a command, and the last 10 things said | Mail, and tasks he found in it |
 | Up to 8 memories, his views, the last diary entry, your 1 to 10 for the day | Window titles, websites, files |
 | Tasks you typed and their steps, focus state, screen time by app | Reminders, repository and branch names |
-| His mood, the sass dial, the time | Tokens and passwords he holds |
+| The crate: notes, and links without what follows `?` or `#` | The page behind a link, tokens and passwords he holds |
+| His mood, the sass dial, the time | |
 
 Claude Code adds the folder it runs in (`/tmp/skipper`), the Linux version, the date and a device number.
 A mistyped command counts as talk, so it is sent too. His character is in
@@ -175,6 +178,23 @@ A mistyped command counts as talk, so it is sent too. His character is in
 
 In `brain.toml`: `ask_for_plan = false` stops the morning brief and the question about the plan; `debrief_at = "21:00"` sets the time.
 Tasks and sessions are in `brain.db`. They stay on the laptop unless [fresh lines](#memory-and-talk) are on.
+
+### His corner
+
+What you get done stands beside his home at the bottom right. Clicks go through it.
+
+- **Cubes.** One for each task finished today, green for the main one. He carries it over and stacks it. He clears
+  the stack away the next morning, once you're there.
+- **The plant** grows with the month's focus: 1, 3, 8 and 20 hours. It never wilts. A new seed on the 1st.
+- **The crate** holds what you told him to `keep`. When you start a focus session on a task that shares a word
+  with something in it, he brings that up. On Sunday he asks about what no task has needed.
+- **The painting.** On Sunday evening, your week as bars of focus by day, until Monday morning.
+- **His desk.** While you focus he sits at it, wherever he took his post, and looks up when there's something to say.
+
+The panel's Memory page has the crate, the weeks and the plants. When a window covers the spot the corner hides; it shows for 10 seconds
+when a task is done, focus is over or the debrief starts. `corner = false` in `config.toml` switches it off.
+Without the GNOME add-on he only knows about the window in front. With it, a window on another workspace
+also counts as covering the spot.
 
 ### Tasks from your mail
 
@@ -270,6 +290,7 @@ back to the default corner. A corrupt file is ignored, and Skipper starts with d
 - `[quiet_hours]` `start` / `end`: Skipper sleeps and says nothing, except reminders you
   set yourself. Equal times switch quiet hours off. This also overrides `--demo-moods`.
 - `stand_down`: the same silence, at any hour, until you turn it off.
+- `corner`: `false` hides [his corner](#his-corner).
 
 Settings are read at startup.
 

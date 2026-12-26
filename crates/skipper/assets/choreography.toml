@@ -372,3 +372,47 @@ steps = [
     { do = "body", ms = 300, crouch = 0.25 },
     { do = "body", ms = 300, crouch = 0.0 },
 ]
+
+# His corner. `hold_corner` keeps it as it was until `put_down`, so that the new cube,
+# the cleared floor or the painting shows when he has done it, not before.
+[stack_cube]
+steps = [
+    { do = "effect", name = "pick_up" },
+    { do = "sound", cue = "trill" },
+    { do = "face", expression = "pleased", ms = 200 },
+    { do = "body", ms = 160, hop = 9.0 },
+    { do = "body", ms = 160, hop = 0.0 },
+    { do = "wait", ms = 700 },
+    { do = "go", speed = "run" },
+    { do = "body", ms = 250, crouch = 0.4 },
+    { do = "effect", name = "put_down" },
+    { do = "arm", side = "left", move = "tap" },
+    { do = "body", ms = 250, crouch = 0.0 },
+    { do = "face", expression = "pleased", ms = 1200 },
+]
+
+[clear_corner]
+steps = [
+    { do = "effect", name = "hold_corner" },
+    { do = "go", speed = "walk" },
+    { do = "repeat", times = 2, steps = [
+        { do = "arm", side = "left", move = "wipe" },
+        { do = "wait", ms = 900 },
+    ] },
+    { do = "effect", name = "put_down" },
+    { do = "face", expression = "pleased", ms = 900 },
+]
+
+[paint]
+steps = [
+    { do = "effect", name = "hold_corner" },
+    { do = "go", speed = "walk" },
+    { do = "repeat", times = 3, steps = [
+        { do = "arm", side = "left", move = "wipe" },
+        { do = "wait", ms = 1000 },
+    ] },
+    { do = "effect", name = "put_down" },
+    { do = "body", ms = 200, head_tilt = 10.0 },
+    { do = "face", expression = "pleased", ms = 1400 },
+    { do = "body", ms = 200, head_tilt = 0.0 },
+]

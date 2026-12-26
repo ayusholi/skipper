@@ -18,6 +18,8 @@ pub struct Config {
     pub sound_volume: f32,
     /// Speak lines aloud (Piper, set up by install.sh). Off, or not installed: the crackle.
     pub voice: bool,
+    /// Show the cubes, plant and crate beside him.
+    pub corner: bool,
     /// Silence everything except the user's own reminders.
     pub stand_down: bool,
     /// Where the brain listens. Empty switches the link off.
@@ -39,6 +41,7 @@ impl Default for Config {
             sound_enabled: true,
             sound_volume: DEFAULT_VOLUME,
             voice: true,
+            corner: true,
             stand_down: false,
             brain_url: DEFAULT_BRAIN_URL.into(),
             never_flag: Vec::new(),

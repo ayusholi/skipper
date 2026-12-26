@@ -105,3 +105,16 @@ pub(crate) fn dot(pm: &mut Pixmap, x: f32, y: f32, r: f32, color: Color, ts: Tra
         fill(pm, &p, solid(color), ts);
     }
 }
+
+/// Straight lines through `points`, joined up at the end if `closed`.
+pub(crate) fn poly(points: &[(f32, f32)], closed: bool) -> Path {
+    let mut pb = PathBuilder::new();
+    pb.move_to(points[0].0, points[0].1);
+    for &(x, y) in &points[1..] {
+        pb.line_to(x, y);
+    }
+    if closed {
+        pb.close();
+    }
+    pb.finish().expect("a few distinct points make a path")
+}

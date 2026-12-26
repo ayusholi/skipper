@@ -34,6 +34,8 @@ pub struct Win {
     pub name: String,
     frame: [i32; 4],
     pub fullscreen: bool,
+    #[serde(default)]
+    pub minimized: bool,
     pub closable: bool,
 }
 

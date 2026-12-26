@@ -135,6 +135,12 @@ pub struct BodyTo {
 pub enum Effect {
     Spark,
     Bolt,
+    /// Take a new cube in both hands. His corner stays as it was until `PutDown`.
+    PickUp,
+    /// His corner stays as it was until `PutDown`.
+    HoldCorner,
+    /// Let go: his corner shows what the brain says stands there.
+    PutDown,
 }
 
 impl Effect {
@@ -143,6 +149,9 @@ impl Effect {
         match name {
             "spark" => Some(Effect::Spark),
             "bolt" => Some(Effect::Bolt),
+            "pick_up" => Some(Effect::PickUp),
+            "hold_corner" => Some(Effect::HoldCorner),
+            "put_down" => Some(Effect::PutDown),
             _ => None,
         }
     }

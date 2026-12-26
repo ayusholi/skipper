@@ -54,16 +54,54 @@ const ANNOYED_EYE_ROWS: (usize, usize) = (6, 10);
 const SLEEPING_EYE: [&str; 2] = ["#.....#", ".#####."];
 
 /// Looking up: one eye open, the other squinting.
-const THINKING_LEFT: [&str; 10] = [
-    ".#####.", "#######", "#######", "#######", "#######", ".#####.", ".......", ".......",
-    ".......", ".......",
+const REELS: [[&str; 9]; 4] = [
+    [
+        "..#####..",
+        ".#######.",
+        "###...###",
+        "###...###",
+        "#########",
+        "###...###",
+        "###...###",
+        ".#######.",
+        "..#####..",
+    ],
+    [
+        "..#####..",
+        ".#######.",
+        "#####..##",
+        "#####..##",
+        "#########",
+        "##..#####",
+        "##..#####",
+        ".#######.",
+        "..#####..",
+    ],
+    [
+        "..#####..",
+        ".#######.",
+        "#########",
+        "##..#..##",
+        "##..#..##",
+        "##..#..##",
+        "#########",
+        ".#######.",
+        "..#####..",
+    ],
+    [
+        "..#####..",
+        ".#######.",
+        "##..#####",
+        "##..#####",
+        "#########",
+        "#####..##",
+        "#####..##",
+        ".#######.",
+        "..#####..",
+    ],
 ];
-const THINKING_LEFT_EYE_ROWS: (usize, usize) = (0, 6);
-const THINKING_RIGHT: [&str; 10] = [
-    ".......", ".......", "#######", "#######", "#######", ".......", ".......", ".......",
-    ".......", ".......",
-];
-const THINKING_RIGHT_EYE_ROWS: (usize, usize) = (2, 5);
+/// The tape running between the reels.
+const TAPE: [&str; 1] = ["####################"];
 
 /// Drooping at the outer corners (left eye; the right one is its mirror).
 const SAD_LEFT: [&str; 6] = [
@@ -215,12 +253,6 @@ const FLAT: [&str; 1] = ["#########"];
 const SMALL_O: [&str; 3] = [".##.", "#..#", ".##."];
 const FROWN: [&str; 3] = ["..#######..", ".#.......#.", "#.........#"];
 const SNORE: [&str; 1] = ["###"];
-/// Thinking: one, two, three dots.
-const DOTS: [[&str; 2]; 3] = [
-    ["##......", "##......"],
-    ["##.##...", "##.##..."],
-    ["##.##.##", "##.##.##"],
-];
 const SAD_MOUTH: [&str; 2] = [".#######.", "#.......#"];
 const LAUGH_MOUTH: [&str; 4] = [
     "#############",
@@ -356,9 +388,9 @@ pub(super) fn items(pose: &Pose) -> Vec<Item> {
             mint(15, 14, &SNORE),
         ],
         Thinking => vec![
-            blink(&THINKING_LEFT, 7, THINKING_LEFT_EYE_ROWS),
-            blink(&THINKING_RIGHT, 22, THINKING_RIGHT_EYE_ROWS),
-            mint(12, 13, &DOTS[f % 3]),
+            mint(4, 3, &REELS[f % 4]),
+            mint(19, 3, &REELS[f % 4]),
+            mint(6, 14, &TAPE),
         ],
         Mail => vec![mint(8, 1, &ENVELOPE), mint(10, 13, &SMILE)],
         Talking => {

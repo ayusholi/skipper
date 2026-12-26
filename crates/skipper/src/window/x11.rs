@@ -205,17 +205,18 @@ impl X11 {
                 height: r.h.clamp(0, u16::MAX as i32) as u16,
             })
             .collect();
+        self.shape_input(win, &rects);
+    }
+
+    /// Let every click fall through.
+    pub fn click_through(&self, win: Window) {
+        self.shape_input(win, &[]);
+    }
+
+    fn shape_input(&self, win: Window, rects: &[Rectangle]) {
         let sent = || -> Result<()> {
             self.conn
-                .shape_rectangles(
-                    SO::SET,
-                    SK::INPUT,
-                    ClipOrdering::UNSORTED,
-                    win,
-                    0,
-                    0,
-                    &rects,
-                )?
+                .shape_rectangles(SO::SET, SK::INPUT, ClipOrdering::UNSORTED, win, 0, 0, rects)?
                 .check()?;
             Ok(())
         };

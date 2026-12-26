@@ -215,6 +215,7 @@ impl State {
                 Wish::Edit { id, text } => mind.panel_edit(id, &text),
                 Wish::Forget(id) => mind.panel_forget(id),
                 Wish::ForgetDay(day) => mind.panel_forget_day(&day),
+                Wish::Uncrate(id) => mind.panel_uncrate(id),
             };
             reply = said;
             out

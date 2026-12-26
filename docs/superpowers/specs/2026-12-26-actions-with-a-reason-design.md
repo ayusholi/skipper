@@ -69,3 +69,11 @@ Calendar and weather in the brief (needs the Google connection), judging website
 
 ## Order
 Half A first, installed and used on its own; then half B.
+
+## As built
+- The message is `BrainCommand::Corner`. Only the crate is stored; cubes, plant and paintings are worked out from
+  the tasks and focus sessions already there.
+- A finished task's cube replaces the hop he used to do. He carries it home even over your work, then backs out.
+- He clears up and paints only when you are there, and at least a minute after the last exchange.
+- At most ten cubes are drawn. The painting makes the corner wider than 160 by 60 on Sunday evenings.
+- Measured on a hidden test desktop at 1x: 0.9% of a core at rest, 1.5% in focus, 11.6% while carrying, 21 MB.

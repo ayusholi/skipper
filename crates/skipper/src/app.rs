@@ -18,7 +18,7 @@ use crate::config::{self, Config};
 use crate::link::{Link, LinkEvent};
 use crate::quiet;
 use crate::render::animation::{Animator, Expression, Motion, Pose};
-use crate::render::arm::{Move, Side};
+use crate::render::arm::{self, Move, Side};
 use crate::render::badge;
 use crate::render::bubble::{self, BubbleLayout, Lifetime, Reveal, Tail};
 use crate::render::menu::{self, ITEMS, MenuItem};
@@ -32,7 +32,7 @@ use crate::watch::apps::{Scan, Tracker};
 use crate::watch::presence::Presence;
 use crate::watch::system::SystemEvent;
 use crate::window::geometry::{
-    BubblePlacement, Rect, area_for, clamp_to_screen, is_drag, place_bubble, place_menu,
+    BubblePlacement, Rect, area_for, clamp_to_screen, is_drag, place_bubble_over, place_menu,
 };
 use crate::window::hitbox;
 use crate::window::x11::X11;
@@ -43,6 +43,7 @@ mod app_closer;
 mod badges;
 mod brain;
 mod clicks;
+mod corner;
 mod focus;
 mod input;
 mod nudge;
@@ -244,6 +245,8 @@ pub struct App {
     brain: Brain,
     /// Icons showing beside the robot.
     badges: Vec<Badge>,
+    /// Cubes, plant and crate beside his home.
+    corner: corner::Corner,
     /// When this run began.
     started: Instant,
     /// The brain has been told he's awake (or he has spoken for himself).
@@ -331,6 +334,7 @@ impl App {
             closing: None,
             brain: Brain::new(link),
             badges: Vec::new(),
+            corner: corner::Corner::default(),
             started: Instant::now(),
             said_awake: false,
             front_app: None,
@@ -473,6 +477,7 @@ impl App {
             robot.overlay.move_to(at.0, at.1);
         }
         self.config.position = Some(at);
+        self.corner.moved();
         self.save_config();
     }
 
@@ -752,6 +757,7 @@ impl App {
         let audible = sound::audible(self.config.sound_enabled, self.silenced(), self.hidden);
         let anchor = self.bubble_anchor();
         let zone = self.work_zone();
+        let corner = self.corner.rect();
         let (Some(x11), Some(robot), Some(text), Some(anchor)) =
             (&self.x11, &mut self.robot, &self.text, anchor)
         else {
@@ -760,7 +766,7 @@ impl App {
         let scale = robot.overlay.window.scale_factor() as f32;
         let layout = bubble::layout_with(text, line, buttons, scale);
         let size = (layout.width as i32, layout.height as i32);
-        let placement = place_bubble(anchor, size, robot_area(x11, robot), zone);
+        let placement = place_bubble_over(anchor, size, robot_area(x11, robot), zone, corner);
 
         let px = PhysicalSize::new(layout.width, layout.height).into();
         let mut overlay =
@@ -872,13 +878,14 @@ impl App {
     fn follow_robot(&mut self) {
         let anchor = self.bubble_anchor();
         let zone = self.work_zone();
+        let corner = self.corner.rect();
         let (Some(x11), Some(robot), Some(bubble), Some(text), Some(anchor)) =
             (&self.x11, &self.robot, &mut self.bubble, &self.text, anchor)
         else {
             return;
         };
         let size = (bubble.layout.width as i32, bubble.layout.height as i32);
-        let placement = place_bubble(anchor, size, robot_area(x11, robot), zone);
+        let placement = place_bubble_over(anchor, size, robot_area(x11, robot), zone, corner);
         if placement == bubble.placement {
             return;
         }
@@ -1037,6 +1044,12 @@ impl ApplicationHandler<UserEvent> for App {
         if let Some(kind) = self.badge_for(id) {
             return self.badge_event(event_loop, kind, event);
         }
+        if self.corner.is(id) {
+            if event == WindowEvent::RedrawRequested {
+                self.paint_corner();
+            }
+            return;
+        }
         if self.input.as_ref().is_some_and(|i| id_of(&i.overlay) == id) {
             return self.input_event(event_loop, event);
         }
@@ -1115,6 +1128,7 @@ impl ApplicationHandler<UserEvent> for App {
                 return event_loop.exit();
             }
             self.sync_badges(event_loop, now);
+            self.sync_corner(event_loop, now);
             // Nothing to animate; look in once a second.
             let wake = closing_wake.map_or(now + Duration::from_secs(1), |t| {
                 t.min(now + Duration::from_secs(1))
@@ -1139,6 +1153,8 @@ impl ApplicationHandler<UserEvent> for App {
             robot.animator.dangle(now);
         }
         let drag_wake = self.drag.map(|_| now + DRAG_STEP);
+        // After the activity, which may be holding it.
+        let corner_wake = self.sync_corner(event_loop, now);
         // After the drag, so they move with him.
         let badge_wake = self.sync_badges(event_loop, now);
         let menu_wake = match &self.menu {
@@ -1155,9 +1171,15 @@ impl ApplicationHandler<UserEvent> for App {
             .as_ref()
             .map(|r| r.body)
             .or_else(|| self.reflex_move.as_ref().map(|m| m.body()));
+        let (desk, carry) = (self.at_desk(), self.corner.cube());
+        // At his desk he looks at his work, and up while something is being said.
+        let speaking = self.bubble.is_some();
         let Some(robot) = self.robot.as_mut() else {
             return;
         };
+        if desk != robot.pose.desk {
+            robot.next_frame = now;
+        }
         if now >= robot.next_frame
             || self.trip.is_some()
             || self.visit.is_some()
@@ -1175,6 +1197,18 @@ impl ApplicationHandler<UserEvent> for App {
                 head: (base.head.0 + lag.0, base.head.1 + lag.1),
                 tread: robot.motion.tread(),
                 body: acting.unwrap_or(base.body),
+                arms: if carry.is_some() {
+                    arm::carrying()
+                } else {
+                    base.arms
+                },
+                look: match (desk, speaking) {
+                    (true, false) => (0.7, 1.0),
+                    (true, true) => (0.0, -1.0),
+                    _ => base.look,
+                },
+                carry,
+                desk,
                 ..base
             };
             if robot.drawn_key != Some(robot.renderer.key(&robot.pose)) {
@@ -1200,6 +1234,7 @@ impl ApplicationHandler<UserEvent> for App {
             visit_wake,
             closing_wake,
             badge_wake,
+            corner_wake,
             hook_wake,
             act_wake,
             fallback_wake,

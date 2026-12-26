@@ -52,7 +52,7 @@ fn performed(commands: &[BrainCommand]) -> Vec<&str> {
         _ => None,
     };
     let ids: Vec<String> = commands.iter().filter_map(id).collect();
-    ["take_post", "excited", "proud"]
+    ["take_post", "stack_cube"]
         .into_iter()
         .filter(|known| ids.iter().any(|i| i == known))
         .collect()
@@ -169,7 +169,7 @@ fn a_focus_session_holds_everything_but_reminders_then_asks() {
     assert!(said(&over).contains("report"), "{over:?}");
     let done = r.answer(&over, true);
     assert!(said(&done).contains("Next: gym."), "{done:?}");
-    assert_eq!(performed(&done), ["excited"]);
+    assert_eq!(performed(&done), ["stack_cube"]);
     assert_eq!(r.mind.open_tasks_for_test(), ["gym"]);
 }
 
@@ -194,7 +194,7 @@ fn done_during_a_session_ends_it() {
     r.typed("focus 30m on gym");
     let done = r.typed("done");
     assert_eq!(countdowns(&done), [0]);
-    assert_eq!(performed(&done), ["proud"]);
+    assert_eq!(performed(&done), ["stack_cube"]);
     assert!(confirm(&r.work(35)).is_none(), "nothing left to ask");
     assert_eq!(r.mind.open_tasks_for_test(), ["report"]);
 }

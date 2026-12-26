@@ -1,4 +1,5 @@
-# What Skipper can do with his time. Every id has a script in the body's choreography.toml.
+# What Skipper can do with his time. The walks are rare on purpose: they have no reason
+# behind them. Every id has a script in the body's choreography.toml.
 
 [[activity]]
 id = "random_walk"
@@ -8,8 +9,8 @@ energy = 2
 mood = { energy = 0.5 }
 after = { energy = -0.05 }
 place = "anywhere"
-cooldown_min = 8
-weight = 1.0
+cooldown_min = 120
+weight = 0.2
 then = [{ id = "look_around", odds = 0.3 }]
 
 [[activity]]
@@ -20,8 +21,8 @@ energy = 3
 mood = { energy = 1.0 }
 after = { energy = -0.1 }
 place = "edge"
-cooldown_min = 15
-weight = 0.6
+cooldown_min = 240
+weight = 0.1
 then = [{ id = "tiny_jump", odds = 0.3 }]
 
 [[activity]]
@@ -41,8 +42,8 @@ category = "locomotion"
 energy = 1
 mood = { energy = 0.5 }
 place = "bottom"
-cooldown_min = 15
-weight = 0.6
+cooldown_min = 240
+weight = 0.1
 
 [[activity]]
 id = "walk_sideways"
@@ -51,8 +52,8 @@ category = "locomotion"
 energy = 2
 mood = { energy = 0.6 }
 place = "bottom"
-cooldown_min = 15
-weight = 0.6
+cooldown_min = 240
+weight = 0.1
 
 [[activity]]
 id = "tiptoe"
@@ -61,8 +62,8 @@ category = "locomotion"
 energy = 1
 mood = { energy = 0.3 }
 place = "anywhere"
-cooldown_min = 15
-weight = 0.8
+cooldown_min = 240
+weight = 0.15
 
 [[activity]]
 id = "confused"
@@ -126,8 +127,8 @@ category = "idle"
 energy = 0
 quiet_ok = true
 place = "here"
-cooldown_min = 5
-weight = 1.5
+cooldown_min = 30
+weight = 1.0
 
 [[activity]]
 id = "breathe"
@@ -136,8 +137,8 @@ category = "idle"
 energy = 0
 quiet_ok = true
 place = "here"
-cooldown_min = 5
-weight = 1.5
+cooldown_min = 30
+weight = 1.0
 
 [[activity]]
 id = "scratch_head"
@@ -340,5 +341,34 @@ doing = "Taking post by your work"
 category = "helpful"
 energy = 1
 place = "near_work"
+cooldown_min = 0
+weight = 0.0
+
+# His corner: a cube for a finished task, clearing up in the morning, the week's painting.
+[[activity]]
+id = "stack_cube"
+doing = "Stacking a cube"
+category = "helpful"
+energy = 1
+after = { pride = 0.05 }
+place = "home"
+cooldown_min = 0
+weight = 0.0
+
+[[activity]]
+id = "clear_corner"
+doing = "Clearing his corner"
+category = "cleaning"
+energy = 1
+place = "home"
+cooldown_min = 0
+weight = 0.0
+
+[[activity]]
+id = "paint"
+doing = "Painting your week"
+category = "helpful"
+energy = 1
+place = "home"
 cooldown_min = 0
 weight = 0.0

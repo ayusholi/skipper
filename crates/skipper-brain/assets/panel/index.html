@@ -59,10 +59,16 @@
   <article class="tv day" data-page="memory" hidden>
     <div class="screen">
       <div class="scroll">
+        <h2>In the crate</h2>
+        <ul class="notes" id="crate"></ul>
         <h2>His own views</h2>
         <ul class="notes" id="views"></ul>
         <h2>Diary</h2>
         <ul class="notes" id="diary"></ul>
+        <h2>Weeks he painted</h2>
+        <ul class="notes" id="weeks"></ul>
+        <h2>Plants you grew</h2>
+        <ul class="notes plants" id="plants"></ul>
       </div>
       <p id="calls"></p>
     </div>
@@ -107,6 +113,15 @@
 </section>
 </main>
 <div id="tip" aria-hidden="true"></div>
+<svg hidden aria-hidden="true"><defs>
+<g id="pot"><path d="M-11 -13H11L8 1H-8Z" fill="#7d8b99" stroke="#2b2a2e" stroke-width="1.6" stroke-linejoin="round"/><path d="M-12.5 -17H12.5V-12H-12.5Z" fill="#a5b2bd" stroke="#2b2a2e" stroke-width="1.6" stroke-linejoin="round"/><circle cx="-6" cy="-6" r="1.1" fill="#2b2a2e"/><circle cx="6" cy="-6" r="1.1" fill="#2b2a2e"/></g>
+<path id="leaf" d="M0 0C3 -9 12 -11 17 -8C14 -1 7 2 0 0Z" fill="#5fb548" stroke="#24401f" stroke-width="1.3" stroke-linejoin="round"/>
+<g id="soil"><use href="#pot"/><path d="M-8 -17Q0 -21 8 -17Z" fill="#4a3a2c"/></g>
+<symbol id="p1" viewBox="-20 -74 40 76"><path d="M0 -17V-24" stroke="#3f7d31" stroke-width="2.2" stroke-linecap="round"/><g transform="translate(0 -23) scale(.55)"><use href="#leaf"/><use href="#leaf" transform="scale(-1 1)"/></g><use href="#soil"/></symbol>
+<symbol id="p2" viewBox="-20 -74 40 76"><path d="M0 -17Q1 -28 0 -38" stroke="#3f7d31" stroke-width="2.4" fill="none" stroke-linecap="round"/><g transform="translate(0 -27) scale(.75)"><use href="#leaf"/></g><g transform="translate(0 -32) scale(-.75 .75)"><use href="#leaf"/></g><g transform="translate(0 -37) scale(.5)"><use href="#leaf" transform="rotate(-40)"/></g><use href="#soil"/></symbol>
+<symbol id="p3" viewBox="-20 -74 40 76"><path d="M0 -17Q2 -36 0 -54" stroke="#3f7d31" stroke-width="2.6" fill="none" stroke-linecap="round"/><g transform="translate(1 -26)"><use href="#leaf"/></g><g transform="translate(1 -33) scale(-1 1)"><use href="#leaf"/></g><g transform="translate(1 -42) scale(.8)"><use href="#leaf"/></g><g transform="translate(0 -48) scale(-.7 .7)"><use href="#leaf"/></g><g transform="translate(0 -53) scale(.5)"><use href="#leaf" transform="rotate(-50)"/></g><use href="#soil"/></symbol>
+<symbol id="p4" viewBox="-20 -74 40 76"><path d="M0 -17Q2 -36 0 -54" stroke="#3f7d31" stroke-width="2.6" fill="none" stroke-linecap="round"/><g transform="translate(1 -26)"><use href="#leaf"/></g><g transform="translate(1 -33) scale(-1 1)"><use href="#leaf"/></g><g transform="translate(1 -42) scale(.8)"><use href="#leaf"/></g><g transform="translate(0 -48) scale(-.7 .7)"><use href="#leaf"/></g><g transform="translate(0 -53) scale(.5)"><use href="#leaf" transform="rotate(-50)"/></g><use href="#soil"/><g transform="translate(0 -60)"><g fill="#ff7a5c" stroke="#7a2a1a" stroke-width="1.1"><circle cx="0" cy="-6" r="4.6"/><circle cx="6" cy="-1.5" r="4.6"/><circle cx="3.6" cy="5" r="4.6"/><circle cx="-3.6" cy="5" r="4.6"/><circle cx="-6" cy="-1.5" r="4.6"/></g><circle r="3.6" fill="#ffc93c" stroke="#7a5310" stroke-width="1"/></g></symbol>
+</defs></svg>
 <script src="/panel/panel.js"></script>
 </body>
 </html>

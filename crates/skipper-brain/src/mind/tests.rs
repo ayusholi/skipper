@@ -1656,3 +1656,6 @@ mod voice_tests;
 
 #[path = "day_tests.rs"]
 mod day_tests;
+
+#[path = "corner_tests.rs"]
+mod corner_tests;

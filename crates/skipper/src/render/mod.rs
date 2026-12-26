@@ -4,6 +4,7 @@ pub mod animation;
 pub mod arm;
 pub mod badge;
 pub mod bubble;
+pub mod corner;
 mod face;
 pub mod input;
 mod matrix;

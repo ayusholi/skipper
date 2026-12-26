@@ -32,6 +32,7 @@ crates/skipper/src/          the body
   app.rs, app/               windows, input, bubbles, badges, doing what the brain says
   app/focus.rs, usage.rs     the focus countdown; adding up screen time
   app/perform.rs, reflexes.rs  running activities (travel, zone, fallback, SKIPPER_PERFORM hook); reflexes
+  app/corner.rs              the window with his cubes, plant, crate and painting (drawn in render/corner.rs)
   act/                       activity engine: script.rs, player.rs, place.rs, fallback.rs (offline), reflex.rs
   window/                    X11 window setup, always-on-top, positioning, drag, flight, hitbox.rs (shape)
   render/                    face, moods, animations, speech bubble, input box, menu, badges
@@ -51,11 +52,12 @@ crates/skipper-brain/        the brain
   src/mind/                  events in, commands out
   src/mind/work.rs           the plan, focus sessions, back from a break, debrief
   src/mind/day.rs            drifting in focus, splitting a task, the question of the day, the score
+  src/mind/corner.rs         what stands in his corner, the crate, Sunday's painting
   src/mind/panel.rs          the control panel's state, the log of deeds (what and why), the talk and activity dials
   src/mind/voice.rs          fresh lines, talk and the diary: what a model is told, checking what comes back
   src/llm.rs, memory.rs      the one place that calls a model; facts, views and diary in the database
   src/panel.rs               the control panel's web routes: one-time code, cookie, files
-  src/reminders.rs, breaks.rs, tasks.rs
+  src/reminders.rs, breaks.rs, tasks.rs, kept.rs (the crate)
   src/usage.rs, found.rs     screen time and best hours; possible tasks noticed in mail
   src/server.rs, registry.rs, token.rs     /health, /ws, connected bodies, auth
   src/db.rs, config.rs, clock.rs, paths.rs, logs.rs
@@ -63,7 +65,8 @@ crates/skipper-brain/        the brain
   migrations/                numbered SQL files (0004_activity.sql: activity log, 0005_work.sql: tasks and focus,
                              0006_usage.sql: screen time, found tasks, 0007_deeds.sql: what he did and why,
                              0008_memory.sql: memories and diary,
-                             0009_day.sql: steps, scores, when nudges were taken)
+                             0009_day.sql: steps, scores, when nudges were taken,
+                             0010_kept.sql: the crate)
 
 gnome-extension/             the GNOME add-on: app in front and window frames, never titles
 

@@ -235,6 +235,24 @@ pub enum BrainCommand {
     Nudge {
         text: String,
     },
+    /// What stands in his corner, all of it, each time any of it changes.
+    Corner {
+        /// One for each task finished today, oldest first. True: the main one.
+        #[serde(default)]
+        cubes: Vec<bool>,
+        /// How far the plant has grown: 0, a seed, to 4, in flower.
+        #[serde(default)]
+        plant: u8,
+        /// Things in the crate.
+        #[serde(default)]
+        kept: u32,
+        /// Minutes of focus from Monday to Sunday, once he has painted them. Else empty.
+        #[serde(default)]
+        painting: Vec<u32>,
+        /// Show it for a moment even where a window covers its place.
+        #[serde(default)]
+        show: bool,
+    },
     /// Go and do a named activity; answered with `activity_ended`.
     Perform {
         /// An activity id such as `sweep_dust`. The body skips ids it doesn't know.

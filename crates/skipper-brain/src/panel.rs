@@ -144,9 +144,14 @@ pub enum Wish {
     Done(i64),
     Reopen(i64),
     Remember(String),
-    Edit { id: i64, text: String },
+    Edit {
+        id: i64,
+        text: String,
+    },
     Forget(i64),
     ForgetDay(String),
+    /// Take this out of the crate.
+    Uncrate(i64),
 }
 
 async fn act(

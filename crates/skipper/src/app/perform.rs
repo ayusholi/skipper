@@ -16,7 +16,6 @@ use crate::watch::shell;
 use crate::watch::zone::{self, NUDGE_STALE};
 use crate::window::flight::{Flight, LEG, Phase};
 use crate::window::geometry::{Rect, clamp_nudge, clamp_to_screen, figure_rect, outward_dx};
-use crate::window::start_position;
 
 use super::{App, robot_area, seed};
 
@@ -60,6 +59,8 @@ pub(super) struct Running {
     evading: bool,
     /// The zone covers him and no edge is free: moves complete in place, no more zone trips.
     stuck: bool,
+    /// He goes home, work zone or not: the user just did what this answers.
+    crosses: bool,
     /// Said when the first face or arm step fires.
     line: Option<String>,
 }
@@ -522,7 +523,7 @@ impl App {
     /// If the work zone now covers him, fly to an edge it leaves free and carry on. With no
     /// edge free he stays put and the rest of the activity runs without travel.
     fn keep_out_of_zone(&mut self, run: &mut Running, now: Instant) {
-        if run.evading || run.stuck {
+        if run.evading || run.stuck || run.crosses {
             return;
         }
         let Some(ZoneExit {
@@ -600,15 +601,10 @@ impl App {
         };
         let size = robot.overlay.window.inner_size();
         let size = (size.width as i32, size.height as i32);
-        let scale = robot.overlay.window.scale_factor();
         // The idle readings are 15 s apart: look again now.
         self.pointer.saw(now, x11.pointer());
         let areas = x11.work_areas();
-        let home = self
-            .config
-            .position
-            .or_else(|| start_position(x11, None, size, scale))
-            .unwrap_or(robot.at);
+        let home = self.home().unwrap_or(robot.at);
         let stage = Stage {
             areas: &areas,
             zone: self.work_zone(),
@@ -617,11 +613,16 @@ impl App {
             at: robot.at,
             size,
         };
-        let target = resolve(
-            place,
-            &stage,
-            &mut fastrand::Rng::with_seed(seed() ^ 0x9e37_79b9_7f4a_7c15),
-        );
+        let crosses = asked && place == Place::Home;
+        let target = if crosses {
+            Some(home)
+        } else {
+            resolve(
+                place,
+                &stage,
+                &mut fastrand::Rng::with_seed(seed() ^ 0x9e37_79b9_7f4a_7c15),
+            )
+        };
         if let Some(why) = nowhere_to_go(travels, target) {
             return skip(self, &format!("{why} ({place:?})"));
         }
@@ -648,6 +649,7 @@ impl App {
             body: Body::NEUTRAL,
             evading: false,
             stuck: false,
+            crosses,
             line,
         });
         if let Some(robot) = self.robot.as_mut() {
@@ -661,6 +663,11 @@ impl App {
             return;
         };
         log!("{} ended: {outcome:?}", run.id);
+        self.corner.let_go(Instant::now());
+        if run.crosses {
+            // Back out of the work he crossed, if he's still in it.
+            self.idle_seen = None;
+        }
         let flying = matches!(run.travel, Some(Moving::Fly(..)));
         // A fresh gap before the fallback picks anything again.
         self.fallback.reset(Instant::now());
@@ -717,6 +724,9 @@ impl App {
                 match effect {
                     Effect::Spark => robot.animator.spark(now),
                     Effect::Bolt => robot.animator.drop_bolt(now),
+                    Effect::PickUp => self.corner.hold(true),
+                    Effect::HoldCorner => self.corner.hold(false),
+                    Effect::PutDown => self.corner.let_go(now),
                 }
             }
         }
@@ -845,7 +855,7 @@ impl App {
             let areas = x11.work_areas();
             let stage = Stage {
                 areas: &areas,
-                zone: self.work_zone(),
+                zone: self.work_zone().filter(|_| !run.crosses),
                 pointer: None,
                 home: at,
                 at,

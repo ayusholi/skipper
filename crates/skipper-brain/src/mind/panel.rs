@@ -9,6 +9,7 @@ use tracing::warn;
 
 use super::voice::Moment;
 use super::{DAY, Mind, Out, ok, plain, sentence};
+use crate::kept::{self, Kept};
 use crate::memory::{self, Kind, Memory};
 use crate::persona::relationship::{self, Topic};
 use crate::tasks;
@@ -101,6 +102,11 @@ pub struct MemoryView {
     pub views: Vec<Memory>,
     /// Day, entry, and the score the user gave it.
     pub diary: Vec<(String, String, Option<u8>)>,
+    pub kept: Vec<Kept>,
+    /// Month and size, latest first.
+    pub plants: Vec<(String, u8)>,
+    /// The Sunday a week ended on, and its minutes of focus by day.
+    pub paintings: Vec<(String, Vec<u32>)>,
 }
 
 impl Mind {
@@ -392,13 +398,16 @@ impl Mind {
         if body.is_none() {
             self.devices.remove(NOBODY);
         }
+        self.corners(&mut out);
         (spoken(&out), out)
     }
 
     /// Unticked: the task is open again.
     pub fn panel_reopen(&mut self, id: i64) -> (String, Vec<Out>) {
         ok(tasks::reopen(&self.db, id));
-        ("Back on the list.".into(), Vec::new())
+        let mut out = Vec::new();
+        self.corners(&mut out);
+        ("Back on the list.".into(), out)
     }
 
     // ---- his memory ------------------------------------------------------------------
@@ -420,6 +429,9 @@ impl Mind {
                     (day, text, score)
                 })
                 .collect(),
+            kept: ok(kept::all(&self.db)),
+            plants: self.plants(),
+            paintings: self.paintings(),
         }
     }
 
@@ -476,7 +488,7 @@ impl Mind {
     }
 }
 
-fn url_action(url: String) -> skipper_protocol::Action {
+pub(super) fn url_action(url: String) -> skipper_protocol::Action {
     skipper_protocol::Action::OpenUrl { url }
 }
 

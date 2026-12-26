@@ -89,7 +89,12 @@ impl App {
             ),
             scale,
         );
-        let places = place_badges(body, cell, self.badges.len(), robot_area(x11, robot));
+        // The column starts above whatever stands beside him.
+        let floor = match self.corner.rect() {
+            Some(c) if c.intersects(&body) => Rect::new(body.x, body.y, body.w, c.y - body.y),
+            _ => body,
+        };
+        let places = place_badges(floor, cell, self.badges.len(), robot_area(x11, robot));
         let mut wake = None;
         let mut appeared = false;
         let mut point = None;

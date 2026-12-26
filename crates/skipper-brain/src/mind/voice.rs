@@ -327,7 +327,7 @@ impl Mind {
     // ---- what is sent -------------------------------------------------------------
 
     /// Do any of these words come from mail?
-    fn private(&self, words: &[String]) -> bool {
+    pub(super) fn private(&self, words: &[String]) -> bool {
         let mail = ok(tasks::from_mail(&self.db));
         let same = |word: &String, mail: &String| {
             let task = mail.to_lowercase();
@@ -390,6 +390,7 @@ impl Mind {
                 listed.join("; ")
             ),
         });
+        facts.extend(self.crate_facts());
         if let Some(score) = ok(memory::score(&self.db, &today.to_string())) {
             facts.push(format!("They have given today {score} of 10."));
         }

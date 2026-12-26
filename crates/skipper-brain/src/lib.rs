@@ -8,6 +8,7 @@ pub mod config;
 pub mod db;
 pub mod found;
 pub mod gmail;
+pub mod kept;
 pub mod llm;
 pub mod logs;
 pub mod mail;

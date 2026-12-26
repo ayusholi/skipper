@@ -3,11 +3,11 @@
 use std::time::Duration;
 
 use skipper_protocol::IconKind;
-use tiny_skia::{Color, Path, PathBuilder, Pixmap, Transform};
+use tiny_skia::{Color, PathBuilder, Pixmap, Transform};
 
 use super::paint::{
     ALERT, AMBER, AMBER_HOT, BOLT, GLOW, OUTLINE, SCREEN_BOTTOM, SCREEN_TOP, STEEL_DARK,
-    STEEL_LIGHT, STEEL_SHADOW, fill, line, rgb, rrect, solid, stroke, vgrad,
+    STEEL_LIGHT, STEEL_SHADOW, fill, line, poly, rgb, rrect, solid, stroke, vgrad,
 };
 
 /// Logical size of a badge.
@@ -179,18 +179,6 @@ fn glyph(pm: &mut Pixmap, kind: IconKind, ts: Transform) {
             }
         }
     }
-}
-
-fn poly(points: &[(f32, f32)], closed: bool) -> Path {
-    let mut pb = PathBuilder::new();
-    pb.move_to(points[0].0, points[0].1);
-    for &(x, y) in &points[1..] {
-        pb.line_to(x, y);
-    }
-    if closed {
-        pb.close();
-    }
-    pb.finish().expect("a few distinct points make a path")
 }
 
 #[cfg(test)]

@@ -16,6 +16,7 @@ use crate::open;
 use crate::render::animation::Expression;
 use crate::render::arm::{Move, Side};
 use crate::render::bubble::Lifetime;
+use crate::render::corner::Stands;
 use crate::sound::{Cue, Sound};
 use crate::watch::apps::{AppWindow, Offer, Reader, pretty_name};
 
@@ -322,6 +323,21 @@ impl App {
                 if chime {
                     self.beep(Cue::Mail);
                 }
+            }
+            BrainCommand::Corner {
+                cubes,
+                plant,
+                kept,
+                painting,
+                show,
+            } => {
+                let stands = Stands {
+                    cubes,
+                    plant,
+                    kept,
+                    painting,
+                };
+                self.corner.tell(stands, show, Instant::now());
             }
             BrainCommand::RunAction { request_id, action } => self.run_action(request_id, action),
             BrainCommand::Perform {

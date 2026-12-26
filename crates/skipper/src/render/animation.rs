@@ -37,6 +37,10 @@ pub struct Pose {
     pub thruster: u8,
     /// Whole-body posture: turn, crouch, lean, lie.
     pub body: Body,
+    /// The cube in his hands: true for a main task's.
+    pub carry: Option<bool>,
+    /// Sitting at his desk.
+    pub desk: bool,
 }
 
 /// Which way he faces. `Right` is as drawn; `Left` mirrors the whole figure.
@@ -247,6 +251,8 @@ impl Pose {
             bolt: None,
             thruster: 0,
             body: Body::NEUTRAL,
+            carry: None,
+            desk: false,
         }
     }
 }
@@ -272,8 +278,8 @@ pub const FRAME_STEP: Duration = Duration::from_millis(120);
 const MAX_FRAME: u8 = 63;
 /// Cross-fade between two faces.
 const BLEND: Duration = Duration::from_millis(200);
-/// Thinking: one more dot every few frame steps, three dots then start over.
-const DOT_STEP: Duration = Duration::from_millis(360);
+/// Thinking: the tape reels turn an eighth this often.
+const REEL_STEP: Duration = Duration::from_millis(240);
 /// Unplugged: a little startled hop.
 const HOP_PX: f32 = 4.0;
 const HOP_S: f32 = 0.4;
@@ -462,7 +468,7 @@ impl Animator {
         let mut frame = 0;
         if expression == Expression::Thinking {
             let since = now.saturating_duration_since(self.mood.1);
-            frame = (since.as_millis() / DOT_STEP.as_millis() % 3) as u8;
+            frame = (since.as_millis() / REEL_STEP.as_millis() % 4) as u8;
         }
         if let Some((e, from, _)) = reaction
             && e == expression
@@ -1483,14 +1489,14 @@ mod mood_tests {
     }
 
     #[test]
-    fn thinking_dots_keep_cycling() {
+    fn the_reels_keep_turning_while_he_thinks() {
         let t0 = Instant::now();
         let mut a = Animator::new(t0, 3);
         a.set_mood(t0, Expression::Thinking);
         let mut seen: Vec<u8> = (0..60).map(|i| a.pose(t0 + ms(i * 100)).frame).collect();
         seen.sort();
         seen.dedup();
-        assert_eq!(seen, vec![0, 1, 2]);
+        assert_eq!(seen, vec![0, 1, 2, 3]);
     }
 
     #[test]

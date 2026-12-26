@@ -18,6 +18,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0007_deeds.sql"),
     include_str!("../migrations/0008_memory.sql"),
     include_str!("../migrations/0009_day.sql"),
+    include_str!("../migrations/0010_kept.sql"),
 ];
 
 /// Open (or create) the database and bring it up to date.
@@ -100,7 +101,7 @@ mod tests {
     #[test]
     fn every_migration_applies() {
         let db = open_in_memory().unwrap();
-        assert_eq!(schema_version(&db).unwrap(), 9);
+        assert_eq!(schema_version(&db).unwrap(), 10);
         db.execute(
             "INSERT INTO activity_log (at, activity, outcome) VALUES (1, 'nap', 'done')",
             [],

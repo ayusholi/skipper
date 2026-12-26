@@ -31,6 +31,10 @@ pub enum Command {
     /// A fact to keep, as typed.
     Remember(String),
     Forget(String),
+    /// A link or a note for the crate, as typed.
+    Keep(String),
+    /// What is in the crate, or take out the one with this number.
+    Crate(Option<u32>),
     /// What he knows, about this or at all.
     Recall(Option<String>),
     Thanks,
@@ -110,6 +114,12 @@ fn recognise(input: &str) -> Option<Command> {
         ["remember", _, ..] => Some(Command::Remember(words[1..].join(" "))),
         ["forget", "that" | "about", _, ..] => Some(Command::Forget(words[2..].join(" "))),
         ["forget", _, ..] => Some(Command::Forget(words[1..].join(" "))),
+        ["keep", _, ..] => Some(Command::Keep(words[1..].join(" "))),
+        ["crate"] => Some(Command::Crate(None)),
+        ["crate", n] => {
+            let n = n.trim_start_matches('#').parse().ok().filter(|&n| n > 0);
+            n.map(|n| Command::Crate(Some(n)))
+        }
         ["memory" | "memories"] => Some(Command::Recall(None)),
         [
             "what",
@@ -672,6 +682,14 @@ mod tests {
                 Command::Recall(Some(fact("Priya"))),
             ),
             ("what do you remember?", Command::Recall(None)),
+            (
+                "Keep https://Example.com/A",
+                Command::Keep(fact("https://Example.com/A")),
+            ),
+            ("crate", Command::Crate(None)),
+            ("crate #2", Command::Crate(Some(2))),
+            ("crate 0", Command::Unknown),
+            ("keep", Command::Unknown),
             ("memories", Command::Recall(None)),
             ("remember", Command::Unknown),
             ("what do you know how to do", Command::Unknown),

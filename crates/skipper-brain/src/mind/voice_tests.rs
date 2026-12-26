@@ -218,6 +218,8 @@ fn nothing_private_is_ever_sent() {
     .unwrap();
     r.typed("remind me in 5m to take the SECRET tablets");
     r.typed("add Finish the report");
+    r.typed("keep https://example.com/styleguide?key=SECRET#SECRET");
+    r.typed("keep Pay SECRET invoice to a firm with a very long name indeed, by post");
     let secret = mail("1", "SECRET sender", "Invoice SECRET due", 300);
     r.checked(found(vec![secret], &[]));
     let work = Work {
@@ -280,6 +282,7 @@ fn nothing_private_is_ever_sent() {
     }
     for text in &sent {
         assert!(!text.contains("SECRET"), "{text}");
+        assert!(text.contains("https://example.com/styleguide."), "{text}");
     }
 }
 

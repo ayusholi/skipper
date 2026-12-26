@@ -71,6 +71,8 @@ pub(super) enum About {
     Drift(String),
     /// The question of the day, by its number.
     Daily(usize),
+    /// Do these stay in the crate?
+    Crate(Vec<i64>),
 }
 
 /// What the next line that isn't a command will be.
@@ -94,6 +96,8 @@ pub(super) struct State {
     /// He asked for something to be typed here.
     pub(super) expecting: Option<(String, Timestamp, Expect)>,
     pub(super) watch: Watch,
+    /// Something just happened that his corner is worth seeing for.
+    pub(super) show_corner: bool,
     /// A session is under way.
     pub(super) focusing: bool,
     welcomed_back: Option<Timestamp>,
@@ -301,7 +305,15 @@ impl Mind {
     }
 
     /// Send him off to do `activity` now, whatever the routine had in mind.
-    fn act_out(&mut self, body: &str, activity: &str, place: Place, out: &mut Vec<Out>) {
+    /// `asked`: it answers something the user just did.
+    pub(super) fn act_out(
+        &mut self,
+        body: &str,
+        activity: &str,
+        place: Place,
+        asked: bool,
+        out: &mut Vec<Out>,
+    ) {
         let now = self.now();
         out.push(Out {
             to: body.to_string(),
@@ -309,7 +321,7 @@ impl Mind {
                 activity: activity.into(),
                 place,
                 line: None,
-                asked: true,
+                asked,
             },
         });
         let device = self.device(body);
@@ -334,8 +346,12 @@ impl Mind {
         if self.work.focusing || self.work.talked.is_some_and(talking) {
             return;
         }
+        self.clear_corner(&body, out);
         self.ask_plan(&body, out);
         self.ask_found(&body, out);
+        self.ask_crate(&body, out);
+        // Before the debrief: a line that stays would hold him where he is.
+        self.paint_week(&body, out);
         self.evening(&body, out);
         self.ask_daily(&body, out);
     }
@@ -374,6 +390,7 @@ impl Mind {
     /// Close the session and ask whether its task is done.
     fn wind_up(&mut self, body: &str, session: Session, out: &mut Vec<Out>) {
         self.close_session();
+        self.work.show_corner = true;
         let spent = self.now().as_second().min(session.ends) - session.started;
         let Some(task) = session.task else {
             let text = format!("Time. {} logged.", minutes(spent));
@@ -642,6 +659,7 @@ impl Mind {
                     self.reply(body, text, out);
                 }
             }
+            (About::Crate(things), keep) => self.crate_answered(body, &things, keep, out),
             (About::Forget(id), true) => {
                 ok(memory::remove(&self.db, id));
                 self.reply(body, "Forgotten.", out);
@@ -787,7 +805,6 @@ impl Mind {
 
     pub(super) fn completed(&mut self, body: &str, task: &Task, out: &mut Vec<Out>) {
         let now = self.now();
-        let main = self.open_tasks().first().is_some_and(|t| t.id == task.id);
         ok(tasks::finish(&self.db, task.id, now));
         self.settle(task.id, out);
         self.persona.appraise(Appraisal::ReminderDone, now);
@@ -804,8 +821,8 @@ impl Mind {
             ..Delivery::default()
         };
         self.say(body, Event::TaskDone, &[("task", &shown(task))], how, out);
-        let show = if main { "excited" } else { "proud" };
-        self.act_out(body, show, Place::Here, out);
+        self.work.show_corner = true;
+        self.act_out(body, "stack_cube", Place::Home, true, out);
     }
 
     /// Task `id` is no longer open: end the session or question about it.
@@ -883,6 +900,9 @@ impl Mind {
         let vars = [("task", name.as_str()), ("length", length.as_str())];
         let step = task.as_ref().and_then(|t| self.next_step(t));
         let mut more = step.map_or(String::new(), |s| format!("\nFirst: {}.", s.text));
+        if let Some(task) = &task {
+            more.push_str(&self.bring_up_kept(task));
+        }
         if wanted > FOCUS_MAX {
             more.push_str("\nThree hours is the limit.");
         }
@@ -891,7 +911,7 @@ impl Mind {
             ..Delivery::default()
         };
         self.say(body, Event::FocusStart, &vars, how, out);
-        self.act_out(body, "take_post", Place::NearWork, out);
+        self.act_out(body, "take_post", Place::NearWork, true, out);
     }
 
     pub(super) fn stop_focus(&mut self, body: &str, out: &mut Vec<Out>) {
@@ -1132,6 +1152,7 @@ impl Mind {
             more: format!("\n{facts}{score}"),
             ..Delivery::default()
         };
+        self.work.show_corner = true;
         self.say(body, Event::Debrief, &[], how, out);
     }
 }

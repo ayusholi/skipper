@@ -79,6 +79,9 @@ main { flex: 1; display: flex; flex-direction: column; }
 .notes button { background: none; border: 0; padding: 0 8px 0 0; font-size: 15px; text-decoration: underline; text-underline-offset: 3px; opacity: .8; cursor: pointer; }
 .notes button:hover, .notes button.sure { opacity: 1; } .notes button.sure { font-weight: 600; }
 .notes textarea { display: block; width: 100%; font: inherit; color: inherit; background: #0004; border: 1px solid currentColor; border-radius: 6px; padding: 4px 8px; resize: none; }
+.week { display: flex; align-items: flex-end; gap: 4px; width: 132px; height: 62px; padding: 8px; margin-bottom: 4px; background: var(--paper); border-radius: 3px; }
+.week i { flex: 1; background: #2fb39b; }
+.plants { display: flex; flex-wrap: wrap; gap: 14px; } .plants li { display: grid; justify-items: center; } .plants svg { width: 44px; height: 84px; } .plants small { margin: 0; }
 .notes p, #calls { opacity: .85; } #calls { font-size: 15px; }
 
 #chart { display: flex; align-items: flex-end; gap: 2px; height: 122px; border-bottom: 1px solid #72f5d655; }

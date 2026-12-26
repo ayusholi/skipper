@@ -269,6 +269,16 @@ fn brain_commands() -> Vec<(&'static str, BrainCommand)> {
             },
         ),
         (
+            "corner",
+            Corner {
+                cubes: vec![false, true],
+                plant: 3,
+                kept: 2,
+                painting: vec![0, 45, 90, 0, 30, 0, 0],
+                show: true,
+            },
+        ),
+        (
             "nudge",
             Nudge {
                 text: "Mail from A: b.".into(),
@@ -351,9 +361,10 @@ fn no_message_type_is_left_untested() {
             BrainCommand::Perform { .. } => 9,
             BrainCommand::Focus { .. } => 10,
             BrainCommand::Prompt { .. } => 11,
+            BrainCommand::Corner { .. } => 12,
         })
         .collect();
-    assert_eq!(brain.len(), 12);
+    assert_eq!(brain.len(), 13);
 }
 
 /// The wire format itself, so a rename can't slip through unnoticed.
