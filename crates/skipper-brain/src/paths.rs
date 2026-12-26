@@ -21,6 +21,15 @@ pub fn database() -> PathBuf {
     dirs().map_or_else(|| "brain.db".into(), |d| d.data_dir().join("brain.db"))
 }
 
+/// `path`, with `~/` as the home folder.
+pub fn expand(path: &str) -> PathBuf {
+    let home = directories::BaseDirs::new();
+    match (path.strip_prefix("~/"), home) {
+        (Some(rest), Some(home)) => home.home_dir().join(rest),
+        _ => path.into(),
+    }
+}
+
 /// The reminders the robot used to keep, to be taken over once.
 pub fn old_reminders() -> PathBuf {
     dirs().map_or_else(

@@ -231,25 +231,23 @@ impl Mind {
         ok(self.db.execute("DELETE FROM deeds WHERE at < ?1", [before]));
     }
 
+    /// "14:05", where the user is.
+    pub(super) fn clock_time(&self, at: i64) -> String {
+        let zone = self.clock.now().time_zone().clone();
+        Timestamp::from_second(at)
+            .map(|t| ZonedDateTime::new(t, zone).strftime("%H:%M").to_string())
+            .unwrap_or_default()
+    }
+
     /// Today's, newest first.
     fn deeds(&self) -> rusqlite::Result<Vec<(String, String, String)>> {
-        let zone = self.clock.now().time_zone().clone();
-        let clock = |at: i64| {
-            Timestamp::from_second(at)
-                .map(|t| {
-                    ZonedDateTime::new(t, zone.clone())
-                        .strftime("%H:%M")
-                        .to_string()
-                })
-                .unwrap_or_default()
-        };
         self.db
             .prepare(
                 "SELECT at, what, why FROM deeds WHERE at >= ?1 ORDER BY at DESC, rowid DESC LIMIT ?2",
             )?
             .query_map(
                 params![self.start_of_day().as_second(), DEEDS_SHOWN as i64],
-                |r| Ok((clock(r.get(0)?), r.get(1)?, r.get(2)?)),
+                |r| Ok((self.clock_time(r.get(0)?), r.get(1)?, r.get(2)?)),
             )?
             .collect()
     }
@@ -289,7 +287,8 @@ impl Mind {
             connected: body.is_some(),
             doing,
             why,
-            busy: self.pondering(body.as_deref().unwrap_or(NOBODY))
+            busy: self.job.is_some()
+                || self.pondering(body.as_deref().unwrap_or(NOBODY))
                 || body
                     .as_deref()
                     .is_some_and(|b| self.device(b).performing.is_some()),
@@ -325,6 +324,10 @@ impl Mind {
         let say = |doing: &str, why: &str| (doing.to_string(), why.to_string());
         if self.pondering(body.unwrap_or(NOBODY)) {
             return say("Thinking", "You asked him something.");
+        }
+        if let Some(job) = &self.job {
+            let why = sentence(&format!("You asked him to {}", job.title()));
+            return say(&format!("Working on job {}", job.id), &why);
         }
         let Some(body) = body else {
             return say("Not on your screen", "The robot isn't running.");
@@ -464,8 +467,9 @@ impl Mind {
         ("That page is gone.".into(), Vec::new())
     }
 
-    /// "panel": have the body open the page, with a code in the address.
-    pub(super) fn open_panel(&mut self, body: &str, out: &mut Vec<Out>) {
+    /// "panel": have the body open the page, with a code in the address. `at` is the part of
+    /// it to show, as "#job-3".
+    pub(super) fn open_panel(&mut self, body: &str, at: &str, out: &mut Vec<Out>) {
         let code = match self.panel_code() {
             Ok(code) => code,
             Err(e) => {
@@ -477,7 +481,10 @@ impl Mind {
                 ));
             }
         };
-        let url = format!("http://{}/panel?code={code}", self.settings.panel_address());
+        let url = format!(
+            "http://{}/panel?code={code}{at}",
+            self.settings.panel_address()
+        );
         self.run(
             body,
             false,

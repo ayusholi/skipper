@@ -45,3 +45,9 @@ once and other workers (stage 5: each job already carries a worker's name).
 Fake-clock tests for the line and the telling; a stand-in for Claude Code for the runner, with real git
 repositories; the private-text test covers jobs; the page in a browser; all three jobs once with real Claude on a
 made-up repository.
+
+## As built
+- A finished change is kept in `brain.db` as a git bundle, so no copy of a repository is left lying about.
+- Tried once each with real Claude on a made-up repository: research 21 s and $0.04, catch-up 7 s and $0.01, fix 6 s
+  and $0.02. At first he answered a research question from memory; he is now told to search every time.
+- The robot takes 6% of a core and 21 MB while a job runs (his reels turn).

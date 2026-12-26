@@ -19,6 +19,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0008_memory.sql"),
     include_str!("../migrations/0009_day.sql"),
     include_str!("../migrations/0010_kept.sql"),
+    include_str!("../migrations/0011_jobs.sql"),
 ];
 
 /// Open (or create) the database and bring it up to date.
@@ -101,7 +102,7 @@ mod tests {
     #[test]
     fn every_migration_applies() {
         let db = open_in_memory().unwrap();
-        assert_eq!(schema_version(&db).unwrap(), 10);
+        assert_eq!(schema_version(&db).unwrap(), 11);
         db.execute(
             "INSERT INTO activity_log (at, activity, outcome) VALUES (1, 'nap', 'done')",
             [],
@@ -138,7 +139,7 @@ mod tests {
     #[test]
     fn a_database_from_a_newer_build_is_refused() {
         let mut db = Connection::open_in_memory().unwrap();
-        db.pragma_update(None, "user_version", 10).unwrap();
+        db.pragma_update(None, "user_version", 11).unwrap();
         assert!(migrate(&mut db, &["CREATE TABLE a (x);"]).is_err());
     }
 }

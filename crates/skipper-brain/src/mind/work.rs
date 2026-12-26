@@ -73,6 +73,8 @@ pub(super) enum About {
     Daily(usize),
     /// Do these stay in the crate?
     Crate(Vec<i64>),
+    /// Look at this job on the panel?
+    Job(i64),
 }
 
 /// What the next line that isn't a command will be.
@@ -342,6 +344,9 @@ impl Mind {
         let Some(body) = self.last_used_body() else {
             return;
         };
+        if !self.work.focusing {
+            self.tell_job(&body, out);
+        }
         let talking = |at: Timestamp| now - at.as_second() < SETTLE_IN;
         if self.work.focusing || self.work.talked.is_some_and(talking) {
             return;
@@ -659,6 +664,8 @@ impl Mind {
                     self.reply(body, text, out);
                 }
             }
+            (About::Job(id), true) => self.open_panel(body, &format!("#job-{id}"), out),
+            (About::Job(_), false) => {}
             (About::Crate(things), keep) => self.crate_answered(body, &things, keep, out),
             (About::Forget(id), true) => {
                 ok(memory::remove(&self.db, id));

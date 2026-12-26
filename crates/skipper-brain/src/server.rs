@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -21,7 +22,8 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tracing::{info, warn};
 
 use crate::gmail::Check;
-use crate::mind::{MemoryView, Mind, Out, Request, View};
+use crate::jobs::{self, End, Job};
+use crate::mind::{JobsView, MemoryView, Mind, Out, Request, View};
 use crate::panel::{self, Wish};
 use crate::registry::{Body, Registry};
 use crate::token::{self, Token};
@@ -68,6 +70,8 @@ pub struct State {
     panels: Mutex<VecDeque<String>>,
     /// The mind has something to ask a model.
     asking: Notify,
+    /// Something may have changed for whoever does the jobs.
+    jobs: Notify,
 }
 
 impl State {
@@ -82,6 +86,7 @@ impl State {
             outboxes: Mutex::default(),
             panels: Mutex::default(),
             asking: Notify::new(),
+            jobs: Notify::new(),
         })
     }
 
@@ -127,6 +132,7 @@ impl State {
         }
         // Whether or not there is anything to ask: the worker looks for itself.
         self.asking.notify_one();
+        self.jobs.notify_one();
     }
 
     fn attach(&self, body: &str, connection: u64, outbox: UnboundedSender<BrainCommand>) {
@@ -173,6 +179,41 @@ impl State {
         self.think(|mind| mind.answered_by_model(id, answer));
     }
 
+    // ---- jobs -----------------------------------------------------------------------
+
+    /// Waits for a job, and says where its repository is.
+    pub async fn next_job(&self) -> (Job, PathBuf) {
+        loop {
+            let next = self.mind().next_job();
+            if let Some(next) = next {
+                return next;
+            }
+            self.jobs.notified().await;
+        }
+    }
+
+    /// Waits until the user has stopped this one.
+    pub async fn job_called_off(&self, id: i64) {
+        while self.mind().on_job(id) {
+            self.jobs.notified().await;
+        }
+    }
+
+    pub fn job_step(&self, id: i64, text: String) {
+        self.mind().job_step(id, &text);
+    }
+
+    pub fn job_ended(&self, id: i64, end: End) {
+        self.think(|mind| mind.job_ended(id, &end));
+    }
+
+    /// Put the change a job has ready into its repository.
+    async fn bring_in(&self, id: i64) -> Result<(), String> {
+        let ready = self.mind().ready_job(id);
+        let (repo, bundle) = ready.ok_or("There is nothing waiting there.")?;
+        jobs::run::keep(&repo, id, &bundle).await
+    }
+
     // ---- the control panel --------------------------------------------------------
 
     /// Swap a fresh code for a session, once.
@@ -199,12 +240,21 @@ impl State {
         self.mind().memory_view(find)
     }
 
+    pub fn jobs_view(&self, open: Option<i64>) -> JobsView {
+        self.mind().jobs_view(open)
+    }
+
     pub fn panel_view(&self) -> View {
         self.mind().view()
     }
 
     /// Do what the page asked, and return what he had to say about it.
-    pub fn panel_wish(&self, wish: Wish) -> String {
+    pub async fn panel_wish(&self, wish: Wish) -> String {
+        // Git takes its time, so the mind isn't kept waiting for it.
+        let mut brought_in = Ok(());
+        if let Wish::KeepJob(id) = wish {
+            brought_in = self.bring_in(id).await;
+        }
         let mut reply = String::new();
         self.think(|mind| {
             let (said, out) = match wish {
@@ -216,6 +266,9 @@ impl State {
                 Wish::Forget(id) => mind.panel_forget(id),
                 Wish::ForgetDay(day) => mind.panel_forget_day(&day),
                 Wish::Uncrate(id) => mind.panel_uncrate(id),
+                Wish::KeepJob(id) => mind.panel_keep_job(id, brought_in),
+                Wish::DropJob(id) => mind.panel_drop_job(id),
+                Wish::DeleteJob(id) => mind.panel_delete_job(id),
             };
             reply = said;
             out

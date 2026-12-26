@@ -36,6 +36,7 @@ pub struct Config {
     pub quiet_hours: QuietHours,
     pub gmail: GmailConfig,
     pub llm: LlmConfig,
+    pub jobs: JobsConfig,
 }
 
 /// Off until switched on: nothing is asked of Google otherwise.
@@ -72,6 +73,32 @@ impl Default for LlmConfig {
             enabled: false,
             model: "sonnet".into(),
             calls_per_day: 100,
+        }
+    }
+}
+
+/// Off until switched on. What a job sends is only what it was started for.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct JobsConfig {
+    /// Needs Claude Code installed and signed in.
+    pub enabled: bool,
+    pub model: String,
+    /// A job is stopped when it has cost this much, or taken this long.
+    pub dollars_per_job: f64,
+    pub minutes_per_job: u32,
+    /// He takes repositories from here and nowhere else. `~/` means the home folder.
+    pub folder: String,
+}
+
+impl Default for JobsConfig {
+    fn default() -> JobsConfig {
+        JobsConfig {
+            enabled: false,
+            model: "sonnet".into(),
+            dollars_per_job: 1.0,
+            minutes_per_job: 15,
+            folder: "~/Developer".into(),
         }
     }
 }
@@ -126,6 +153,7 @@ impl Default for Config {
             quiet_hours: QuietHours::default(),
             gmail: GmailConfig::default(),
             llm: LlmConfig::default(),
+            jobs: JobsConfig::default(),
         }
     }
 }
@@ -189,6 +217,7 @@ mod tests {
         std::fs::write(&path, "[llm]\nenabled = true\n").unwrap();
         let llm = load_or_create(&path).unwrap().llm;
         assert_eq!((llm.enabled, llm.calls_per_day), (true, 100));
+        assert!(!load_or_create(&path).unwrap().jobs.enabled);
     }
 
     #[test]

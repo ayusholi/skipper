@@ -99,6 +99,10 @@ Only the command box ever takes the keyboard.
 | `forget Priya` | Drops it, after a yes |
 | `keep https://example.com/lease` / `keep ask Sam about the lease` | Into the crate, for when a task needs it |
 | `crate` / `crate 2` | What's in it, numbered; take one out (a link opens) |
+| `research which desk is quietest` | A [job](#jobs): he searches the web and brings a short report |
+| `catch me up on skipper` | A job: what changed in that repository lately, and what looks unfinished |
+| `fix the typo in the notes in skipper` | A job: he makes the change in a copy, and you decide |
+| `jobs` / `stop job` / `stop job 3` | What's running and waiting; stop the one running, or that one |
 | `thanks` | He appreciates it |
 | anything else | A real answer, with [fresh lines](#memory-and-talk) switched on |
 
@@ -195,6 +199,32 @@ The panel's Memory page has the crate, the weeks and the plants. When a window c
 when a task is done, focus is over or the debrief starts. `corner = false` in `config.toml` switches it off.
 Without the GNOME add-on he only knows about the window in front. With it, a window on another workspace
 also counts as covering the spot.
+
+### Jobs
+
+Work he does by himself, one at a time, while you get on with yours. Off until you switch it on in
+`~/.config/skipper/brain.toml`, then `systemctl --user restart skipper-brain`:
+
+```toml
+[jobs]
+enabled = true
+model = "sonnet"
+dollars_per_job = 1.0
+minutes_per_job = 15
+folder = "~/Developer"
+```
+
+It uses the Claude Code installed and signed in here. He takes repositories only from `folder`. When a job is over he
+says so at a moment that suits. The panel's **Jobs** page has the line, what he did step by step, the cost and the
+report. On a subscription the cost is what it would be at API prices.
+
+- **Nothing is changed without your yes.** A fix is made in a fresh copy. **Keep as a branch** puts it in your
+  repository as `skipper/job-3`; your files and the branch you're on stay as they are, and merging is up to you.
+- **A fix is not tested.** He gets no shell, so nothing in a repository is ever run. He says what to run.
+- **What is sent to Claude**, only when you start a job: what you asked and, for a repository, the files he reads and
+  the recent commit messages of every branch. The copy holds only what is committed on the branch you're on, so not `.env` files that
+  git ignores, nor changes you haven't committed. A secret that *is* committed can be read.
+- If the brain stops during a job, that job counts as failed. It isn't begun again by itself.
 
 ### Tasks from your mail
 
@@ -295,7 +325,7 @@ back to the default corner. A corrupt file is ignored, and Skipper starts with d
 Settings are read at startup.
 
 The brain has its own file, `~/.config/skipper/brain.toml`: `listen`, `sass_level` (until you
-type `sass N`), `break_after_minutes`, `app_idle_minutes`, `app_min_memory_mb`, `ask_for_plan`, `track_apps`, `debrief_at` and its own `[quiet_hours]`. **Quiet hours are in both
+type `sass N`), `break_after_minutes`, `app_idle_minutes`, `app_min_memory_mb`, `ask_for_plan`, `track_apps`, `debrief_at`, `[llm]`, `[jobs]` and its own `[quiet_hours]`. **Quiet hours are in both
 files**: the robot's decides when he sleeps and mutes, the brain's what he brings up. Keep them
 the same.
 

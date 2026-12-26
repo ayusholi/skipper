@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::{Ipv4Addr, SocketAddr};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -21,6 +21,7 @@ use crate::clock::Clock;
 use crate::config::{Config, QuietHours};
 use crate::found;
 use crate::gmail::{Check, Mail};
+use crate::jobs::{Job, Kind};
 use crate::mail;
 use crate::persona::appraisal::Appraisal;
 use crate::persona::event::Event;
@@ -34,10 +35,12 @@ use voice::Moment;
 
 mod corner;
 mod day;
+mod jobs;
 mod panel;
 mod voice;
 mod work;
 
+pub use jobs::JobsView;
 use panel::url_action;
 pub use panel::{MemoryView, View};
 pub use voice::Request;
@@ -106,6 +109,8 @@ pub struct Settings {
     /// A model finds his words, at most this many times a day.
     pub llm: bool,
     pub llm_calls: u32,
+    /// He takes on jobs.
+    pub jobs: bool,
 }
 
 impl Settings {
@@ -139,6 +144,7 @@ impl From<&Config> for Settings {
             listen: c.listen,
             llm: c.llm.enabled,
             llm_calls: c.llm.calls_per_day,
+            jobs: c.jobs.enabled,
         }
     }
 }
@@ -258,6 +264,9 @@ pub struct Mind {
     voice: voice::State,
     /// Opens the control panel, once.
     panel_code: Option<(String, Timestamp)>,
+    /// The job he is on, and the folder repositories come from.
+    job: Option<Job>,
+    repos: PathBuf,
     saved: Timestamp,
     /// When each body's app was last asked about.
     offered: HashMap<(String, String), Timestamp>,
@@ -302,12 +311,15 @@ impl Mind {
             work: work::State::default(),
             voice: voice::State::default(),
             panel_code: None,
+            job: None,
+            repos: PathBuf::new(),
             saved,
             offered: HashMap::new(),
             logged: HashMap::new(),
             recent: VecDeque::new(),
         };
         mind.resume_focus();
+        ok(crate::jobs::cut_off(&mind.db, saved));
         Ok(mind)
     }
 
@@ -1102,7 +1114,7 @@ impl Mind {
         let usual = self.persona.face(self.now());
         let bodies: Vec<String> = self.devices.keys().cloned().collect();
         for body in bodies {
-            let face = if self.pondering(&body) {
+            let face = if self.pondering(&body) || self.job.is_some() {
                 Mood::Thinking
             } else {
                 usual
@@ -1594,7 +1606,7 @@ impl Mind {
             Command::Talk(level) => self.turn(body, "talk", level, out),
             Command::Activity(level) => self.turn(body, "activity", level, out),
             Command::Panel if age_seconds > ORDER_STALE => out.push(late(body)),
-            Command::Panel => self.open_panel(body, out),
+            Command::Panel => self.open_panel(body, "", out),
             Command::Remember(fact) => self.remember_this(body, &fact, out),
             Command::Forget(words) => self.forget_this(body, &words, out),
             Command::Keep(text) => self.keep_this(body, &text, out),
@@ -1620,6 +1632,11 @@ impl Mind {
             Command::Today => self.show_today(body, out),
             Command::Week => self.show_week(body, out),
             Command::Found => self.show_found(body, out),
+            Command::Research(what) => self.take_job(body, Kind::Research, &what, "", out),
+            Command::CatchUp(repo) => self.take_job(body, Kind::CatchUp, "", &repo, out),
+            Command::Fix { what, repo } => self.take_job(body, Kind::Fix, &what, &repo, out),
+            Command::Jobs => self.show_jobs(body, out),
+            Command::StopJob(number) => self.stop_job(body, number, out),
             Command::Unknown if self.settings.llm => self.chat(body, text, age_seconds, out),
             Command::Unknown => {
                 let example = EXAMPLES[fastrand::usize(..EXAMPLES.len())];

@@ -84,6 +84,29 @@ main { flex: 1; display: flex; flex-direction: column; }
 .plants { display: flex; flex-wrap: wrap; gap: 14px; } .plants li { display: grid; justify-items: center; } .plants svg { width: 44px; height: 84px; } .plants small { margin: 0; }
 .notes p, #calls { opacity: .85; } #calls { font-size: 15px; }
 
+/* Jobs: the report gets the most room. */
+.on-jobs .wall { grid-template-columns: minmax(0, 1fr) minmax(0, .95fr) minmax(0, 1.4fr); }
+.on-jobs .plan .screen, .on-jobs .job .screen { height: 452px; }
+#jobs { list-style: none; padding: 0; flex: 1; overflow: auto; margin-bottom: 8px; }
+#jobs button { display: block; width: 100%; text-align: left; background: none; border: 0; border-radius: 6px; padding: 5px 8px; line-height: 1.25; cursor: pointer; overflow-wrap: anywhere; }
+#jobs button:hover { background: #0002; } #jobs button[aria-current] { background: #0004; }
+#jobs small { display: block; font-size: 15px; opacity: .85; }
+#jobs p { opacity: .85; }
+#give { display: grid; gap: 6px; }
+#give label { display: grid; } #give label span { font-size: 15px; opacity: .85; }
+#give select { font: inherit; min-width: 0; color: var(--plan-text); background: var(--plan-tube); border: 1px solid var(--plan); border-radius: 6px; padding: 3px 6px; }
+#job-head { margin-bottom: 8px; } #job-head h2 { margin-bottom: 4px; overflow-wrap: anywhere; }
+#job-head p { opacity: .85; } #job-head div { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+#job-head button { background: none; border: 0; padding: 2px 0; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+#job-head button.yes { background: var(--phosphor); color: var(--ink); font-weight: 600; text-decoration: none; border-radius: 6px; padding: 3px 12px; }
+#job-head button.sure { font-weight: 600; }
+#job-body .words { white-space: pre-line; overflow-wrap: anywhere; margin-bottom: 14px; max-width: 70ch; }
+#job-body a { color: inherit; }
+#job-body h3 { font: 600 16px/1.4 var(--read); margin-bottom: 4px; }
+#job-body pre { font: 14px/1.45 ui-monospace, monospace; overflow-x: auto; background: #0004; border-radius: 6px; padding: 10px 12px; margin-bottom: 14px; }
+#job-body pre ins { text-decoration: none; background: #72f5d62e; } #job-body pre del { text-decoration: none; background: #ff6a5a3d; }
+#job-body ol { list-style: none; padding: 0; font-size: 15px; } #job-body li { display: grid; grid-template-columns: 48px 1fr; } #job-body li span { overflow-wrap: anywhere; }
+
 #chart { display: flex; align-items: flex-end; gap: 2px; height: 122px; border-bottom: 1px solid #72f5d655; }
 #chart button { flex: 1; height: 100%; display: flex; align-items: flex-end; justify-content: center; background: none; border: 0; padding: 0; }
 #chart:empty { display: none; }
@@ -164,7 +187,7 @@ nav span { width: 0; min-width: 100%; font-size: 15px; }
   .log, .slot, nav { grid-column: 1 / -1; grid-row: auto; }
 }
 @media (max-width: 940px) {
-  .wall { grid-template-columns: minmax(0, 1fr); padding: 14px 16px 0; gap: 8px; } .him { order: -1; } .neon { display: none; }
+  .wall, .on-jobs .wall { grid-template-columns: minmax(0, 1fr); padding: 14px 16px 0; gap: 8px; } .him { order: -1; } .neon { display: none; }
   header { flex-wrap: wrap; gap: 6px 20px; padding: 16px 18px 0; } .desk { padding: 26px 16px; grid-template-columns: minmax(0, 1fr); gap: 28px; border-radius: 0; }
   .screen { padding: 28px 26px 22px; } #why { max-width: 24ch; } #dials { justify-content: space-between; gap: 8px; }
   .slot { flex-wrap: wrap; } .slot label { flex-basis: 100%; }

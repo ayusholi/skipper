@@ -61,6 +61,18 @@ pub enum Command {
     Week,
     /// What he has found that looks like a task.
     Found,
+    /// Jobs, which he does by himself: a question for the web...
+    Research(String),
+    /// ...what has been going on in this repository...
+    CatchUp(String),
+    /// ...and a small change in one.
+    Fix {
+        what: String,
+        repo: String,
+    },
+    Jobs,
+    /// Stop the job with this number, or the one under way.
+    StopJob(Option<u32>),
     /// Didn't catch that.
     Unknown,
 }
@@ -166,6 +178,24 @@ fn recognise(input: &str) -> Option<Command> {
         ["week"] | ["my", "week"] | ["this", "week"] => Some(Command::Week),
         ["found" | "suggest" | "pending"] | ["what", "am", "i", "missing" | "missing?"] => {
             Some(Command::Found)
+        }
+        ["research", _, ..] => Some(Command::Research(words[1..].join(" "))),
+        ["catch", "me", "up", "on", repo @ ..] | ["catch", "up", "on", repo @ ..] => {
+            repo_name(repo).map(Command::CatchUp)
+        }
+        ["fix", rest @ ..] => {
+            // The last "in" is the one before the repository.
+            let at = rest.iter().rposition(|w| *w == "in").filter(|at| *at > 0)?;
+            Some(Command::Fix {
+                what: words[1..=at].join(" "),
+                repo: repo_name(&rest[at + 1..])?,
+            })
+        }
+        ["jobs"] => Some(Command::Jobs),
+        ["stop", "job"] => Some(Command::StopJob(None)),
+        ["stop", "job", n] => {
+            let n = n.trim_start_matches('#').parse().ok().filter(|&n| n > 0);
+            n.map(|n| Command::StopJob(Some(n)))
         }
         // Said the way people say it.
         ["todo" | "todo:", _, ..] => Some(Command::AddTask(words[1..].join(" "))),
@@ -309,6 +339,15 @@ fn focus(words: &[&str], typed: &[&str]) -> Option<Command> {
     };
     let task = (!task.is_empty()).then(|| task.join(" "));
     Some(Command::Focus(length, task))
+}
+
+/// "the hair atelier repo" is "hair atelier".
+fn repo_name(words: &[&str]) -> Option<String> {
+    let words = words.strip_prefix(&["the"]).unwrap_or(words);
+    let name = words.join(" ");
+    let name = name.trim_end_matches([',', '.', '!', '?']);
+    let name = name.strip_suffix(" repo").unwrap_or(name);
+    (!name.is_empty() && words.len() <= MAX_NAME + 1).then(|| name.to_string())
 }
 
 /// Longest app name, in words. Anything longer is a sentence, not a name.
@@ -763,6 +802,45 @@ mod tests {
             "open the pod bay doors for me",
         ] {
             assert_eq!(parse(bad), Command::Unknown, "{bad}");
+        }
+    }
+
+    #[test]
+    fn jobs() {
+        let fix = |what: &str, repo: &str| Command::Fix {
+            what: what.into(),
+            repo: repo.into(),
+        };
+        for (text, want) in [
+            (
+                "research Best desk under 300?",
+                Command::Research("Best desk under 300?".into()),
+            ),
+            (
+                "catch me up on the hair atelier repo.",
+                Command::CatchUp("hair atelier".into()),
+            ),
+            ("Catch up on skipper", Command::CatchUp("skipper".into())),
+            (
+                "fix the Typo in the README in skipper",
+                fix("the Typo in the README", "skipper"),
+            ),
+            ("jobs", Command::Jobs),
+            ("stop job", Command::StopJob(None)),
+            ("stop job #3", Command::StopJob(Some(3))),
+            ("stop", Command::StopFocus),
+            // Talk, or tasks, and nothing to spend money on.
+            ("fix the tap", Command::Unknown),
+            ("fix in skipper", Command::Unknown),
+            ("research", Command::Unknown),
+            ("catch me up", Command::Unknown),
+            ("stop job x", Command::Unknown),
+            (
+                "add fix the tap in the kitchen",
+                Command::AddTask("fix the tap in the kitchen".into()),
+            ),
+        ] {
+            assert_eq!(parse(text), want, "{text}");
         }
     }
 

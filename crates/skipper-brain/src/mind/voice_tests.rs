@@ -220,6 +220,14 @@ fn nothing_private_is_ever_sent() {
     r.typed("add Finish the report");
     r.typed("keep https://example.com/styleguide?key=SECRET#SECRET");
     r.typed("keep Pay SECRET invoice to a firm with a very long name indeed, by post");
+    // What a job is about goes out with that job only, and not through here.
+    r.mind.settings.jobs = true;
+    r.typed("research SECRET illness");
+    let (job, _) = r.mind.next_job().unwrap();
+    let end = crate::jobs::End::new(crate::jobs::Stage::Done, "SECRET report", None);
+    r.mind.job_ended(job.id, &end);
+    r.typed("jobs");
+    r.typed("fix SECRET in SECRET-repo");
     let secret = mail("1", "SECRET sender", "Invoice SECRET due", 300);
     r.checked(found(vec![secret], &[]));
     let work = Work {

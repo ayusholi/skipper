@@ -1659,3 +1659,6 @@ mod day_tests;
 
 #[path = "corner_tests.rs"]
 mod corner_tests;
+
+#[path = "jobs_tests.rs"]
+mod jobs_tests;

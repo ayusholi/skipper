@@ -9,6 +9,7 @@ use skipper_brain::config::GmailConfig;
 use skipper_brain::gmail::auth;
 use skipper_brain::gmail::http::Http;
 use skipper_brain::gmail::watch;
+use skipper_brain::jobs::run::{self as run_jobs, Runner};
 use skipper_brain::llm::{self, Model};
 use skipper_brain::mind::{Mind, Settings};
 use skipper_brain::server::{self, State, Timing};
@@ -151,6 +152,7 @@ fn run() -> Result<(), String> {
         Ok(n) => info!("took over {n} reminders from the robot's old file"),
         Err(e) => warn!("couldn't take over the old reminders: {e}"),
     }
+    mind.set_repos(paths::expand(&config.jobs.folder));
     let state = State::new(token, schema, Timing::default(), mind);
     // Before the runtime too, for the keyring.
     let gmail = gmail_api(config.gmail);
@@ -170,6 +172,11 @@ fn run() -> Result<(), String> {
                 info!("model: {name}, at most {limit} calls a day");
                 let program = "claude".into();
                 tokio::spawn(llm::worker(state.clone(), Model { program, name }));
+            }
+            if config.jobs.enabled {
+                let runner = Runner::new("claude".into(), &config.jobs);
+                info!("jobs: on, with {}", config.jobs.model);
+                tokio::spawn(run_jobs::worker(state.clone(), runner));
             }
             serve(config.listen, state).await
         })

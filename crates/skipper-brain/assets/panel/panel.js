@@ -120,6 +120,7 @@ function link(on, words) { $("lamp").classList.toggle("on", on); $("link").textC
 let page = "today", editing = false;
 function open(name) {
   page = name; editing = false; delete seen.memory;
+  document.body.classList.toggle("on-jobs", name === "jobs");
   for (const part of document.querySelectorAll("[data-page]")) part.hidden = part.dataset.page !== name;
   for (const key of document.querySelectorAll("[data-open]")) {
     const on = key.dataset.open === name;
@@ -134,11 +135,11 @@ function press(words, label, act) {
   return b;
 }
 /** Deleting can't be undone, so it takes a second press. */
-function remover(text, wish) {
-  return press("Delete", `Delete: ${text}`, (b) => {
+function remover(text, wish, word = "Delete", sure = "Delete for good") {
+  return press(word, `${word}: ${text}`, (b) => {
     if (b.classList.contains("sure")) return send(wish);
-    b.textContent = "Delete for good"; b.classList.add("sure");
-    b.onblur = () => { b.textContent = "Delete"; b.classList.remove("sure"); };
+    b.textContent = sure; b.classList.add("sure");
+    b.onblur = () => { b.textContent = word; b.classList.remove("sure"); };
   });
 }
 function note(m) {
@@ -199,6 +200,101 @@ async function recall() {
 }
 $("find").oninput = () => look();
 
+// ---- jobs ----
+
+let job = Number((location.hash.match(/^#job-(\d+)$/) || [])[1]) || 0;
+const STATES = { waiting: "In line", working: "On it", done: "Done", ready: "Waits for your yes", kept: "Kept as a branch", dropped: "Thrown away", failed: "Failed", stopped: "Stopped" };
+const KINDS = {
+  research: { hint: "What to find out", say: (what) => `research ${what}` },
+  catch_up: { hint: "", say: (_, repo) => `catch me up on ${repo}` },
+  fix: { hint: "What to fix", say: (what, repo) => `fix ${what} in ${repo}` },
+};
+const titled = (j) => ({ research: j.what.charAt(0).toUpperCase() + j.what.slice(1), catch_up: `Catch up on ${j.repo}`, fix: `Fix ${j.what} in ${j.repo}` })[j.kind];
+function facts(j) {
+  const ran = j.started && j.ended ? j.ended - j.started : 0, parts = [STATES[j.state]];
+  if (ran) parts.push(ran < 90 ? plural(ran, "second") : span(Math.round(ran / 60)));
+  if (j.dollars != null) parts.push(j.dollars < 0.01 ? "under a cent" : `$${j.dollars.toFixed(2)}`);
+  return parts.join(", ");
+}
+/** Text with its web addresses as links. Never as HTML: a model wrote it. */
+function linked(text) {
+  const p = el("p", "", "words");
+  for (const [i, part] of text.split(/(https?:\/\/[^\s<>()\[\]"]*[^\s<>()\[\]".,;:!?])/).entries()) {
+    if (i % 2) p.append(Object.assign(el("a", part), { href: part, target: "_blank", rel: "noreferrer noopener" }));
+    else p.append(part);
+  }
+  return p;
+}
+function patch(diff) {
+  const pre = el("pre");
+  for (const line of diff.split("\n")) {
+    const tag = /^\+(?!\+\+ )/.test(line) ? "ins" : /^-(?!-- )/.test(line) ? "del" : "span";
+    pre.append(el(tag, `${line}\n`));
+  }
+  return pre;
+}
+function jobPage({ on, repos, jobs, open: shown }) {
+  if (changed("repos", [on, repos])) {
+    const was = $("repo").value;
+    $("repo").replaceChildren(...repos.map((r) => el("option", r)));
+    if (repos.includes(was)) $("repo").value = was;
+    $("give").hidden = !on; $("jobs-off").hidden = on;
+  }
+  if (changed("jobs", [jobs, job])) {
+    $("jobs").replaceChildren(...jobs.map((j) => {
+      const li = el("li"), b = press(titled(j), `Job ${j.id}: ${titled(j)}, ${STATES[j.state]}`, () => { job = j.id; look(); });
+      b.append(el("small", facts(j))); if (j.id === job) b.setAttribute("aria-current", "true"); li.append(b);
+      return li;
+    }));
+    if (!jobs.length) $("jobs").append(el("p", on ? "None yet. He does one at a time and brings you the result." : ""));
+  }
+  const { steps, report, diff, ...j } = shown || {};
+  if (changed("job", j)) {
+    $("job-head").replaceChildren(el("h2", shown ? titled(j) : "Pick a job to read it"));
+    if (shown) {
+      const row = el("div"), name = `job ${j.id}`;
+      if (j.state === "ready") {
+        const yes = press("Keep as a branch", `Keep the change of ${name} as a branch`, () => send({ keep_job: j.id })); yes.className = "yes";
+        row.append(yes, remover(name, { drop_job: j.id }, "Throw it away", "Throw it away for good"));
+      }
+      if (j.state === "waiting" || j.state === "working") row.append(press("Stop", `Stop ${name}`, () => send({ say: `stop job ${j.id}` })));
+      else if (j.state !== "ready") row.append(remover(name, { delete_job: j.id }));
+      $("job-head").append(el("p", facts(j)), row);
+    }
+  }
+  if (changed("job-body", [steps, report, diff])) {
+    const body = [];
+    if (report) body.push(linked(report));
+    if (diff) body.push(el("h3", "The change. He hasn't run or tested it."), patch(diff));
+    if (steps?.length) {
+      const list = el("ol");
+      list.append(...steps.map(([at, text]) => { const li = el("li"); li.append(el("small", at), el("span", text)); return li; }));
+      body.push(el("h3", "What he did"), list);
+    }
+    $("job-body").replaceChildren(...body);
+  }
+}
+async function roster() {
+  const asked = job, got = await fetch(`/panel/jobs${asked ? `?open=${asked}` : ""}`);
+  if (!got.ok) throw new Error(got.status);
+  const all = await got.json();
+  if (asked !== job) return;
+  // Nothing picked, or it is gone: the latest.
+  if (!all.open && all.jobs.length) { job = all.jobs[0].id; return roster(); }
+  jobPage(all);
+}
+$("kind").onchange = () => {
+  const kind = $("kind").value;
+  $("which").hidden = kind === "research"; $("work").hidden = kind === "catch_up"; $("work").placeholder = KINDS[kind].hint;
+};
+$("kind").onchange();
+$("give").onsubmit = async (e) => {
+  e.preventDefault();
+  const kind = $("kind").value, what = $("work").value.trim();
+  if (kind !== "catch_up" && !what) return $("work").focus();
+  if (await send({ say: KINDS[kind].say(what, $("repo").value) })) { $("work").value = ""; job = 0; look(); }
+};
+
 // ---- talking to the brain ----
 
 let shut = false, turnNumber = 0;
@@ -217,6 +313,7 @@ async function look() {
     // An answer from before the latest press would put things back.
     if (mine === turnNumber && !pressing) show(state);
     if (page === "memory") await recall();
+    if (page === "jobs") await roster();
   } catch { link(false, "No answer from the brain. Trying again."); }
 }
 let hush;
@@ -262,4 +359,4 @@ $("go").onclick = () => {
 };
 document.addEventListener("visibilitychange", look);
 second(); setInterval(second, 1000);
-open("today"); setInterval(look, EVERY);
+open(job ? "jobs" : "today"); setInterval(look, EVERY);

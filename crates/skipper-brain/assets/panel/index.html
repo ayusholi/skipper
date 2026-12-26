@@ -38,6 +38,24 @@
     </div>
   </article>
 
+  <article class="tv plan" data-page="jobs" hidden>
+    <div class="screen">
+      <h2>Jobs for him</h2>
+      <ul id="jobs"></ul>
+      <form id="give">
+        <label><span>What kind</span>
+          <select id="kind">
+            <option value="research">Research on the web</option>
+            <option value="catch_up">Catch me up on a repo</option>
+            <option value="fix">Fix something small</option>
+          </select></label>
+        <label id="which"><span>Repository</span> <select id="repo"></select></label>
+        <div class="add"><input id="work" aria-label="What to do" maxlength="400" autocomplete="off"><button>Start</button></div>
+      </form>
+      <p id="jobs-off" hidden>Jobs are switched off. Set enabled = true under [jobs] in brain.toml, then restart the brain.</p>
+    </div>
+  </article>
+
   <article class="tv him">
     <div class="screen">
       <img src="/panel/skipper.png" alt="Skipper, a yellow robot with a dot-matrix face">
@@ -73,6 +91,13 @@
       <p id="calls"></p>
     </div>
   </article>
+
+  <article class="tv day job" data-page="jobs" hidden>
+    <div class="screen">
+      <div id="job-head"></div>
+      <div class="scroll" id="job-body" tabindex="0" aria-label="The job in full"></div>
+    </div>
+  </article>
 </section>
 
 <section class="desk">
@@ -106,9 +131,9 @@
   <nav aria-label="Panel sections">
     <button class="key" data-open="today">Today</button>
     <button class="key" data-open="memory">Memory</button>
-    <button class="key" disabled>Jobs</button>
+    <button class="key" data-open="jobs">Jobs</button>
     <button class="key crew-key" disabled>Crew</button>
-    <span>Jobs and Crew switch on as they are built.</span>
+    <span>Crew switches on when it is built.</span>
   </nav>
 </section>
 </main>

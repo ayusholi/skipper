@@ -51,6 +51,7 @@ pub fn routes() -> Router<Arc<State>> {
         .route("/panel", get(page))
         .route("/panel/state", get(state))
         .route("/panel/memory", get(memory))
+        .route("/panel/jobs", get(jobs))
         .route("/panel/do", post(act))
         .route("/panel/{file}", get(asset))
         .layer(DefaultBodyLimit::max(MAX_BODY))
@@ -136,6 +137,24 @@ async fn memory(
     ([(CACHE_CONTROL, "no-store")], Json(view)).into_response()
 }
 
+#[derive(Deserialize)]
+struct Which {
+    /// The job to show in full.
+    open: Option<i64>,
+}
+
+async fn jobs(
+    Shared(state): Shared<Arc<State>>,
+    Query(which): Query<Which>,
+    headers: HeaderMap,
+) -> Response {
+    if !allowed(&state, &headers) {
+        return closed();
+    }
+    let view = state.jobs_view(which.open);
+    ([(CACHE_CONTROL, "no-store")], Json(view)).into_response()
+}
+
 /// What the page can ask for. Anything he understands can be `say`d.
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
@@ -152,6 +171,12 @@ pub enum Wish {
     ForgetDay(String),
     /// Take this out of the crate.
     Uncrate(i64),
+    /// Put the change this job has ready into its repository, as a branch.
+    KeepJob(i64),
+    /// Throw that change away.
+    DropJob(i64),
+    /// Take a job off the page.
+    DeleteJob(i64),
 }
 
 async fn act(
@@ -166,7 +191,7 @@ async fn act(
         warn!("refused a panel request from another page");
         return StatusCode::FORBIDDEN.into_response();
     }
-    Json(json!({ "reply": state.panel_wish(wish) })).into_response()
+    Json(json!({ "reply": state.panel_wish(wish).await })).into_response()
 }
 
 fn allowed(state: &State, headers: &HeaderMap) -> bool {
