@@ -1,12 +1,12 @@
 #![allow(dead_code, unused_imports)]
 mod render; mod solid;
 use render::{animation::{Expression, Pose}, paint, robot}; use solid::*; use tiny_skia::*;
-const TS: f32 = 8.0;
+const TS: f32 = 4.0;
 pub struct Bot { m: Vec<Mesh>, tex: Vec<Tex>, tracks: bool }
 #[derive(Clone, Copy, Default)]
 pub struct At { body: f32, head: f32, nod: f32, tilt: f32, lean: f32, sway: f32, squash: f32, drive: f32 }
-fn tex(f: impl Fn(&mut Pixmap, Transform)) -> Tex { let mut pm = Pixmap::new((120.0 * TS) as u32, (120.0 * TS) as u32).unwrap(); f(&mut pm, Transform::from_scale(TS, TS)); Tex { pm, scale: TS } }
-fn col(c: Color) -> [f32; 3] { [c.red(), c.green(), c.blue()] }
+fn tex(f: impl Fn(&mut Pixmap, Transform)) -> Tex { let mut pm = Pixmap::new((120.0 * TS) as u32, (120.0 * TS) as u32).unwrap(); f(&mut pm, Transform::from_scale(TS, TS)); Tex::new(&pm, TS) }
+fn col(c: Color) -> [f32; 3] { [c.red(), c.green(), c.blue()].map(|v| v * 255.0) }
 fn pose(e: Expression) -> Pose { Pose { expression: e, from: e, ..Pose::rest() } }
 const HEAD: usize = 0; const BODY: usize = 1; const WHIP: usize = 2;
 impl Bot {
@@ -19,14 +19,14 @@ impl Bot {
         let mut head = pull(Shape { o: &o, c, front: 25.0, back: -21.0, bevel: 5.0, taper: 0.93, hole: Some((&hole, 2.4)), behind: Some(&whole), mats: [Mat::Tex(0), Mat::Tex(1), Mat::Tex(2)], group: HEAD }, g);
         side_uv(&mut head[1]); m.extend(head);
         let hump = solid::rrect(36.0, 37.0, 48.0, 42.0, 11.0, 5); let mut hump = pull(Shape { o: &hump, c, front: -14.0, back: -34.0, bevel: 5.0, taper: 0.84, hole: None, behind: None, mats: [Mat::Tex(2), Mat::Tex(1), Mat::Tex(2)], group: HEAD }, g); side_uv(&mut hump[1]); m.extend(hump);
-        let disc = |r: f32, h: f32, b: f32, mats, group| pull(Shape { o: &solid::rrect(-r, -r, 2.0 * r, 2.0 * r, r, if r > 5.0 { 6 } else if r > 2.0 { 4 } else { 2 }), c: (0.0, 0.0), front: h / 2.0, back: -h / 2.0, bevel: b, taper: 1.0, hole: None, behind: None, mats, group }, g);
+        let disc = |r: f32, h: f32, b: f32, mats, group| pull(Shape { o: &solid::rrect(-r, -r, 2.0 * r, 2.0 * r, r, if r > 5.0 { 5 } else if r > 2.0 { 3 } else { 2 }), c: (0.0, 0.0), front: h / 2.0, back: -h / 2.0, bevel: b, taper: 1.0, hole: None, behind: None, mats, group }, g);
         let ax = |v: V3| [v[2], v[1], -v[0]]; let ay = |v: V3| [v[0], v[2], -v[1]];
         for x in [18.6, 101.4] { let mut k = swap(disc(11.3, 7.0, 0.3, [Mat::Flat(INK); 3], HEAD), ax, [x, 57.0, 0.0]); k.iter_mut().for_each(|m| m.ink = false); m.extend(k); }
         for x in [30.2, 89.8] { let mut k = swap(disc(4.9, 5.0, 0.3, [Mat::Flat(INK); 3], BODY), ax, [x, 95.5, 2.0]); k.iter_mut().for_each(|m| m.ink = false); m.extend(k); }
         for x in [15.0, 105.0] { m.extend(swap(disc(10.0, 8.0, 2.4, [steel; 3], HEAD), ax, [x, 57.0, 0.0])); m.extend(swap(disc(4.0, 11.0, 1.2, [Mat::Flat(col(paint::STEEL_DARK)); 3], HEAD), ax, [x, 57.0, 0.0])); }
         m.extend(swap(disc(6.5, 6.0, 1.6, [steel; 3], HEAD), ay, [60.0, 27.0, 0.0])); m.extend(swap(disc(11.0, 9.0, 1.5, [steel; 3], BODY), ay, [60.0, 87.0, 0.0]));
         // Stalk in two halves with his kink, then the bulb.
-        let stalk = |a: V3, b: V3| { let d = norm([b[0]-a[0], b[1]-a[1], 0.0]); let l = (b[0]-a[0]).hypot(b[1]-a[1]); let mut s = swap(disc(0.9, l, 0.3, [Mat::Flat([0.30, 0.34, 0.38]); 3], WHIP), move |v: V3| [v[2]*d[0] - v[0]*d[1], v[2]*d[1] + v[0]*d[0], v[1]], [(a[0]+b[0])/2.0, (a[1]+b[1])/2.0, 0.0]); s.iter_mut().for_each(|_| ()); s };
+        let stalk = |a: V3, b: V3| { let d = norm([b[0]-a[0], b[1]-a[1], 0.0]); let l = (b[0]-a[0]).hypot(b[1]-a[1]); let mut s = swap(disc(0.9, l, 0.3, [Mat::Flat([77.0, 87.0, 97.0]); 3], WHIP), move |v: V3| [v[2]*d[0] - v[0]*d[1], v[2]*d[1] + v[0]*d[0], v[1]], [(a[0]+b[0])/2.0, (a[1]+b[1])/2.0, 0.0]); s.iter_mut().for_each(|_| ()); s };
         m.extend(stalk([60.0, 25.0, 0.0], [61.6, 18.6, 0.0])); m.extend(stalk([61.6, 18.6, 0.0], [64.5, 13.0, 0.0])); m.push(ball([64.5, 10.5, 0.0], 4.4, col(paint::AMBER), WHIP));
         let torso = solid::rrect(29.0, 88.0, 62.0, 24.0, 9.0, 5); let mut torso = pull(Shape { o: &torso, c: (60.0, 100.0), front: 19.0, back: -19.0, bevel: 4.0, taper: 1.0, hole: None, behind: None, mats: [Mat::Tex(3), Mat::Tex(4), Mat::Tex(4)], group: BODY }, g); side_uv(&mut torso[1]); m.extend(torso);
         for x in [28.0, 92.0] { m.extend(swap(disc(3.8, 6.5, 1.2, [steel; 3], BODY), ax, [x, 95.5, 2.0])); }
@@ -54,10 +54,10 @@ impl Bot {
         // Shadow on the floor.
         let (s, c) = a.body.to_radians().sin_cos(); let (hw, hd) = if self.tracks { (38.0, 25.0) } else { (35.0, 24.0) }; let rx = (hw * c).hypot(hd * s) + 3.0; let mut pb = PathBuilder::new(); if let Some(r) = tiny_skia::Rect::from_xywh(60.0 - rx, 110.0, rx * 2.0, 9.5) { pb.push_oval(r); }
         if let Some(p) = pb.finish() { let mut k = Paint { anti_alias: true, ..Paint::default() }; k.set_color_rgba8(0, 0, 0, 62); pm.fill_path(&p, &k, FillRule::Winding, Transform::from_scale(scale, scale).pre_translate(off.0, off.1), None); }
-        cv.clear(); cv.draw(&self.m, &self.tex, &place, &see, scale, off);
+        let mut c = std::time::Instant::now(); lap(7, &mut c); cv.clear(); lap(4, &mut c); cv.draw(&self.m, &self.tex, &place, &see, scale, off);
         // The lamp's glow, behind him.
         let b = see(place(WHIP, [64.5, 10.5, 0.0], 1.0)); let pt = Point::from_xy(b[0], b[1]); if let (Some(h), Some(sh)) = (PathBuilder::from_circle(b[0], b[1], 10.0), RadialGradient::new(pt, 0.0, pt, 10.0, vec![GradientStop::new(0.0, paint::with_alpha(paint::AMBER, 0.75)), GradientStop::new(1.0, paint::with_alpha(paint::AMBER, 0.0))], SpreadMode::Pad, Transform::identity())) { let k = Paint { shader: sh, anti_alias: true, ..Paint::default() }; pm.fill_path(&h, &k, FillRule::Winding, Transform::from_scale(scale, scale).pre_translate(off.0, off.1), None); }
-        cv.onto(pm);
+        let mut c = std::time::Instant::now(); cv.onto(pm); lap(5, &mut c);
     }
 }
 /// Sides are painted by depth and height, not round the outline.
@@ -83,6 +83,8 @@ fn film(bot: &mut Bot, out: &str) {
 }
 fn main() {
     let out = std::env::args().nth(1).unwrap();
+    if out == "bench" { let mut b = Bot::new(true); let mut c: std::collections::BTreeMap<usize, (usize, usize)> = Default::default(); for m in &b.m { let e = c.entry(m.group).or_default(); e.0 += m.t.len(); e.1 += m.v.len(); } println!("triangles, points by part {c:?}, meshes {}", b.m.len());
+        for ss in [1, 2] { let mut cv = Canvas::new(320, 280, ss); let mut pm = Pixmap::new(320, 280).unwrap(); let t = std::time::Instant::now(); for i in 0..480 { pm.fill(Color::TRANSPARENT); b.draw(&mut cv, turned(i as f32 * 0.75), 2.0, (20.0, 18.0), &mut pm); } println!("scale 2, {ss}x{ss} samples: {:.2} ms", t.elapsed().as_secs_f64() * 1000.0 / 480.0); unsafe { let t = T; println!("  points {:.2}, lighting {:.2}, faces {:.2}, outline {:.2}, clear {:.2}, smooth {:.2}", t[0]/0.48, t[1]/0.48, t[2]/0.48, t[3]/0.48, t[4]/0.48, t[5]/0.48); T = [0.0; 8]; } } return; }
     let mut old = Pixmap::new(640, 560).unwrap(); robot::draw_robot(&mut old, &pose(Expression::Idle), 4.0); old.save_png(format!("{out}/old.png")).unwrap();
     for s in [1.0, 2.0] { let mut p = Pixmap::new((160.0 * s) as u32, (140.0 * s) as u32).unwrap(); let t = std::time::Instant::now(); for _ in 0..240 { p.fill(Color::TRANSPARENT); robot::draw_robot(&mut p, &pose(Expression::Idle), s); } println!("today, flat, at scale {s}: {:.2} ms a frame", t.elapsed().as_secs_f64() * 1000.0 / 240.0); }
     film(&mut Bot::new(true), &out);
