@@ -328,6 +328,20 @@ pub enum ReflexKind {
 pub struct Hand {
     pub paint: Paint,
     pub mood: Mood,
+    #[serde(default)]
+    pub duty: Duty,
+}
+
+/// What a member of the crew is there for, shown as the badge on their chest.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Duty {
+    Research,
+    CatchUp,
+    Fix,
+    /// More than one of these.
+    #[default]
+    Several,
 }
 
 /// What a member of the crew is painted. Yellow is Skipper's own.

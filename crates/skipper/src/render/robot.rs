@@ -114,14 +114,9 @@ pub struct RobotRenderer {
 
 impl RobotRenderer {
     pub fn new(scale: f32) -> RobotRenderer {
-        RobotRenderer::painted(scale, None)
-    }
-
-    /// Him, or one of the crew in their own paint.
-    pub fn painted(scale: f32, coat: Option<skipper_protocol::Paint>) -> RobotRenderer {
         RobotRenderer {
             scale,
-            figure: Figure::new(scale, coat),
+            figure: Figure::new(scale),
             sprites: HashMap::new(),
             passing: None,
             turned: None,
@@ -291,15 +286,23 @@ impl RobotRenderer {
 
 /// Ground shadow stays put; it grows a little as Skipper sinks toward it, and is as wide
 /// as his tracks are, turned as they are.
-fn draw_shadow(pm: &mut Pixmap, pose: &Pose, scale: f32) {
+pub(super) fn draw_shadow(pm: &mut Pixmap, pose: &Pose, scale: f32) {
     let (s, c) = pose.turn.body.to_radians().sin_cos();
     let standing = (38.0 * c).hypot(25.0 * s) + 3.0;
     let rx = standing + (54.0 - standing) * pose.body.lie + pose.bob;
-    if let Some(r) = tiny_skia::Rect::from_xywh(60.0 - rx, 110.0, rx * 2.0, 9.0)
+    if let Some(r) = tiny_skia::Rect::from_xywh(60.0 - rx, 108.0, rx * 2.0, 11.2)
         && let Some(p) = PathBuilder::from_oval(r)
     {
+        let at = Point::from_xy(0.0, 0.0);
+        let dark = |a: f32| Color::from_rgba(0.0, 0.0, 0.0, a).unwrap();
+        let stops = vec![
+            GradientStop::new(0.0, dark(0.62)),
+            GradientStop::new(0.62, dark(0.46)),
+            GradientStop::new(1.0, dark(0.0)),
+        ];
+        let flat = Transform::from_translate(60.0, 113.6).pre_scale(1.0, 5.6 / rx);
         let paint = Paint {
-            shader: solid(Color::from_rgba8(0, 0, 0, 60)),
+            shader: RadialGradient::new(at, 0.0, at, rx, stops, SpreadMode::Pad, flat).unwrap(),
             anti_alias: true,
             blend_mode: BlendMode::DestinationOver,
             ..Paint::default()
@@ -338,7 +341,7 @@ fn draw_figure(figure: &mut Figure, pm: &mut Pixmap, pose: &Pose, scale: f32) {
             draw_flame(pm, pose.thruster, ts.pre_concat(under));
         }
     }
-    let antenna = figure.antenna(pose);
+    let antenna = Antenna::now(pose);
     draw_glow(pm, &antenna, stance.lamp(&antenna, pose.turn.sway), ts);
     figure.draw(pm, pose, &stance);
     if let Some(chest) = stance.chest() {
@@ -1001,14 +1004,24 @@ mod tests {
     }
 
     #[test]
-    fn body_is_painted_yellow() {
-        let pm = render_at(Pose::rest(), 1.0);
-        // Torso, clear of the grille, vents and tread: old-box (45, 101) plus the inset.
-        let p = pm.pixel(65, 121).unwrap();
-        assert!(
-            p.red() as i32 > p.blue() as i32 + 60,
-            "torso should be yellow, got {p:?}"
-        );
+    fn he_is_yellow_with_rust_on_him() {
+        let pm = render_at(Pose::rest(), 2.0);
+        // The front of his torso, half of it grille, slots and plate; his head above the screen.
+        let area = |x: std::ops::Range<u32>, y: std::ops::Range<u32>| {
+            let all = y.flat_map(|y| x.clone().map(move |x| (x, y)));
+            let all: Vec<_> = all.map(|(x, y)| pm.pixel(x, y).unwrap()).collect();
+            let part = |f: fn(i32, i32, i32) -> bool| {
+                let is = |p: &&tiny_skia::PremultipliedColorU8| {
+                    f(p.red().into(), p.green().into(), p.blue().into())
+                };
+                all.iter().filter(is).count() as f32 / all.len() as f32
+            };
+            let yellow = part(|r, g, b| r > b + 60 && g > 100);
+            (yellow, part(|r, g, b| r > b + 25 && g < 90))
+        };
+        let (torso, brow) = (area(106..256, 222..246), area(90..230, 100..114));
+        assert!(torso.0 > 0.2 && torso.1 > 0.05, "{torso:?}");
+        assert!(brow.0 > 0.6, "{brow:?}");
     }
 
     #[test]
@@ -1195,7 +1208,12 @@ mod tests {
     #[test]
     #[ignore = "measures"]
     fn bench_draw() {
+        let t = Instant::now();
         let mut r = RobotRenderer::new(2.0);
+        eprintln!(
+            "his paint, once: {:.0} ms",
+            t.elapsed().as_secs_f64() * 1000.0
+        );
         let mut pm = Pixmap::new(320, 280).unwrap();
         let mut time = |what: &str, pose: fn(f32) -> Pose| {
             r.render(&mut pm, &pose(-1.0));

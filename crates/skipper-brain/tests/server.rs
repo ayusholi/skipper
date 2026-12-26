@@ -383,6 +383,7 @@ async fn a_code_opens_the_panel_once_and_only_its_own_page_may_act() {
         "/panel.css",
         "/panel.js",
         "/skipper.png",
+        "/crew.webp",
         "/jost.ttf",
     ] {
         let page = ask(address, &format!("GET /panel{path}"), &cookie, "").await;

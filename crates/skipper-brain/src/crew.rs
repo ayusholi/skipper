@@ -4,7 +4,7 @@ use rusqlite::types::Type;
 use rusqlite::{Connection, Error, Result, params};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use skipper_protocol::{Command, Paint, command};
+use skipper_protocol::{Command, Duty, Paint, command};
 
 use crate::jobs::{Job, Kind};
 
@@ -58,6 +58,16 @@ impl Member {
         }
         self.orders = self.orders.trim().chars().take(MAX_ORDERS).collect();
         Ok(self)
+    }
+
+    /// The badge they wear: the one kind of job they take, or that there are more.
+    pub fn duty(&self) -> Duty {
+        match self.takes[..] {
+            [Kind::Research] => Duty::Research,
+            [Kind::CatchUp] => Duty::CatchUp,
+            [Kind::Fix] => Duty::Fix,
+            _ => Duty::Several,
+        }
     }
 
     /// Why this job is not for them.
@@ -171,6 +181,24 @@ mod tests {
         assert_eq!(all(&db).unwrap().pop(), Some(ada.clone()));
         remove(&db, &ada).unwrap();
         assert_eq!(all(&db).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn the_badge_follows_the_jobs() {
+        use Kind::*;
+        for (takes, duty) in [
+            (vec![Research], Duty::Research),
+            (vec![CatchUp], Duty::CatchUp),
+            (vec![Fix], Duty::Fix),
+            (vec![Research, Fix], Duty::Several),
+            (vec![Research, CatchUp, Fix], Duty::Several),
+        ] {
+            let ada = Member {
+                takes,
+                ..member("Ada")
+            };
+            assert_eq!(ada.duty(), duty);
+        }
     }
 
     #[test]

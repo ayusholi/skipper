@@ -3,8 +3,8 @@
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use skipper_protocol::{
-    Action, AppTime, BodyEvent, BrainCommand, DeviceKind, Envelope, Hand, IconKind, Mood, Outcome,
-    PROTOCOL_VERSION, Paint, Place, ReflexKind, Repo, SoundName, Work,
+    Action, AppTime, BodyEvent, BrainCommand, DeviceKind, Duty, Envelope, Hand, IconKind, Mood,
+    Outcome, PROTOCOL_VERSION, Paint, Place, ReflexKind, Repo, SoundName, Work,
 };
 
 fn body_events() -> Vec<(&'static str, BodyEvent)> {
@@ -284,6 +284,7 @@ fn brain_commands() -> Vec<(&'static str, BrainCommand)> {
                 members: vec![Hand {
                     paint: Paint::Blue,
                     mood: Mood::Thinking,
+                    duty: Duty::CatchUp,
                 }],
             },
         ),
@@ -535,4 +536,10 @@ fn reflex_wire_shape() {
         serde_json::to_value(&reflex).unwrap(),
         json!({"protocol_version": 8, "type": "reflex", "kind": "waved_goodbye"})
     );
+}
+
+#[test]
+fn an_older_hand_gets_the_gear() {
+    let hand: Hand = serde_json::from_str(r#"{"paint":"blue","mood":"idle"}"#).unwrap();
+    assert_eq!(hand.duty, Duty::Several);
 }

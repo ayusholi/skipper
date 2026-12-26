@@ -233,7 +233,8 @@ report. On a subscription the cost is what it would be at API prices.
 ### The crew
 
 Smaller robots in other colours that do the jobs while Skipper keeps you company. To begin with there are Scout
-(research), Ledger (catching up) and Wrench (fixes). On the panel's **Crew** page you add, rename, repaint or let go of
+(research), Ledger (catching up) and Wrench (fixes). Their badge says what they do: a magnifier for research, a list for
+catching up, a spanner for fixes, a gear for more than one of these. On the panel's **Crew** page you add, rename, repaint or let go of
 any of them, and set for each:
 
 - **what they take**, and which repositories they may work on

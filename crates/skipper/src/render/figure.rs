@@ -3,16 +3,16 @@
 
 use tiny_skia::{Color, PathBuilder, Pixmap, Transform};
 
+use super::age::{aged, near};
 use super::animation::{Facing, Pose};
 use super::arm;
-use super::crew;
 use super::face::draw_face;
 use super::paint::*;
 use super::power::CENTRE;
 use super::robot::{Antenna, INSET};
 use super::solid::{
-    self, CLEATS, Canvas, INK_W, Mat, Mesh, P2, Paint, Place, Slab, V3, curve, merged, project,
-    round_box, sub, turned,
+    self, CLEATS, Canvas, Mat, Mesh, P2, Paint, Place, Slab, V3, curve, merged, project, round_box,
+    sub, turned,
 };
 
 /// The middle of him, and the floor under him.
@@ -25,6 +25,13 @@ const PITCH: f32 = 7.0;
 /// How far the head sinks at full crouch, and how tall the torso is left.
 const CROUCH_DROP: f32 = 10.0;
 const CROUCH_TORSO: f32 = 0.85;
+/// Old paint hardly gleams.
+const GLOSS: f32 = 0.22;
+/// Bare iron, browned with age, and the plates bolted on: light above, dark below.
+const IRON: Color = rgb(0x5a, 0x4f, 0x47);
+const PLATE: [Color; 2] = [rgb(0xa3, 0xa0, 0x98), rgb(0x6c, 0x68, 0x62)];
+/// The dark in a gap, and round what is let into him.
+const GAP: Color = rgb(0x20, 0x18, 0x14);
 /// Half the width of his tracks, and half their depth.
 const TRACKS: P2 = (39.0, 24.0);
 /// What sticks out of his head, seen from above: ears, front, back and pack.
@@ -181,7 +188,7 @@ impl Stance {
                 [pick(1, x0, x1), pick(2, y0, y1), pick(4, z0, z1)]
             })
         };
-        let ink = INK_W + 0.75;
+        let spare = 0.75;
         let skull = corners([18.0, 28.0, -21.0], [102.0, 88.0, 25.0]);
         let pack = corners([36.0, 37.0, -34.0], [84.0, 79.0, -21.0]);
         let ears = corners([9.5, 47.0, -10.0], [110.5, 67.0, 10.0]);
@@ -189,9 +196,9 @@ impl Stance {
         let tracks = corners([21.0, 100.0, -24.0], [99.0, 114.0, 24.0]);
         let antenna = Antenna::now(pose);
         let mut all = vec![
-            round(&self.head, &[skull, pack, ears].concat(), ink),
-            round(&self.torso, &torso, ink),
-            round(&self.tracks, &tracks, ink),
+            round(&self.head, &[skull, pack, ears].concat(), spare),
+            round(&self.torso, &torso, spare),
+            round(&self.tracks, &tracks, spare),
             round(&self.head, &stalk(&antenna, pose.turn.sway), 7.0),
         ];
         if pose.carry.is_some() {
@@ -201,7 +208,7 @@ impl Stance {
                 [x - side, y - side, z - side],
                 [x + side, y + side, z + side],
             );
-            all.push(round(&self.torso, &cube, ink));
+            all.push(round(&self.torso, &cube, spare));
         }
         for a in pose.arms.iter().flatten().filter(|a| a.out > 0.02) {
             all.push(round(&self.torso, &arm::reaching(a), 8.0));
@@ -269,12 +276,12 @@ struct Stage {
     /// The torso and tracks; with the head on it; with the face, arms and cube too.
     layers: [Canvas; 3],
     body: Option<([Place; 2], [f32; 2])>,
-    head: Option<(Place, [V3; 3], Mat)>,
+    /// The last: whether it's shaded already.
+    head: Option<(Place, [V3; 3], Mat, bool)>,
 }
 
 pub struct Figure {
     scale: f32,
-    coat: Option<skipper_protocol::Paint>,
     fine: f32,
     head: Vec<Mesh>,
     glass: Mesh,
@@ -291,32 +298,36 @@ pub struct Figure {
 }
 
 impl Figure {
-    /// `coat`: another paint than his own.
-    pub fn new(scale: f32, coat: Option<skipper_protocol::Paint>) -> Figure {
+    pub fn new(scale: f32) -> Figure {
         // Finer than this can't be seen, and takes room.
         let fine = (scale * 2.0).clamp(2.0, 8.0);
-        let side = |area, draw: fn(&mut Pixmap, Transform)| {
-            let mut pm = painted(area, fine, draw);
-            if let Some(coat) = coat {
-                crew::repaint(&mut pm, coat);
-            }
-            Paint::new(&pm, (area[0], area[1]), fine)
-        };
+        type Draw = fn(&mut Pixmap, Transform);
         // In the order of the numbers above. The face comes last, and changes.
-        let paints = vec![
-            side(HEAD_AREA, paint_head),
-            side(HEAD_AREA, paint_head_side),
-            side(HEAD_AREA, paint_head_back),
-            side(TORSO_AREA, paint_torso),
-            side(TORSO_AREA, paint_torso_side),
-            side(CUBE_AREA, paint_scrap),
-            side(CUBE_AREA, paint_main),
-            side(FACE_AREA, |_, _| ()),
+        let sides: [([f32; 4], Draw); 8] = [
+            (HEAD_AREA, paint_head),
+            (HEAD_AREA, paint_head_side),
+            (HEAD_AREA, paint_head_back),
+            (TORSO_AREA, paint_torso),
+            (TORSO_AREA, paint_torso_side),
+            (CUBE_AREA, paint_scrap),
+            (CUBE_AREA, paint_main),
+            (FACE_AREA, |_, _| ()),
         ];
+        // The weathering takes a while; all of them together take as long as the slowest.
+        let paints = std::thread::scope(|s| {
+            let side = |(area, draw): ([f32; 4], Draw)| {
+                s.spawn(move || {
+                    let pm = painted(area, fine, draw);
+                    Paint::new(&pm, (area[0], area[1]), fine)
+                })
+            };
+            let all = sides.map(side);
+            let done = all.into_iter().map(|side| side.join());
+            done.map(|p| p.expect("painting never fails")).collect()
+        });
         let (head, glass) = head();
         Figure {
             scale,
-            coat,
             fine,
             head,
             glass,
@@ -331,20 +342,10 @@ impl Figure {
         }
     }
 
-    /// His antenna as it is now, its lamp in the same paint as he is.
-    pub fn antenna(&self, pose: &Pose) -> Antenna {
-        let mut antenna = Antenna::now(pose);
-        if let Some(coat) = self.coat {
-            let c = crew::repainted(antenna.bulb.to_color_u8(), coat);
-            antenna.bulb = Color::from_rgba8(c.red(), c.green(), c.blue(), c.alpha());
-        }
-        antenna
-    }
-
     /// Draws him over `pm`. The bob, the shadow and the flat extras are not his to draw.
     pub fn draw(&mut self, pm: &mut Pixmap, pose: &Pose, stance: &Stance) {
         let (scale, fine) = (self.scale, self.fine);
-        let antenna = self.antenna(pose);
+        let antenna = Antenna::now(pose);
         // Only what the face is drawn from, so a turn doesn't paint it again.
         let shown = Pose {
             eye_open: pose.eye_open,
@@ -362,13 +363,18 @@ impl Figure {
                 let glass = vgrad(40.0, 80.0, SCREEN_TOP, SCREEN_BOTTOM);
                 fill(pm, &screen, glass, ts);
                 draw_face(pm, &shown, ts);
+                glare(pm, ts);
             });
             self.paints[FACE] = Paint::new(&face, (FACE_AREA[0], FACE_AREA[1]), fine);
             self.face = Some(shown);
         }
 
         let stage = self.stage.get_or_insert_with(|| Stage {
-            layers: [(); 3].map(|()| Canvas::new(pm.width(), pm.height())),
+            layers: [(); 3].map(|()| {
+                let mut c = Canvas::new(pm.width(), pm.height());
+                c.gloss = GLOSS;
+                c
+            }),
             body: None,
             head: None,
         });
@@ -401,24 +407,28 @@ impl Figure {
 
         let [foot, bend, tip] = stalk(&antenna, pose.turn.sway);
         let lamp = flat(antenna.bulb);
-        let head_is = (stance.head, [foot, bend, tip], lamp);
+        // With nothing in front of him, his face can change without shading him again.
+        let clear = pose.carry.is_none() && pose.arms.iter().flatten().all(|a| a.out <= 0.02);
+        let head_is = (stance.head, [foot, bend, tip], lamp, clear);
         if stage.head != Some(head_is) {
             head.copy(body);
             for m in &self.head {
                 put(head, m, m.mat, &stance.head, 0.0);
             }
             let at = |p| stance.head.at(p);
-            let wire = flat(rgb(0x4d, 0x57, 0x61));
+            let wire = flat(rgb(0x6a, 0x4a, 0x36));
             for (a, b) in [(foot, bend), (bend, tip)] {
                 let stalk = Place::between(at(a), at(b), 0.9);
                 put(head, &self.tube, wire, &stalk, 0.0);
             }
             put(head, &self.ball, lamp, &Place::ball(at(tip), 4.4), 0.0);
+            if clear {
+                head.shade(scale);
+            }
             stage.head = Some(head_is);
         }
 
         top.copy(head);
-        put(top, &self.glass, self.glass.mat, &stance.head, 0.0);
         if let Some(main) = pose.carry {
             let side = if main { MAIN } else { SCRAP };
             for m in &self.cube {
@@ -435,21 +445,26 @@ impl Figure {
                     put(top, &self.tube, flat(c), &place, 0.0);
                 }
             };
-            limb(port, elbow, 1.9, STEEL_DARK);
-            limb(elbow, hand, 1.7, STEEL_DARK);
+            limb(port, elbow, 1.9, PLATE[1]);
+            limb(elbow, hand, 1.7, PLATE[1]);
             for tip in arm::fingers(a) {
-                limb(hand, tip, 1.0, STEEL_LIGHT);
+                limb(hand, tip, 1.0, PLATE[0]);
             }
-            for (p, r, c) in [(elbow, 2.7, AMBER), (hand, 2.3, STEEL_LIGHT)] {
+            for (p, r, c) in [(elbow, 2.7, RUST), (hand, 2.3, PLATE[0])] {
                 put(top, &self.ball, flat(c), &Place::ball(at(p), r), 0.0);
             }
         }
+        if !clear {
+            top.shade(scale);
+        }
+        // After the shading: his face is a light, and has to be read from across the room.
+        put(top, &self.glass, self.glass.mat, &stance.head, 0.0);
         top.onto(pm);
     }
 }
 
 /// A round plate `r` wide and `h` thick, its middle at the origin, facing forward.
-fn plate(r: f32, h: f32, bevel: f32, mat: Mat) -> Vec<Mesh> {
+pub(super) fn plate(r: f32, h: f32, bevel: f32, mat: Mat) -> Vec<Mesh> {
     let k = match r {
         5.0.. => 5,
         2.0.. => 3,
@@ -460,11 +475,11 @@ fn plate(r: f32, h: f32, bevel: f32, mat: Mat) -> Vec<Mesh> {
 }
 
 /// What faced forward now faces right, or up.
-fn sideways(m: Vec<Mesh>, at: V3) -> Vec<Mesh> {
+pub(super) fn sideways(m: Vec<Mesh>, at: V3) -> Vec<Mesh> {
     solid::moved(m, |[x, y, z]| [z, y, -x], at)
 }
 
-fn upward(m: Vec<Mesh>, at: V3) -> Vec<Mesh> {
+pub(super) fn upward(m: Vec<Mesh>, at: V3) -> Vec<Mesh> {
     solid::moved(m, |[x, y, z]| [x, z, -y], at)
 }
 
@@ -477,9 +492,7 @@ fn by_depth(sides: &mut Mesh) {
 
 /// A dark ring round where something is set into him.
 fn seat(r: f32, h: f32, at: V3) -> Vec<Mesh> {
-    let mut ring = sideways(plate(r, h, 0.3, flat(OUTLINE)), at);
-    ring.iter_mut().for_each(|m| m.ink = false);
-    ring
+    sideways(plate(r, h, 0.3, flat(GAP)), at)
 }
 
 /// The head without its glass, and the glass.
@@ -543,7 +556,7 @@ fn head() -> (Vec<Mesh>, Mesh) {
     by_depth(&mut pack[1]);
     box_.extend(pack);
 
-    let (steel, dark) = (flat(STEEL_SHADOW), flat(STEEL_DARK));
+    let (steel, dark) = (flat(IRON), flat(rgb(0x8a, 0x56, 0x34)));
     for (ear, inner) in [(15.0, 18.6), (105.0, 101.4)] {
         box_.extend(seat(11.3, 7.0, [inner, 57.0, 0.0]));
         box_.extend(sideways(plate(10.0, 8.0, 2.4, steel), [ear, 57.0, 0.0]));
@@ -564,7 +577,7 @@ fn torso() -> Vec<Mesh> {
     }
     .build();
     by_depth(&mut all[1]);
-    let steel = flat(STEEL_SHADOW);
+    let steel = flat(IRON);
     // The neck, and a port for each arm.
     all.extend(upward(plate(11.0, 9.0, 1.5, steel), [60.0, 87.0, 0.0]));
     for (port, inner) in [(28.0, 30.2), (92.0, 89.8)] {
@@ -577,9 +590,11 @@ fn torso() -> Vec<Mesh> {
 /// The track `x` from the middle, with its three rusty wheels.
 fn track(x: f32) -> Vec<Mesh> {
     let o = round_box(-24.0, -7.0, 48.0, 14.0, 7.0, 5);
-    let rubber = flat(rgb(0x29, 0x30, 0x3b));
+    let rubber = flat(rgb(0x3d, 0x36, 0x30));
+    // Dusty: these tracks have been places.
+    let cleats = [rgb(0x74, 0x66, 0x54), rgb(0x3a, 0x31, 0x29)].map(colour);
     let mut all = Slab {
-        mats: [rubber, Mat::Track, rubber],
+        mats: [rubber, Mat::Track(cleats), rubber],
         ..Slab::new(&o, (0.0, 0.0), (8.0, -8.0), 1.6, rubber)
     }
     .build();
@@ -618,87 +633,140 @@ fn cube() -> Vec<Mesh> {
     merged(all)
 }
 
+/// A window's reflection on old glass, and dust in the corners.
+fn glare(pm: &mut Pixmap, ts: Transform) {
+    let bar = |x: f32, w: f32| {
+        poly(
+            &[
+                (x, 34.0),
+                (x + w, 34.0),
+                (x + w - 20.0, 86.0),
+                (x - 20.0, 86.0),
+            ],
+            true,
+        )
+    };
+    fill(
+        pm,
+        &bar(46.0, 15.0),
+        vgrad(
+            38.0,
+            74.0,
+            with_alpha(Color::WHITE, 0.10),
+            with_alpha(Color::WHITE, 0.0),
+        ),
+        ts,
+    );
+    fill(
+        pm,
+        &bar(65.0, 4.0),
+        vgrad(
+            38.0,
+            74.0,
+            with_alpha(Color::WHITE, 0.07),
+            with_alpha(Color::WHITE, 0.0),
+        ),
+        ts,
+    );
+    fill(
+        pm,
+        &rrect(20.0, 70.0, 80.0, 14.0, 1.0),
+        vgrad(
+            70.0,
+            82.0,
+            with_alpha(rgb(0x9a, 0x7e, 0x58), 0.0),
+            with_alpha(rgb(0x9a, 0x7e, 0x58), 0.22),
+        ),
+        ts,
+    );
+}
+
+/// A line cut into the surface: dark, with a lit lower lip.
+pub(super) fn groove(pm: &mut Pixmap, path: &tiny_skia::Path, wide: f32, ts: Transform) {
+    stroke(
+        pm,
+        path,
+        with_alpha(Color::WHITE, 0.22),
+        wide * 0.7,
+        ts.pre_translate(wide * 0.35, wide * 0.6),
+    );
+    stroke(pm, path, with_alpha(GAP, 0.85), wide, ts);
+}
+
 fn paint_head(pm: &mut Pixmap, ts: Transform) {
     let head = rrect(0.0, 10.0, 120.0, 100.0, 1.0);
     fill(pm, &head, vgrad(28.0, 88.0, PAINT, PAINT_SHADE), ts);
-    // Top sheen.
-    stroke(
-        pm,
-        &line(34.0, 32.8, 62.0, 32.8),
-        with_alpha(Color::WHITE, 0.3),
-        2.0,
-        ts,
-    );
+    aged(pm, ts, 7, |x, y| {
+        let sides = near((x - 18.0).min(102.0 - x), 5.0);
+        let under = near(88.0 - y, 6.5);
+        // Water sits on the lower rim of the screen, and in the corners of it.
+        let rim = if (24.0..96.0).contains(&x) {
+            near((y - 81.0).abs(), 3.0) * 0.5
+        } else {
+            0.0
+        };
+        let top = near(y - 28.0, 3.0) * 0.45;
+        let dent = near((x - 23.0).hypot(y - 35.0) - 2.0, 5.0) * 0.8;
+        let scuff = near((x - 95.0).hypot(y - 36.0) - 3.0, 5.0) * 0.8;
+        (sides * 0.5 + under * 0.95 + rim + top + dent + scuff).min(1.15)
+    });
     // A long scratch through the paint to the steel, and a few chips.
     stroke(
         pm,
         &line(44.0, 36.0, 56.0, 31.2),
-        with_alpha(BARE, 0.9),
-        0.9,
+        with_alpha(RUST_DARK, 0.7),
+        1.5,
         ts,
     );
-    for (x, y, r) in [(70.0, 35.0, 1.1), (37.0, 85.0, 1.0), (82.0, 85.0, 1.3)] {
-        dot(pm, x, y, r, BARE, ts);
-    }
-    // Battle scuffs, top right.
+    stroke(pm, &line(44.0, 35.6, 56.0, 30.8), BARE, 0.8, ts);
     stroke(
         pm,
-        &line(87.0, 34.0, 93.0, 39.0),
-        with_alpha(RUST_DARK, 0.55),
-        1.2,
-        ts,
-    );
-    stroke(
-        pm,
-        &line(91.0, 33.0, 96.0, 37.5),
-        with_alpha(RUST_DARK, 0.4),
+        &line(66.0, 34.4, 73.0, 36.2),
+        with_alpha(RUST_DARK, 0.6),
         1.0,
         ts,
     );
-    // Rust creeping up from the bottom edge, and running down from the scuffs.
-    for (x, y, r, a) in [
-        (22.5, 80.0, 3.4, 0.55),
-        (28.0, 85.0, 2.8, 0.6),
-        (41.0, 86.2, 2.2, 0.5),
-        (98.5, 70.0, 2.6, 0.5),
-        (93.0, 79.0, 3.0, 0.55),
+    // Rivets, weeping.
+    for (x, y, long) in [
+        (24.0, 83.0, 4.0),
+        (96.0, 83.0, 4.0),
+        (34.0, 33.4, 5.0),
+        (86.0, 33.4, 5.0),
     ] {
-        dot(pm, x, y, r, with_alpha(RUST, a), ts);
-        dot(pm, x, y + 0.5, r * 0.5, with_alpha(RUST_DARK, a), ts);
+        weep(pm, x, y, long, ts);
     }
-    stroke(
+}
+
+/// A rivet and the rust that runs from it.
+fn weep(pm: &mut Pixmap, x: f32, y: f32, long: f32, ts: Transform) {
+    for (wide, a) in [(2.4, 0.45), (1.2, 0.9)] {
+        stroke(
+            pm,
+            &line(x, y + 0.6, x + 0.3, y + long * (1.3 - a * 0.4)),
+            with_alpha(RUST, a),
+            wide,
+            ts,
+        );
+    }
+    dot(
         pm,
-        &line(90.5, 39.5, 91.3, 47.0),
-        with_alpha(RUST, 0.7),
-        1.2,
+        x + 0.3,
+        y + 0.5,
+        1.9,
+        with_alpha(rgb(0x18, 0x0e, 0x08), 0.55),
         ts,
     );
-    // Rivets, one with a rust streak below it.
-    stroke(
+    dot(pm, x, y, 1.5, rgb(0x6b, 0x5a, 0x4c), ts);
+    dot(
         pm,
-        &line(96.4, 84.0, 96.4, 87.0),
-        with_alpha(RUST, 0.8),
-        1.1,
-        ts,
-    );
-    for x in [24.0, 96.0] {
-        dot(pm, x, 83.0, 1.6, STEEL_SHADOW, ts);
-    }
-    // Paint rubbed through to bare steel along the top-right corner, and the dent's rim.
-    let mut pb = PathBuilder::new();
-    pb.move_to(88.0, 29.7);
-    pb.cubic_to(94.0, 29.7, 100.3, 34.0, 100.3, 40.0);
-    if let Some(p) = pb.finish() {
-        stroke(pm, &p, BARE, 1.8, ts);
-    }
-    stroke(
-        pm,
-        &line(21.6, 35.6, 26.0, 37.7),
-        with_alpha(RUST_DARK, 0.8),
-        1.0,
+        x - 0.4,
+        y - 0.45,
+        0.7,
+        with_alpha(rgb(0xd8, 0xc8, 0xb4), 0.8),
         ts,
     );
 }
+
 fn paint_torso(pm: &mut Pixmap, ts: Transform) {
     // Torso: a sturdy little box, nearly as wide as the face screen, in old yellow paint.
     fill(
@@ -707,24 +775,16 @@ fn paint_torso(pm: &mut Pixmap, ts: Transform) {
         vgrad(88.0, 112.0, PAINT, PAINT_SHADE),
         ts,
     );
-    // Grime where the rain runs off the shoulders.
-    stroke(
-        pm,
-        &line(36.0, 90.6, 84.0, 90.6),
-        with_alpha(Color::WHITE, 0.22),
-        1.4,
-        ts,
-    );
+    aged(pm, ts, 19, |x, y| {
+        (near((x - 29.0).min(91.0 - x), 5.0) * 0.6
+            + near(107.0 - y, 5.0) * 0.8
+            + near(y - 88.0, 3.0) * 0.5)
+            .min(1.1)
+    });
     // Vent slots.
     for i in 0..3 {
         let y = 94.5 + i as f32 * 3.6;
-        stroke(
-            pm,
-            &line(38.0, y, 52.0, y),
-            with_alpha(RUST_DARK, 0.75),
-            1.8,
-            ts,
-        );
+        groove(pm, &line(38.0, y, 52.0, y), 1.7, ts);
     }
     // Scratches through the paint.
     for (a, b) in [((40.0, 102.0), (47.0, 99.5)), ((67.0, 91.5), (72.5, 92.0))] {
@@ -738,42 +798,29 @@ fn paint_torso(pm: &mut Pixmap, ts: Transform) {
     }
     // Mismatched grey plate, bolted over a patched hole, lower right.
     let plate = rrect(68.0, 93.5, 20.0, 10.5, 1.8);
-    fill(pm, &plate, vgrad(93.5, 104.0, STEEL_LIGHT, STEEL_DARK), ts);
-    stroke(pm, &plate, OUTLINE, 1.3, ts);
+    fill(pm, &plate, vgrad(93.5, 104.0, PLATE[0], PLATE[1]), ts);
+    dot(pm, 72.0, 102.6, 2.2, with_alpha(RUST, 0.6), ts);
+    dot(pm, 84.8, 95.4, 1.8, with_alpha(RUST, 0.55), ts);
+    stroke(pm, &plate, with_alpha(GAP, 0.75), 0.8, ts);
+    stroke(
+        pm,
+        &line(69.6, 94.4, 86.4, 94.4),
+        with_alpha(Color::WHITE, 0.35),
+        0.5,
+        ts,
+    );
     for (x, y) in [(70.6, 96.0), (85.4, 96.0), (70.6, 101.6), (85.4, 101.6)] {
         dot(pm, x, y, 1.1, STEEL_SHADOW, ts);
     }
-    // Paint rubbed through to bare steel on the top corners.
-    for mirror in [false, true] {
-        let x = |v: f32| if mirror { 120.0 - v } else { v };
-        let mut pb = PathBuilder::new();
-        pb.move_to(x(30.9), 97.0);
-        pb.cubic_to(x(30.9), 92.0, x(34.0), 89.8, x(40.0), 89.8);
-        if let Some(p) = pb.finish() {
-            stroke(pm, &p, BARE, 2.0, ts);
-        }
-    }
-    // Rivets, each weeping a little rust.
-    for (x, y, len) in [(34.0, 92.8, 5.5), (86.5, 92.0, 4.0), (34.0, 100.5, 3.0)] {
+    weep(pm, 34.0, 92.8, 7.0, ts);
+    weep(pm, 34.0, 101.5, 4.0, ts);
+    // Rust round the patch, where the bolts let the water in.
+    for (x, y) in [(70.6, 104.8), (85.4, 104.8)] {
         stroke(
             pm,
-            &line(x + 0.4, y + 1.0, x + 0.4, y + len),
-            with_alpha(RUST, 0.9),
-            1.2,
-            ts,
-        );
-        dot(pm, x, y, 1.5, STEEL_SHADOW, ts);
-        dot(pm, x - 0.3, y - 0.3, 0.6, BARE, ts);
-    }
-    // Rust blooming along the bottom of the paint.
-    for (x, y, r) in [(33.0, 101.0, 3.0), (51.0, 104.5, 2.2), (90.0, 100.0, 2.8)] {
-        dot(pm, x, y, r, with_alpha(RUST, 0.6), ts);
-        dot(
-            pm,
-            x + 0.4,
-            y + 0.6,
-            r * 0.5,
-            with_alpha(RUST_DARK, 0.6),
+            &line(x, y, x + 0.2, y + 4.5),
+            with_alpha(RUST, 0.8),
+            1.6,
             ts,
         );
     }
@@ -781,39 +828,18 @@ fn paint_torso(pm: &mut Pixmap, ts: Transform) {
     // Status LED.
     dot(pm, 78.0, 98.5, 2.4, AMBER, ts);
     if let Some(p) = PathBuilder::from_circle(78.0, 98.5, 2.4) {
-        stroke(pm, &p, with_alpha(OUTLINE, 0.6), 1.0, ts);
+        stroke(pm, &p, with_alpha(OUTLINE, 0.7), 0.6, ts);
+        dot(pm, 77.3, 97.7, 0.8, with_alpha(Color::WHITE, 0.7), ts);
     }
 }
 
 fn slots(pm: &mut Pixmap, x: f32, y: f32, w: f32, n: usize, ts: Transform) {
     for i in 0..n {
         let y = y + i as f32 * 4.4;
-        stroke(
-            pm,
-            &line(x, y, x + w, y),
-            with_alpha(RUST_DARK, 0.75),
-            2.0,
-            ts,
-        );
+        groove(pm, &line(x, y, x + w, y), 1.9, ts);
     }
 }
-fn weather(pm: &mut Pixmap, rust: &[(f32, f32, f32)], rivets: &[(f32, f32)], ts: Transform) {
-    for &(x, y, r) in rust {
-        dot(pm, x, y, r, with_alpha(RUST, 0.55), ts);
-        dot(pm, x, y + 0.5, r * 0.5, with_alpha(RUST_DARK, 0.55), ts);
-    }
-    for &(x, y) in rivets {
-        stroke(
-            pm,
-            &line(x + 0.4, y + 1.0, x + 0.4, y + 4.0),
-            with_alpha(RUST, 0.8),
-            1.1,
-            ts,
-        );
-        dot(pm, x, y, 1.6, STEEL_SHADOW, ts);
-    }
-}
-/// Across: depth, 60 is the middle. The same for both sides.
+
 fn paint_head_side(pm: &mut Pixmap, ts: Transform) {
     fill(
         pm,
@@ -821,6 +847,14 @@ fn paint_head_side(pm: &mut Pixmap, ts: Transform) {
         vgrad(28.0, 88.0, PAINT, PAINT_SHADE),
         ts,
     );
+    aged(pm, ts, 31, |x, y| {
+        let seam = near((x - 48.0).abs(), 2.5) * 0.6;
+        (near((x - 35.0).min(81.0 - x), 5.0) * 0.6
+            + near(88.0 - y, 8.0) * 0.95
+            + near(y - 28.0, 3.0) * 0.5
+            + seam)
+            .min(1.15)
+    });
     stroke(
         pm,
         &line(48.0, 10.0, 48.0, 100.0),
@@ -836,12 +870,9 @@ fn paint_head_side(pm: &mut Pixmap, ts: Transform) {
         0.9,
         ts,
     );
-    weather(
-        pm,
-        &[(42.0, 82.0, 3.2), (76.0, 84.0, 3.0), (72.0, 46.0, 2.0)],
-        &[(43.0, 36.0), (43.0, 78.0), (77.0, 34.0)],
-        ts,
-    );
+    for (x, y) in [(43.0, 36.0), (43.0, 78.0), (77.0, 34.0)] {
+        weep(pm, x, y, 6.0, ts);
+    }
 }
 fn paint_head_back(pm: &mut Pixmap, ts: Transform) {
     fill(
@@ -850,20 +881,31 @@ fn paint_head_back(pm: &mut Pixmap, ts: Transform) {
         vgrad(28.0, 88.0, PAINT, PAINT_SHADE),
         ts,
     );
+    aged(pm, ts, 43, |x, y| {
+        (near((x - 20.0).min(100.0 - x), 6.0) * 0.6
+            + near(88.0 - y, 9.0) * 0.95
+            + near((y - 65.0).abs(), 3.0) * 0.3)
+            .min(1.15)
+    });
     slots(pm, 44.0, 46.0, 32.0, 4, ts);
     let plate = rrect(48.0, 66.0, 24.0, 9.0, 1.8);
-    fill(pm, &plate, vgrad(66.0, 75.0, STEEL_LIGHT, STEEL_DARK), ts);
-    stroke(pm, &plate, OUTLINE, 1.2, ts);
+    fill(pm, &plate, vgrad(66.0, 75.0, PLATE[0], PLATE[1]), ts);
+    stroke(pm, &plate, with_alpha(GAP, 0.75), 0.8, ts);
+    stroke(
+        pm,
+        &line(49.6, 66.9, 70.4, 66.9),
+        with_alpha(Color::WHITE, 0.35),
+        0.5,
+        ts,
+    );
     for x in [54.0, 60.0, 66.0] {
         dot(pm, x, 70.5, 1.7, STEEL_SHADOW, ts);
     }
-    weather(
-        pm,
-        &[(28.0, 82.0, 3.4), (90.0, 80.0, 3.0), (78.0, 85.0, 2.2)],
-        &[(28.0, 36.0), (92.0, 36.0), (28.0, 78.0), (92.0, 78.0)],
-        ts,
-    );
+    for (x, y) in [(28.0, 36.0), (92.0, 36.0), (28.0, 78.0), (92.0, 78.0)] {
+        weep(pm, x, y, 6.0, ts);
+    }
 }
+
 fn paint_torso_side(pm: &mut Pixmap, ts: Transform) {
     fill(
         pm,
@@ -871,18 +913,18 @@ fn paint_torso_side(pm: &mut Pixmap, ts: Transform) {
         vgrad(88.0, 112.0, PAINT, PAINT_SHADE),
         ts,
     );
-    weather(
-        pm,
-        &[(48.0, 101.0, 2.6), (72.0, 99.0, 2.4)],
-        &[(46.0, 93.0), (74.0, 93.0)],
-        ts,
-    );
+    aged(pm, ts, 57, |x, y| {
+        (near((x - 41.0).min(79.0 - x), 5.0) * 0.6 + near(107.0 - y, 5.0) * 0.8).min(1.1)
+    });
+    for (x, y) in [(46.0, 93.0), (74.0, 93.0)] {
+        weep(pm, x, y, 6.0, ts);
+    }
     slots(pm, 66.0, 94.5, 8.0, 2, ts);
 }
 /// The round speaker grille: four slots and a dent across it.
 fn paint_grille(pm: &mut Pixmap, ts: Transform) {
     let (cx, cy, r) = GRILLE;
-    dot(pm, cx, cy, r, STEEL_SHADOW, ts);
+    dot(pm, cx, cy, r, rgb(0x4e, 0x4a, 0x46), ts);
     for i in 0..4 {
         let dy = -3.6 + i as f32 * 2.4;
         let half = (r * r - (dy * dy + 1.0)).max(0.0).sqrt() - 0.8;
@@ -895,7 +937,7 @@ fn paint_grille(pm: &mut Pixmap, ts: Transform) {
         );
     }
     if let Some(p) = PathBuilder::from_circle(cx, cy, r) {
-        stroke(pm, &p, OUTLINE, 1.4, ts);
+        stroke(pm, &p, with_alpha(GAP, 0.9), 0.9, ts);
     }
     // The dent: a bright edge and a dark one, slanting across the slots.
     stroke(

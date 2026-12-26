@@ -1,5 +1,5 @@
-//! A small painter for shapes with depth: triangles, one lamp, and an ink line round
-//! everything. On the processor, no graphics card. Knows nothing of Skipper himself.
+//! A small painter for shapes with depth: triangles, one lamp, and the shadows it throws.
+//! On the processor, no graphics card. Knows nothing of Skipper himself.
 //!
 //! Points are x to the right, y down and z toward the viewer, in logical px.
 
@@ -15,13 +15,18 @@ const EYE: f32 = 420.0;
 const MIDDLE: P2 = (60.0, 60.0);
 /// Samples across one pixel, each way.
 const FINE: usize = 2;
-/// How far the ink line stands out, logical px.
-pub const INK_W: f32 = 1.25;
-const INK: [u8; 3] = [27, 36, 48];
 /// Cleats round one track, how much of each is raised, and the one that isn't there.
 pub const CLEATS: usize = 19;
 const RAISED: f32 = 0.36;
 const MISSING_CLEAT: usize = 5;
+
+/// How far a shadow falls, logical px across the picture.
+const REACH: f32 = 20.0;
+
+/// Which way the lamp is: up, to the left and in front.
+fn lamp() -> V3 {
+    norm([-0.45, -0.75, 0.65])
+}
 
 pub fn norm(v: V3) -> V3 {
     let l = dot(v, v).sqrt().max(1e-6);
@@ -133,23 +138,22 @@ pub enum Mat {
     /// The same, lit from behind: no shade, only a gleam.
     Glass(usize),
     Flat([f32; 3]),
-    Track,
+    /// Cleats, and what is between them.
+    Track([[f32; 3]; 2]),
 }
 
 pub struct Mesh {
     pub verts: Vec<Vert>,
     tris: Vec<[u32; 3]>,
     pub mat: Mat,
-    pub ink: bool,
 }
 
 impl Mesh {
-    fn new(mat: Mat, ink: bool) -> Mesh {
+    fn new(mat: Mat) -> Mesh {
         Mesh {
             verts: vec![],
             tris: vec![],
             mat,
-            ink,
         }
     }
 
@@ -179,7 +183,7 @@ impl Mesh {
 pub fn merged(meshes: Vec<Mesh>) -> Vec<Mesh> {
     let mut out: Vec<Mesh> = vec![];
     for m in meshes {
-        match out.iter_mut().find(|o| o.mat == m.mat && o.ink == m.ink) {
+        match out.iter_mut().find(|o| o.mat == m.mat) {
             Some(o) => {
                 let from = o.verts.len() as u32;
                 o.verts.extend(m.verts);
@@ -354,7 +358,7 @@ impl<'a> Slab<'a> {
                 });
             }
         };
-        let [mut front, mut sides, mut back] = self.mats.map(|m| Mesh::new(m, true));
+        let [mut front, mut sides, mut back] = self.mats.map(Mesh::new);
         let mut glazing = vec![];
         if let Some((window, deep, glass)) = self.window {
             let (wall, pane) = self.glaze(&o, window, deep, glass, &mut front);
@@ -416,7 +420,7 @@ impl<'a> Slab<'a> {
             n: [0.0, 0.0, 1.0],
             uv: p,
         }));
-        let mut wall = Mesh::new(Mat::Flat([43.0, 58.0, 72.0]), false);
+        let mut wall = Mesh::new(Mat::Flat([43.0, 58.0, 72.0]));
         for (z, k) in [(self.front, 1.0), (self.front - deep, 0.965)] {
             wall.verts.extend(rim.iter().map(|p| {
                 let (x, y) = (p.0 - c.0, p.1 - c.1);
@@ -430,7 +434,7 @@ impl<'a> Slab<'a> {
         }
         wall.join_rows(n);
         // The glass bulges like an old tube.
-        let mut pane = Mesh::new(glass, false);
+        let mut pane = Mesh::new(glass);
         for r in (0..=8).rev() {
             let k = r as f32 / 8.0;
             for i in 0..=n {
@@ -461,7 +465,7 @@ pub fn moved(mut meshes: Vec<Mesh>, f: impl Fn(V3) -> V3, by: V3) -> Vec<Mesh> {
 /// A ball one thick, round the origin.
 pub fn ball() -> Mesh {
     let (rows, round) = (8, 14);
-    let mut m = Mesh::new(Mat::Track, true);
+    let mut m = Mesh::new(Mat::Flat([0.0; 3]));
     for i in 0..=rows {
         let t = i as f32 / rows as f32 * PI;
         for j in 0..=round {
@@ -481,7 +485,7 @@ pub fn ball() -> Mesh {
 /// A tube one thick, from 0 to 1 along y, for [`Place::between`].
 pub fn tube() -> Mesh {
     let round = 10;
-    let mut m = Mesh::new(Mat::Track, true);
+    let mut m = Mesh::new(Mat::Flat([0.0; 3]));
     for y in [0.0, 1.0] {
         for j in 0..=round {
             let (s, c) = (j as f32 / round as f32 * TAU).sin_cos();
@@ -538,6 +542,8 @@ pub struct Canvas {
     colour: Vec<[u8; 4]>,
     /// The part drawn on: left, top, right, bottom.
     used: [usize; 4],
+    /// How much surfaces gleam, 1 being fresh paint.
+    pub gloss: f32,
 }
 
 const UNUSED: [usize; 4] = [usize::MAX, usize::MAX, 0, 0];
@@ -551,6 +557,7 @@ impl Canvas {
             near: vec![f32::MIN; size.0 * size.1],
             colour: vec![[0; 4]; size.0 * size.1],
             used: UNUSED,
+            gloss: 1.0,
         }
     }
 
@@ -591,7 +598,7 @@ impl Canvas {
         inset: P2,
     ) {
         let px = scale * FINE as f32;
-        let light = norm([-0.45, -0.75, 0.65]);
+        let light = lamp();
         let half = norm([light[0], light[1], light[2] + 1.0]);
         let show = |p: V3| {
             let [x, y, z] = project(p);
@@ -610,30 +617,23 @@ impl Canvas {
             .zip(&ends)
             .map(|(v, (_, n))| {
                 let d = dot(*n, light);
-                let tone = 0.70 + if d > 0.0 { 0.5 * d } else { 0.28 * d };
+                // The lamp, the sky above, and a little off the floor.
+                let sky = 0.5 - 0.5 * n[1];
+                let tone = 0.40 + 0.30 * sky + 0.66 * d.max(0.0);
                 let s = dot(*n, half).max(0.0);
+                let edge = (1.0 - n[2].abs()).powi(3) * (0.25 + 0.75 * sky);
+                let sheen = 34.0 * s.powi(9) + 74.0 * s.powi(48) + 26.0 * edge;
                 let (tone, gleam) = match mat {
-                    Mat::Painted(_) => (tone, 56.0 * s.powi(24)),
-                    Mat::Glass(_) => (1.0, 76.0 * s.powi(60)),
-                    Mat::Flat(_) => (tone, 46.0 * s.powi(20)),
-                    Mat::Track => (tone, 0.0),
+                    Mat::Painted(_) => (tone, sheen * self.gloss),
+                    // Even old glass shines.
+                    Mat::Glass(_) => (1.0, 60.0 * s.powi(40) * self.gloss.max(0.45)),
+                    Mat::Flat(_) => (tone, sheen * 0.9 * self.gloss),
+                    Mat::Track(_) => (tone, 10.0 * edge * self.gloss),
                 };
                 [v.uv.0, v.uv.1, tone, gleam]
             })
             .collect();
-        let inked: Vec<V3> = match mesh.ink {
-            true => ends
-                .iter()
-                .map(|(p, n)| {
-                    let [x, y, z] = add(*p, n.map(|c| c * INK_W));
-                    show([x, y, z - 0.4])
-                })
-                .collect(),
-            false => vec![],
-        };
         let mix = |c: [f32; 3], v: [f32; 4]| c.map(|c| (c * v[2] + v[3]) as u8);
-        // The ink goes last, as most of it is hidden by the rest.
-        let mut behind = vec![];
         for t in &mesh.tris {
             let [a, b, c] = t.map(|i| i as usize);
             // Toward us? The way it's wound says nothing, so its own directions decide.
@@ -650,11 +650,6 @@ impl Canvas {
                 g[2]
             };
             if toward <= 0.0 {
-                // The ink line is the far side of a slightly bigger shape. Only what curves
-                // round the edge can show; the rest is always behind the shape itself.
-                if mesh.ink && ns.iter().any(|n| n[2] > -0.8) {
-                    behind.push([inked[a], inked[b], inked[c]]);
-                }
                 continue;
             }
             let l = [lit[a], lit[b], lit[c]];
@@ -664,21 +659,15 @@ impl Canvas {
                     self.tri(ps, l, |v| mix(paint.at(v[0], v[1]), v));
                 }
                 Mat::Flat(c) => self.tri(ps, l, |v| mix(c, v)),
-                Mat::Track => self.tri(ps, l, |v| {
+                Mat::Track([cleat, gap]) => self.tri(ps, l, |v| {
                     let at = v[0] + roll;
                     let on = at as i32;
                     let there = on % CLEATS as i32 != MISSING_CLEAT as i32;
                     let raised = at - (on as f32) < RAISED && there;
-                    let c = match raised {
-                        true => [90.0, 104.0, 120.0],
-                        false => [41.0, 48.0, 59.0],
-                    };
+                    let c = if raised { cleat } else { gap };
                     mix(c, v)
                 }),
             }
-        }
-        for ps in behind {
-            self.tri(ps, [[0.0; 4]; 3], |_| INK);
         }
     }
 
@@ -749,6 +738,99 @@ impl Canvas {
                 z += step_z;
                 for q in 0..4 {
                     at[q] += step[q];
+                }
+            }
+        }
+    }
+
+    /// Darkens what the lamp can't reach, and nooks that little light gets into. What is drawn
+    /// after this takes no shadow.
+    pub fn shade(&mut self, scale: f32) {
+        let [x0, y0, x1, y1] = self.used;
+        if x0 >= x1 {
+            return;
+        }
+        // How near each final px is, with room all round for looking past the edge. Whole rows
+        // at a time, which the compiler does several px at once.
+        let (left, top) = (x0 / FINE, y0 / FINE);
+        let (w, h) = (x1.div_ceil(FINE) - left, y1.div_ceil(FINE) - top);
+        let room = (REACH * scale).ceil() as usize + 1;
+        let wide = w + 2 * room;
+        let mut near = vec![f32::MIN; wide * (h + 2 * room)];
+        for y in 0..h * FINE {
+            let from = (top * FINE + y) * self.size.0 + left * FINE;
+            let row = self.near[from..from + w * FINE].as_chunks::<FINE>().0;
+            let out = &mut near[(y / FINE + room) * wide + room..][..w];
+            for (out, fine) in out.iter_mut().zip(row) {
+                for n in fine {
+                    *out = if *n > *out { *n } else { *out };
+                }
+            }
+        }
+        let step = |x: f32, y: f32| {
+            let px = |v: f32| (v * scale) as isize;
+            px(y) * wide as isize + px(x)
+        };
+        // Two rings to look round in for something nearer.
+        let nooks: Vec<(isize, f32, f32)> = (0..16)
+            .map(|i| {
+                let (r, turn, much) = if i < 8 {
+                    (2.6, 0.0, 0.055)
+                } else {
+                    (6.5, 0.39, 0.045)
+                };
+                let (s, c) = (i as f32 * TAU / 8.0 + turn).sin_cos();
+                (step(c * r, s * r), 1.0 / r, much)
+            })
+            .collect();
+        // Steps toward the lamp: where, how much higher, and how dark a shadow from there is.
+        let light = lamp();
+        let toward: Vec<(isize, f32, f32)> = (0..11)
+            .map(|i| {
+                let t = 1.2 + 0.9 * i as f32 + 0.16 * (i * i) as f32;
+                let at = step(light[0] * t, light[1] * t);
+                (at, light[2] * t, 1.0 - t / 34.0)
+            })
+            .collect();
+        let (mut nook, mut dark) = (vec![0.0_f32; w], vec![0.0_f32; w]);
+        for y in 0..h {
+            nook.fill(0.0);
+            dark.fill(0.0);
+            let at = (y + room) * wide + room;
+            let here = &near[at..at + w];
+            let there = |by: isize| &near[at.strict_add_signed(by)..][..w];
+            for &(by, per, much) in &nooks {
+                for ((sum, here), there) in nook.iter_mut().zip(here).zip(there(by)) {
+                    let over = there - here;
+                    let some = if over * per < 1.0 { over * per } else { 1.0 };
+                    let near = (over > 0.35) & (over < 26.0);
+                    *sum += if near { some * much } else { 0.0 };
+                }
+            }
+            for &(by, up, much) in &toward {
+                for ((most, here), there) in dark.iter_mut().zip(here).zip(there(by)) {
+                    let over = there - (here + up);
+                    let some = if over < 2.2 { over / 2.2 } else { 1.0 };
+                    let near = (over > 0.3) & (over < 40.0);
+                    let some = if near { some * much } else { 0.0 };
+                    *most = if some > *most { some } else { *most };
+                }
+            }
+            for (x, (nook, dark)) in nook.iter().zip(&dark).enumerate() {
+                let left_over = (1.0 - nook) * (1.0 - 0.42 * dark);
+                if left_over > 0.995 {
+                    continue;
+                }
+                // Shadows are a little blue.
+                let keep = [0.0, 0.03, 0.09]
+                    .map(|tint| ((left_over + (1.0 - left_over) * tint) * 256.0) as u32);
+                for j in 0..FINE {
+                    let from = ((top + y) * FINE + j) * self.size.0 + (left + x) * FINE;
+                    for c in &mut self.colour[from..from + FINE] {
+                        for q in 0..3 {
+                            c[q] = ((u32::from(c[q]) * keep[q]) >> 8) as u8;
+                        }
+                    }
                 }
             }
         }
@@ -828,16 +910,57 @@ mod tests {
     }
 
     #[test]
-    fn an_ink_line_goes_all_round_and_nothing_beyond() {
+    fn nothing_is_drawn_round_the_edge() {
         let pm = picture(&block(0.0, RED), &still(), 2.0);
-        // Just outside each side of the block, then well clear of it.
-        for (x, y) in [(79, 120), (160, 120), (120, 79), (120, 160)] {
-            let p = pm.pixel(x, y).unwrap();
-            assert!(p.alpha() > 200 && p.red() < 60, "({x},{y}) {p:?}");
+        for (x, y) in [(82, 120), (157, 120), (120, 82), (120, 157)] {
+            assert_eq!(pm.pixel(x, y).unwrap().alpha(), 255, "({x},{y})");
         }
-        for (x, y) in [(74, 120), (166, 120), (120, 74), (120, 166)] {
+        for (x, y) in [(78, 120), (161, 120), (120, 78), (120, 161)] {
             assert_eq!(pm.pixel(x, y).unwrap().alpha(), 0, "({x},{y})");
         }
+    }
+
+    /// A small block standing in front of a wide one, and what is drawn after the shading.
+    fn shaded(after: &[Mesh]) -> Pixmap {
+        let wide = round_box(20.0, 20.0, 80.0, 80.0, 4.0, 2);
+        let wall = Slab::new(&wide, (60.0, 60.0), (0.0, -8.0), 1.0, RED).build();
+        let small = round_box(50.0, 50.0, 20.0, 20.0, 2.0, 2);
+        let small = Slab::new(&small, (60.0, 60.0), (8.0, 0.0), 1.0, BLUE).build();
+        let mut c = Canvas::new(240, 240);
+        let put = |c: &mut Canvas, all: &[Mesh]| {
+            for m in all {
+                c.draw(m, m.mat, &[], &still(), 0.0, 2.0, (0.0, 0.0));
+            }
+        };
+        put(&mut c, &wall);
+        put(&mut c, &small);
+        c.shade(2.0);
+        put(&mut c, after);
+        let mut pm = Pixmap::new(240, 240).unwrap();
+        c.onto(&mut pm);
+        pm
+    }
+
+    #[test]
+    fn what_stands_in_front_casts_a_shadow() {
+        let pm = shaded(&[]);
+        let red = |x: u32, y: u32| pm.pixel(x * 2, y * 2).unwrap().red();
+        // Down and to the right of it, up and to the left, and far from it.
+        let (shadow, lit, far) = (red(73, 74), red(44, 42), red(90, 30));
+        assert!(shadow < far - far / 5, "{shadow} {far}");
+        assert!(lit.abs_diff(far) < 12, "{lit} {far}");
+        // The front of the small one is in the light.
+        let front = pm.pixel(120, 120).unwrap().blue();
+        assert!(front > 150, "{front}");
+    }
+
+    #[test]
+    fn what_is_drawn_after_the_shading_takes_no_shadow() {
+        let patch = round_box(71.0, 71.0, 8.0, 8.0, 1.0, 2);
+        let patch = Slab::new(&patch, (75.0, 75.0), (1.0, 0.0), 0.2, RED).build();
+        let (with, without) = (shaded(&patch), shaded(&[]));
+        let red = |pm: &Pixmap| pm.pixel(148, 148).unwrap().red();
+        assert!(red(&with) > red(&without) + 25);
     }
 
     #[test]
@@ -846,7 +969,12 @@ mod tests {
         let flat = Place::of(|p| [60.0, p[1], p[2]]);
         for scale in [0.01, 0.37, 1.0, 2.25] {
             for place in [still(), far, flat] {
-                picture(&block(5.0, RED), &place, scale);
+                let mut c = Canvas::new(50, 40);
+                for m in &block(5.0, RED) {
+                    c.draw(m, m.mat, &[], &place, 0.0, scale, (0.0, 0.0));
+                }
+                c.shade(scale);
+                c.onto(&mut Pixmap::new(50, 40).unwrap());
             }
         }
     }

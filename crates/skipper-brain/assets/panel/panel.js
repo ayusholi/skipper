@@ -122,7 +122,7 @@ let page = "today", editing = false;
 function open(name) {
   page = name; editing = false; delete seen.memory; delete seen.member;
   document.body.classList.toggle("on-jobs", name === "jobs" || name === "crew");
-  if (name !== "crew") $("face").src = "/panel/skipper.png";
+  if (name !== "crew") { $("face").className = ""; $("face").style.backgroundPosition = ""; }
   for (const part of document.querySelectorAll("[data-page]")) part.hidden = part.dataset.page !== name;
   for (const key of document.querySelectorAll("[data-open]")) {
     const on = key.dataset.open === name;
@@ -309,6 +309,13 @@ $("all-jobs").onclick = () => { whose = ""; look(); };
 // ---- the crew ----
 
 const PAINTS = ["blue", "green", "red", "violet", "orange", "silver"], TAKES = { research: "Research", catch_up: "Catching up", fix: "Fixes" };
+// crew.webp has a paint in each column and a badge in each row, the last for several kinds of job.
+function portrait(box, { paint, takes }) {
+  const row = takes.length === 1 ? Object.keys(TAKES).indexOf(takes[0]) : 3;
+  box.classList.add("one");
+  box.style.backgroundPosition = `${PAINTS.indexOf(paint) * 20}% ${(row * 100) / 3}%`;
+  return box;
+}
 let member = null, dirty = false, crew;   // The picked one's number; 0 is someone new.
 function choice(type, name, value, words, inside) {
   const l = el("label"), box = Object.assign(el("input"), { type, name, value });
@@ -329,7 +336,7 @@ function crewPage(all) {
   if (changed("crew", [members, member])) {
     $("crew").replaceChildren(...members.map((m) => {
       const li = el("li"), b = press("", `${m.name}. ${now(m)}`, () => pick(m.id)), words = el("span", m.name);
-      words.append(el("small", now(m))); b.append(Object.assign(el("img"), { src: `/panel/${m.paint}.png`, alt: "" }), words);
+      words.append(el("small", now(m))); b.append(portrait(el("i"), m), words);
       if (m.id === member) b.setAttribute("aria-current", "true"); li.append(b);
       return li;
     }));
@@ -356,7 +363,7 @@ function crewPage(all) {
     $("m-acts").replaceChildren(...acts);
   }
   $("m-repos").hidden = $("m-all").value === "all";
-  $("face").src = `/panel/${ticked("paint")[0]}.png`;
+  portrait($("face"), { paint: ticked("paint")[0], takes: ticked("takes") });
 }
 $("member").oninput = () => { dirty = true; crewPage(crew); };
 $("member").onsubmit = async (e) => {

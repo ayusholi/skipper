@@ -9,7 +9,6 @@ use winit::event_loop::ActiveEventLoop;
 use winit::platform::x11::WindowType;
 use winit::window::WindowId;
 
-use crate::render::animation::REEL_STEP;
 use crate::render::corner::Stands;
 use crate::watch::shell;
 use crate::window::geometry::{Rect, area_for, figure_rect, place_corner};
@@ -19,6 +18,8 @@ use super::App;
 
 /// How long it shows, at a moment that matters, over a window that covers its spot.
 const SHOWN_FOR: Duration = Duration::from_secs(10);
+/// The crew look left, ahead, right and ahead again, this long each.
+const BEAT: Duration = Duration::from_millis(600);
 /// How often to look whether something covers the spot.
 const LOOK_EVERY: Duration = Duration::from_millis(500);
 
@@ -41,10 +42,10 @@ pub(super) struct Corner {
     at: (i32, i32),
     /// The crew beside it, as the brain told it.
     crew: Vec<Hand>,
-    /// How far their reels have turned, 0 to 3, and when they turn next.
-    reel: u8,
-    next_turn: Option<Instant>,
-    /// What the window has on it, and how far their reels have turned there.
+    /// How far through looking about they are, 0 to 3, and when that goes on.
+    beat: u8,
+    next_beat: Option<Instant>,
+    /// What the window has on it, and how far through looking about they are there.
     drawn: Option<(Stands, u8)>,
     /// Its window couldn't be made; don't keep trying.
     failed: bool,
@@ -90,12 +91,12 @@ impl Corner {
         }
     }
 
-    fn turn_reels(&mut self, now: Instant) {
+    fn look_about(&mut self, now: Instant) {
         if !self.stands.as_ref().is_some_and(Stands::moves) {
-            (self.reel, self.next_turn) = (0, None);
-        } else if self.next_turn.is_none_or(|t| now >= t) {
-            self.reel = (self.reel + 1) % 4;
-            self.next_turn = Some(now + REEL_STEP);
+            (self.beat, self.next_beat) = (0, None);
+        } else if self.next_beat.is_none_or(|t| now >= t) {
+            self.beat = (self.beat + 1) % 4;
+            self.next_beat = Some(now + BEAT);
         }
     }
 
@@ -154,7 +155,7 @@ impl App {
             self.corner.spot = self.corner_spot();
             self.corner.covered = self.corner.spot.is_none_or(|spot| self.covered(&spot));
         }
-        self.corner.turn_reels(now);
+        self.corner.look_about(now);
         if self.hidden || !self.corner.wanted(now) {
             self.corner.overlay = None;
             self.corner.drawn = None;
@@ -168,7 +169,7 @@ impl App {
             self.follow_input();
             self.follow_robot();
         }
-        let turn = self.corner.next_turn;
+        let turn = self.corner.next_beat;
         let turn = self.corner.overlay.as_ref().and(turn);
         let until = self.corner.until.filter(|t| *t > now);
         until.into_iter().chain(turn).min()
@@ -181,7 +182,7 @@ impl App {
         else {
             return Ok(());
         };
-        let wanted = (stands.clone(), self.corner.reel);
+        let wanted = (stands.clone(), self.corner.beat);
         if let Some(overlay) = &mut self.corner.overlay
             && (overlay.pixmap.width(), overlay.pixmap.height()) == (spot.w as u32, spot.h as u32)
         {
@@ -294,27 +295,28 @@ mod tests {
     }
 
     #[test]
-    fn the_crew_stay_when_the_rest_changes_and_their_reels_turn() {
+    fn the_crew_stay_when_the_rest_changes_and_look_about() {
         let t0 = Instant::now();
         let hand = |mood| Hand {
             paint: skipper_protocol::Paint::Blue,
             mood,
+            duty: skipper_protocol::Duty::Fix,
         };
         let mut c = Corner::default();
         c.crew(vec![hand(Mood::Thinking)]);
         c.tell(cubes(1), false, t0);
         c.settle();
         assert_eq!(c.stands.as_ref().unwrap().crew.len(), 1);
-        c.turn_reels(t0);
-        c.turn_reels(t0 + REEL_STEP / 2);
-        assert_eq!((c.reel, c.next_turn), (1, Some(t0 + REEL_STEP)));
-        c.turn_reels(t0 + REEL_STEP);
-        assert_eq!(c.reel, 2);
+        c.look_about(t0);
+        c.look_about(t0 + BEAT / 2);
+        assert_eq!((c.beat, c.next_beat), (1, Some(t0 + BEAT)));
+        c.look_about(t0 + BEAT);
+        assert_eq!(c.beat, 2);
         // Back and pleased: nothing moves, and nothing wakes him for it.
         c.crew(vec![hand(Mood::Pleased)]);
         c.settle();
-        c.turn_reels(t0 + REEL_STEP * 9);
-        assert_eq!((c.reel, c.next_turn), (0, None));
+        c.look_about(t0 + BEAT * 9);
+        assert_eq!((c.beat, c.next_beat), (0, None));
     }
 
     #[test]

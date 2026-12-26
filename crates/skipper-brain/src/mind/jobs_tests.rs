@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::crew::Member;
-use crate::jobs::{End, Stage};
-use skipper_protocol::Paint;
+use crate::jobs::{End, Kind, Stage};
+use skipper_protocol::{Duty, Paint};
 
 /// A rig that takes jobs, with one repository.
 fn worker(hour: u8, name: &str) -> Rig {
@@ -294,6 +294,26 @@ fn those_at_work_stand_beside_his_corner() {
         "Scout is back with the report: desks."
     );
     assert_eq!(beside(&told), Some(vec![]), "gone after half a minute");
+}
+
+#[test]
+fn other_jobs_are_another_badge_at_once() {
+    let mut r = worker(10, "crew-badge");
+    r.work(1);
+    r.typed("research desks");
+    r.mind.next_job().unwrap();
+    let badges = |commands: &[BrainCommand]| {
+        commands.iter().find_map(|c| match c {
+            BrainCommand::Crew { members } => Some(members.iter().map(|h| h.duty).collect()),
+            _ => None,
+        })
+    };
+    let begun = commands(r.mind.job_begun());
+    assert_eq!(badges(&begun), Some(vec![Duty::Research]));
+    let mut scout = r.mind.member("scout").unwrap();
+    scout.takes.push(Kind::Fix);
+    let told = commands(r.mind.panel_save_member(scout).1);
+    assert_eq!(badges(&told), Some(vec![Duty::Several]));
 }
 
 #[test]

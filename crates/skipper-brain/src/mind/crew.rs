@@ -218,12 +218,14 @@ impl Mind {
             let working = self.job_of(&m.name).map(|_| Mood::Thinking);
             working.or(back.map(|(_, mood, _)| *mood))
         };
-        let there = |m: &Member| Some((m.paint, mood(m)?));
-        let members: Vec<Hand> = crew
-            .iter()
-            .filter_map(there)
-            .map(|(paint, mood)| Hand { paint, mood })
-            .collect();
+        let there = |m: &Member| {
+            Some(Hand {
+                paint: m.paint,
+                mood: mood(m)?,
+                duty: m.duty(),
+            })
+        };
+        let members: Vec<Hand> = crew.iter().filter_map(there).collect();
         for body in self.connected_bodies() {
             let device = self.device(&body);
             if device.crew.as_ref() == Some(&members) {

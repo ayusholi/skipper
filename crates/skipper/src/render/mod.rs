@@ -1,5 +1,6 @@
 //! Everything Skipper draws: face, moods, animations, speech bubble and menu.
 
+mod age;
 pub mod animation;
 pub mod arm;
 pub mod badge;

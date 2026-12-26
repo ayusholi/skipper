@@ -36,7 +36,7 @@ const EASEL_H: f32 = 74.0;
 /// shortcut: four of the crew stand there at most; the panel shows all.
 const CREW_MAX: usize = 4;
 const HAND_W: f32 = FIGURE.0 * crew::SIZE;
-/// Up to the tip of the antenna.
+/// Up to the light round their lamp.
 const HAND_H: f32 = 60.0;
 /// From the top of a member's picture to where their treads stand.
 const HAND_FEET: f32 = 67.0;
@@ -72,7 +72,7 @@ impl Stands {
         &self.crew[..self.crew.len().min(CREW_MAX)]
     }
 
-    /// Someone's reels are turning.
+    /// Someone is at work, and looks about.
     pub fn moves(&self) -> bool {
         self.crew().iter().any(|h| h.mood == Mood::Thinking)
     }
@@ -108,14 +108,14 @@ impl Stands {
     }
 
     /// From left to right: crew, painting, plant, crate, and the cubes nearest to him.
-    /// `reel`: how far the crew's reels have turned, 0 to 3.
-    pub fn draw(&self, pm: &mut Pixmap, reel: u8, scale: f32) {
+    /// `beat`: how far the crew are through looking about, 0 to 3.
+    pub fn draw(&self, pm: &mut Pixmap, beat: u8, scale: f32) {
         pm.fill(Color::TRANSPARENT);
         let floor = self.size().1 - UNDER;
         let at = |x: f32| Transform::from_scale(scale, scale).pre_translate(x, floor);
         let mut x = 0.0;
         for hand in self.crew() {
-            let picture = crew::drawn(*hand, hand.mood.into(), reel, scale);
+            let picture = crew::drawn(*hand, beat, scale);
             let left = ((x - INSET.0 * crew::SIZE) * scale).round() as i32;
             let top = ((floor - HAND_FEET) * scale).round() as i32;
             let (paint, ts) = (PixmapPaint::default(), Transform::identity());
@@ -387,6 +387,7 @@ mod tests {
     const HAND: Hand = Hand {
         paint: skipper_protocol::Paint::Blue,
         mood: Mood::Thinking,
+        duty: skipper_protocol::Duty::Research,
     };
 
     #[test]
@@ -426,7 +427,7 @@ mod tests {
     fn corner_sheet() {
         use crate::render::animation::{Expression, Pose};
         use crate::render::robot::{BOX, draw_robot};
-        use skipper_protocol::Paint;
+        use skipper_protocol::{Duty, Paint};
         let path = std::env::var("SKIPPER_PREVIEW").expect("set SKIPPER_PREVIEW");
         let mut sheet = Pixmap::new(720, 1230).unwrap();
         sheet.fill(rgb(0x5b, 0x7f, 0xa6));
@@ -459,8 +460,10 @@ mod tests {
             let mut s = s;
             let all = [Paint::Blue, Paint::Green, Paint::Red, Paint::Violet];
             let moods = [Mood::Thinking, Mood::Pleased, Mood::Alert, Mood::Thinking];
-            let hands = all.into_iter().zip(moods);
-            s.crew = hands.map(|(paint, mood)| Hand { paint, mood }).collect();
+            let duties = [Duty::Research, Duty::CatchUp, Duty::Fix, Duty::Several];
+            let hands = all.into_iter().zip(moods).zip(duties);
+            let hands = hands.map(|((paint, mood), duty)| Hand { paint, mood, duty });
+            s.crew = hands.collect();
             s.crew.truncate(s.cubes.len().min(4) - 1);
             let corner = drawn(&s, scale);
             let size = BOX.0.max(BOX.1) * scale;
