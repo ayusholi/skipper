@@ -1,0 +1,28 @@
+/* The look, and only the look. Swap this file to change the theme. */
+@font-face { font-family: Michroma; src: url(fonts/michroma.ttf); }
+@font-face { font-family: Jost; src: url(fonts/jost.ttf); font-weight: 100 900; }
+@font-face { font-family: Doto; src: url(fonts/doto.ttf); font-weight: 100 900; }
+:root {
+  --wall: #15458c;          /* mission control blue */
+  --wall-deep: #0a2050;
+  --enamel: #e8eef1;        /* moulded console plastic */
+  --enamel-mid: #cbd6dd;
+  --enamel-low: #93a5b3;
+  --ink: #14233b;
+  --ink-soft: #40536b;
+  --tube: #07222b;          /* unlit screen */
+  --tube-lit: #0f4450;
+  --phosphor: #72f5d6;      /* status: the colour of his eyes */
+  --phosphor-text: #d3fff4;
+  --plan: #ffc93c;          /* planning */
+  --plan-tube: #2b1f05;
+  --plan-lit: #57400c;
+  --plan-text: #fff0c2;
+  --crew: #ff4b3e;          /* crew */
+  --neon: #ff7a5c;
+  --paper: #f7f3df;
+  --sign: Michroma, sans-serif;   /* signs and knob names */
+  --read: Jost, Futura, sans-serif;   /* everything you read */
+  --dots: Doto, monospace;        /* counters and clocks */
+  --glow: 1;                /* 0 turns every glow off */
+}
