@@ -5,6 +5,8 @@ use std::time::Duration;
 use skipper_protocol::IconKind;
 use tiny_skia::{Color, PathBuilder, Pixmap, Transform};
 
+use super::animation::Pose;
+use super::figure::Stance;
 use super::paint::{
     ALERT, AMBER, AMBER_HOT, BOLT, GLOW, OUTLINE, SCREEN_BOTTOM, SCREEN_TOP, STEEL_DARK,
     STEEL_LIGHT, STEEL_SHADOW, fill, line, poly, rgb, rrect, solid, stroke, vgrad,
@@ -52,10 +54,12 @@ pub fn draw(pm: &mut Pixmap, kind: IconKind, scale: f32, since: Duration) {
 }
 
 /// A small grey dot on the robot: no brain.
-pub fn offline_dot(pm: &mut Pixmap, scale: f32) {
+pub fn offline_dot(pm: &mut Pixmap, pose: &Pose, scale: f32) {
     let ts = super::robot::figure_ts(scale);
     // On the top right corner of the head.
-    let Some(dot) = PathBuilder::from_circle(100.0, 32.0, 4.0) else {
+    let (x, y) = Stance::of(pose).brow();
+    let y = y + pose.bob - pose.body.hop;
+    let Some(dot) = PathBuilder::from_circle(x, y, 4.0) else {
         return;
     };
     fill(pm, &dot, solid(rgb(0x8c, 0x93, 0x9b)), ts);
@@ -240,7 +244,7 @@ mod tests {
     #[test]
     fn the_dot_is_small_and_grey() {
         let mut pm = Pixmap::new(240, 240).unwrap();
-        offline_dot(&mut pm, 2.0);
+        offline_dot(&mut pm, &Pose::rest(), 2.0);
         let n = painted(&pm);
         assert!((30..600).contains(&n), "{n}");
         let solid = pm.pixels().iter().filter(|p| p.alpha() == 255);

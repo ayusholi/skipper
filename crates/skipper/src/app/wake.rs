@@ -168,8 +168,8 @@ fn front_app(scan: &Scan) -> Option<String> {
         .map(|w| pretty_name(&w.class))
 }
 
-/// Draw him upright off to one side, then lay that on the window leaning by
-/// `tilt` and sized by `look`, with the glow over it.
+/// Draw him off to one side, then lay that on the window sized by `look`, with the glow
+/// over it.
 pub(super) fn render_shaped(robot: &mut Robot) {
     let look = robot.look;
     let target = &mut robot.overlay.pixmap;
@@ -177,19 +177,18 @@ pub(super) fn render_shaped(robot: &mut Robot) {
     target.fill(tiny_skia::Color::TRANSPARENT);
     let (sx, sy) = look.scale;
     if sx * sy > 1e-4
-        && let Some(mut upright) = Pixmap::new(target.width(), target.height())
+        && let Some(mut whole) = Pixmap::new(target.width(), target.height())
     {
-        robot.renderer.render(&mut upright, &robot.pose);
+        robot.renderer.render(&mut whole, &robot.pose);
         let (gx, gy) = ((CENTRE.0 + INSET.0) * scale, (CENTRE.1 + INSET.1) * scale);
-        let shape = Transform::from_rotate_at(robot.tilt.to_degrees(), gx, gy)
-            .pre_translate(gx, gy)
+        let shape = Transform::from_translate(gx, gy)
             .pre_scale(sx, sy)
             .pre_translate(-gx, -gy);
         let paint = PixmapPaint {
             quality: FilterQuality::Bilinear,
             ..PixmapPaint::default()
         };
-        target.draw_pixmap(0, 0, upright.as_ref(), &paint, shape, None);
+        target.draw_pixmap(0, 0, whole.as_ref(), &paint, shape, None);
     }
     power::draw_glow(target, &look, BOX.0 - 2.0 * INSET.0, scale);
 }

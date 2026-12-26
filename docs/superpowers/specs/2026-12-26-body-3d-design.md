@@ -3,8 +3,8 @@
 **Goal:** Skipper turns, looks round and moves with weight, and is still himself. Design A, two tracks, chosen from the
 pictures.
 
-Status: **waiting for approval.** Pictures: `../mockups/body/turning.png`, `moving.png` and `moving.gif`. The sketch that
-drew them is in `../mockups/body/sketch/`; it is for reference, not for use as it is.
+Status: built. Pictures of the design: `../mockups/body/turning.png`, `moving.png` and `moving.gif`; of him as built:
+`built.png`. The sketch that drew the first ones is in `../mockups/body/sketch/`; it is for reference, not for use as it is.
 
 ## What changes
 | | |
@@ -64,6 +64,30 @@ drawn once and kept. Memory: about 10 MB more, by estimate.
 - Body only. The brain and the messages between them don't change.
 - Steps, each with its tests: 1) shape, turning and faces; 2) arms, lying, carrying, crew; 3) weight, looking, clicks;
   4) measuring, new pictures, deleting the flat figure. You get it when all four are done.
+
+## Settled while building
+- He moved and was drawn again on every event the window system sent back: about 170 pictures a second in flight and 60
+  while driving, in the flat robot too. Now he takes at most 60 steps a second, and is drawn 30 times, or 20 while he
+  drives, turns or flies (number 3 of the list under Processor).
+- In flight the body itself tilts. Before, the finished picture was turned once more, which cost as much as drawing it.
+- He flies to a window or to you facing squarely, not only for the press.
+- A crew member's lamp is in their own paint, but for the moods that have a colour of their own.
+
+Measured on the real robot, hidden desktop, scale 2:
+
+| | Plugged in | On battery, processor at 1.1 to 1.4 GHz |
+| --- | --- | --- |
+| At rest | 0.8% of a core | 1.6% |
+| Three crew at work | 2.6% | 3.9% |
+| Dancing | 11% | 20% |
+| Driving | not measured since the last change | 20% |
+| Flying, a second or so | not measured since the last change | 28% |
+| Dragged about | not measured | 28% |
+
+Memory: 36 to 41 MB; the flat robot took 27 MB in the same walk.
+
+Tried there with a made-up mouse: dragging him, and a real close (he asks, flies over, his hand lands on the button and
+the window gets a polite request).
 
 ## Left out for now
 A turning floor or camera, shadows on windows, 3D cubes and plant in his corner, new activities, and other body shapes

@@ -1,6 +1,6 @@
-//! Skipper himself, drawn with vector shapes in a 120×120 logical box, set inside a
-//! roomier window (see [`BOX`] and [`INSET`]).
-
+//! Skipper himself, as put on his window: which pose is which picture, the pictures kept,
+//! and the flat things round the figure: shadow, glow, flames, sparks and a dropped bolt.
+//! His shape is in [`super::figure`].
 //!
 //! Personality lives in the asymmetry: one eye half-lidded, the other eyebrow
 //! cocked, and a lopsided smirk. Default expression: "unimpressed, but amused".
@@ -12,11 +12,11 @@ use tiny_skia::{
     SpreadMode, Transform,
 };
 
-use super::arm::{self, ArmPose, Side};
+use super::arm::{ArmPose, Side};
 use super::corner;
-use super::face::draw_face;
+use super::figure::{Figure, GRILLE, Stance, TRACK_LOOP};
 use super::paint::*;
-use crate::render::animation::{Body, Expression, Facing, Pose};
+use crate::render::animation::{Body, Expression, Facing, Pose, Turn};
 
 /// The window, logical px.
 pub const BOX: (f32, f32) = (160.0, 140.0);
@@ -26,33 +26,25 @@ pub const FIGURE: (f32, f32) = (120.0, 120.0);
 /// draws in figure coordinates under this offset.
 pub const INSET: (f32, f32) = (20.0, 20.0);
 
-/// Distance between tread cleats, logical px. The tread pattern repeats every cleat.
-pub const TREAD_SPACING: f32 = 6.0;
-const TREAD_LEFT: f32 = 27.0;
-const TREAD_RIGHT: f32 = 93.0;
-/// Cleats on the tread loop. The loop is exactly as long as the band, so one lap is
-/// `TREAD_CLEATS * TREAD_SPACING` of travel.
-pub const TREAD_CLEATS: usize = ((TREAD_RIGHT - TREAD_LEFT) / TREAD_SPACING) as usize;
-/// The cleat that isn't there. It rolls round with the tread.
-const MISSING_CLEAT: usize = 5;
-/// Extra sideways sway of the antenna tip relative to the head's own lag.
-const ANTENNA_SWAY: f32 = 0.7;
-/// Bend in the antenna stalk, degrees.
-const ANTENNA_KINK: f32 = 12.0;
 /// Max cached sprites (each is one full frame) before the cache is flushed.
 const SPRITE_CACHE_MAX: usize = 32;
 
-/// Reference renderer (tests and previews): draw Skipper into `pm` from scratch.
+/// The same through a renderer that has drawn nothing yet but its paint (tests and previews).
 #[cfg(test)]
 pub fn draw_robot(pm: &mut Pixmap, pose: &Pose, scale: f32) {
-    pm.fill(Color::TRANSPARENT);
-    draw_shadow(pm, pose.bob, scale, BlendMode::SourceOver);
-    let ts = figure_ts(scale).pre_translate(0.0, pose.bob);
-    draw_figure(pm, pose, ts);
+    use std::cell::RefCell;
+    thread_local!(static KEPT: RefCell<HashMap<u32, RobotRenderer>> = RefCell::default());
+    KEPT.with_borrow_mut(|kept| {
+        let r = kept
+            .entry(scale.to_bits())
+            .or_insert_with(|| RobotRenderer::new(scale));
+        r.forget();
+        r.render(pm, pose);
+    });
 }
 
-/// What changes on screen between frames: bob, head offset and tread position in
-/// whole physical px, eye openness in 5% steps, gaze in 10% steps.
+/// What changes on screen between frames: bob, head offset, sway and track position in
+/// whole physical px, turns in half degrees, eye openness in 5% steps, gaze in 10% steps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FrameKey {
     bob_px: i32,
@@ -72,6 +64,7 @@ pub struct FrameKey {
     /// Left then right arm.
     arms: [Option<ArmKey>; 2],
     body: BodyKey,
+    turn: TurnKey,
     carry: Option<bool>,
     desk: bool,
 }
@@ -79,58 +72,71 @@ pub struct FrameKey {
 /// Facing, then head tilt, lean (whole degrees), crouch, lie and spin (5% steps), jolt (whole px).
 type BodyKey = (Facing, i32, i32, i32, i32, i32, i32);
 
+/// Body, head, nod and lean (half degrees), squash (1% steps), sway (px), tilt (half degrees).
+type TurnKey = [i32; 7];
+
 /// Side, out ×20, shoulder and elbow in whole degrees, grip ×10.
 type ArmKey = (Side, i32, i32, i32, i32);
 
 /// Cross-fade steps drawn between two faces.
 const BLEND_STEPS: f32 = 8.0;
 
-/// Everything about a frame except its vertical bob (the blit handles that).
-type SpriteKey = (
-    i32,
-    (i32, i32),
-    i32,
-    (Expression, Expression, u8),
-    i32,
-    u8,
-    u8,
-    Facing,
-);
-
 impl FrameKey {
-    fn sprite(self) -> SpriteKey {
-        (
-            self.eye,
-            self.look,
-            self.tread_px,
-            (self.expression, self.from, self.blend),
-            self.mouth,
-            self.frame,
-            self.crackle,
-            self.body.0,
-        )
+    /// Everything about a frame except its bob, which only moves the picture.
+    fn still(self) -> FrameKey {
+        FrameKey { bob_px: 0, ..self }
+    }
+
+    /// A picture likely to be wanted again: he stands, and only his face is busy.
+    fn lasts(&self) -> bool {
+        let (_, tilt, lean, crouch, lie, spin, jolt) = self.body;
+        self.head_px == (0, 0)
+            && self.bolt.is_none()
+            && self.thruster == 0
+            && self.arms.iter().all(Option::is_none)
+            && self.carry.is_none()
+            && [tilt, lean, crouch, lie, spin, jolt] == [0; 6]
+            && self.turn[3..] == [0; 4]
     }
 }
 
-/// Fast path for the animation loop: when the head is centred, the figure is rendered
-/// once per eye/gaze/tread state and then copied at the bob offset, so an idle frame
-/// is a shadow plus one blit. While the head is swinging we draw from scratch.
+/// Draws him at one size. A picture is made once per face and turn and then copied at the
+/// bob offset, so an idle frame is a shadow plus one copy.
 pub struct RobotRenderer {
     scale: f32,
-    sprites: HashMap<SpriteKey, Pixmap>,
+    figure: Figure,
+    sprites: HashMap<FrameKey, Pixmap>,
+    /// The latest picture not worth keeping.
+    passing: Option<(FrameKey, Pixmap)>,
+    /// How he was turned in the last frame.
+    turned: Option<TurnKey>,
 }
 
 impl RobotRenderer {
     pub fn new(scale: f32) -> RobotRenderer {
+        RobotRenderer::painted(scale, None)
+    }
+
+    /// Him, or one of the crew in their own paint.
+    pub fn painted(scale: f32, coat: Option<skipper_protocol::Paint>) -> RobotRenderer {
         RobotRenderer {
             scale,
+            figure: Figure::new(scale, coat),
             sprites: HashMap::new(),
+            passing: None,
+            turned: None,
         }
+    }
+
+    #[cfg(test)]
+    fn forget(&mut self) {
+        self.sprites.clear();
+        self.passing = None;
     }
 
     pub fn key(&self, pose: &Pose) -> FrameKey {
         let q = |v: f32, steps: f32| (v * steps).round() as i32;
-        let lap_px = q(TREAD_SPACING * TREAD_CLEATS as f32, self.scale);
+        let lap_px = q(TRACK_LOOP, self.scale);
         let blend = q(pose.blend.clamp(0.0, 1.0), BLEND_STEPS) as u8;
         let body = pose.body.snapped();
         FrameKey {
@@ -173,6 +179,15 @@ impl RobotRenderer {
                 q(body.spin, 20.0),
                 body.jolt as i32,
             ),
+            turn: [
+                q(pose.turn.body, 2.0),
+                q(pose.turn.head, 2.0),
+                q(pose.turn.nod, 2.0),
+                q(pose.turn.lean, 2.0),
+                q(pose.turn.squash, 100.0),
+                q(pose.turn.sway, self.scale),
+                q(pose.turn.tilt, 2.0),
+            ],
             carry: pose.carry,
             desk: pose.desk,
         }
@@ -215,6 +230,18 @@ impl RobotRenderer {
                 // Already folded into bob and tread.
                 ..Body::NEUTRAL
             },
+            turn: {
+                let [body, head, nod, lean, squash, sway, tilt] = key.turn.map(|v| v as f32);
+                Turn {
+                    body: body / 2.0,
+                    head: head / 2.0,
+                    nod: nod / 2.0,
+                    lean: lean / 2.0,
+                    squash: squash / 100.0,
+                    sway: sway / s,
+                    tilt: tilt / 2.0,
+                }
+            },
             carry: key.carry,
             desk: key.desk,
         }
@@ -230,61 +257,51 @@ impl RobotRenderer {
 
     fn render_figure(&mut self, pm: &mut Pixmap, pose: &Pose) {
         let key = self.key(pose);
-        let scale = self.scale;
-        let snapped = self.snapped(key);
-        let upright = key.body.1 == 0
-            && key.body.2 == 0
-            && key.body.3 == 0
-            && key.body.4 == 0
-            && key.body.5 == 0
-            && key.body.6 == 0;
-        if key.head_px != (0, 0)
-            || key.bolt.is_some()
-            || key.thruster > 0
-            || key.arms.iter().any(Option::is_some)
-            || key.carry.is_some()
-            || !upright
-        {
-            // Head mid-swing, arm moving or body posed: changes every frame, not worth caching.
-            pm.fill(Color::TRANSPARENT);
-            draw_shadow(pm, snapped.bob, scale, BlendMode::SourceOver);
-            let ts = figure_ts(scale).pre_translate(0.0, snapped.bob);
-            draw_figure(pm, &snapped, ts);
-            return;
-        }
-        if self.sprites.len() >= SPRITE_CACHE_MAX && !self.sprites.contains_key(&key.sprite()) {
-            self.sprites.clear();
-        }
-        let sprite = self.sprites.entry(key.sprite()).or_insert_with(|| {
-            let mut sp = Pixmap::new(pm.width(), pm.height()).expect("pixmap size is non-zero");
-            let unbobbed = Pose {
-                bob: 0.0,
-                ..snapped
+        let (scale, snapped) = (self.scale, self.snapped(key));
+        let kept = key.still();
+        let size = (pm.width(), pm.height());
+        let mut draw = |mut on: Pixmap| {
+            on.fill(Color::TRANSPARENT);
+            draw_figure(&mut self.figure, &mut on, &snapped, scale);
+            on
+        };
+        let blank = || Pixmap::new(size.0, size.1).expect("pixmap size is non-zero");
+        // Every angle he only turns through would push out the pictures worth keeping.
+        let held = self.turned.replace(key.turn) == Some(key.turn);
+        let picture = if self.sprites.contains_key(&kept) || held && key.lasts() {
+            if self.sprites.len() >= SPRITE_CACHE_MAX && !self.sprites.contains_key(&kept) {
+                self.sprites.clear();
+            }
+            self.sprites.entry(kept).or_insert_with(|| draw(blank()))
+        } else {
+            let (_, picture) = match self.passing.take() {
+                Some(same) if same.0 == kept => self.passing.insert(same),
+                old => {
+                    let on = old.map_or_else(blank, |(_, pm)| pm);
+                    self.passing.insert((kept, draw(on)))
+                }
             };
-            draw_figure(&mut sp, &unbobbed, figure_ts(scale));
-            sp
-        });
-        shift_rows(sprite, pm, key.bob_px);
-        // Shadow goes *under* the figure, touching only its own small area.
-        draw_shadow(
-            pm,
-            key.bob_px as f32 / scale,
-            scale,
-            BlendMode::DestinationOver,
-        );
+            picture
+        };
+        shift_rows(picture, pm, key.bob_px);
+        // The shadow goes *under* the figure, touching only its own small area.
+        draw_shadow(pm, &snapped, scale);
     }
 }
 
-/// Ground shadow stays put; it grows a little as Skipper sinks toward it.
-fn draw_shadow(pm: &mut Pixmap, bob: f32, scale: f32, blend_mode: BlendMode) {
-    let rx = 32.0 + bob;
-    if let Some(r) = tiny_skia::Rect::from_xywh(60.0 - rx, 112.0, rx * 2.0, 6.5)
+/// Ground shadow stays put; it grows a little as Skipper sinks toward it, and is as wide
+/// as his tracks are, turned as they are.
+fn draw_shadow(pm: &mut Pixmap, pose: &Pose, scale: f32) {
+    let (s, c) = pose.turn.body.to_radians().sin_cos();
+    let standing = (38.0 * c).hypot(25.0 * s) + 3.0;
+    let rx = standing + (54.0 - standing) * pose.body.lie + pose.bob;
+    if let Some(r) = tiny_skia::Rect::from_xywh(60.0 - rx, 110.0, rx * 2.0, 9.0)
         && let Some(p) = PathBuilder::from_oval(r)
     {
         let paint = Paint {
-            shader: solid(Color::from_rgba8(0, 0, 0, 55)),
+            shader: solid(Color::from_rgba8(0, 0, 0, 60)),
             anti_alias: true,
-            blend_mode,
+            blend_mode: BlendMode::DestinationOver,
             ..Paint::default()
         };
         pm.fill_path(&p, &paint, FillRule::Winding, figure_ts(scale), None);
@@ -312,83 +329,26 @@ fn shift_rows(src: &Pixmap, dst: &mut Pixmap, dy: i32) {
     }
 }
 
-/// Where the figure turns, leans and crouches from: the tread centre (figure coords).
-const PIVOT: (f32, f32) = (60.0, 114.0);
-/// Where the head tilts from: the middle of the neck.
-const NECK: (f32, f32) = (60.0, 88.0);
-/// How far the head sinks at full crouch, logical px.
-const CROUCH_DROP: f32 = 10.0;
-/// How tall the torso is left at full crouch.
-const CROUCH_TORSO: f32 = 0.85;
-/// Lying: where the figure lands after tipping about the tread's left end, so it
-/// stays inside the window (shift right, and up so the side rests on the ground).
-const LIE_SHIFT: (f32, f32) = (88.0, -15.0);
-
-/// The whole-body transform: figure coords to figure coords, then under `ts`.
-/// A jolt shifts it all sideways; mirror and spin come next, then lean, then lying down.
-pub fn body_ts(b: &Body, ts: Transform) -> Transform {
-    let flip = if b.facing == Facing::Left { -1.0 } else { 1.0 };
-    let turn = (b.spin.clamp(0.0, 1.0) * std::f32::consts::PI).cos();
-    // Edge-on would be a singular matrix: stay a hair wide.
-    let sx = flip * if turn.abs() < 0.02 { 0.02 } else { turn };
-    let lie = b.lie.clamp(0.0, 1.0);
-    // Leaning about the tread centre would sink the low end below the window, so
-    // lift by what it sinks: he tips over the end of the tread that stays down.
-    let lean = b.lean.clamp(-25.0, 25.0);
-    let lift = (TREAD_RIGHT - TREAD_LEFT) / 2.0 * lean.abs().to_radians().sin();
-    ts.pre_translate(b.jolt.clamp(-6.0, 6.0), 0.0)
-        .pre_translate(PIVOT.0, 0.0)
-        .pre_scale(sx, 1.0)
-        .pre_translate(-PIVOT.0, 0.0)
-        .pre_translate(0.0, -lift)
-        .pre_concat(Transform::from_rotate_at(lean, PIVOT.0, PIVOT.1))
-        .pre_translate(LIE_SHIFT.0 * lie, LIE_SHIFT.1 * lie)
-        .pre_concat(Transform::from_rotate_at(-90.0 * lie, TREAD_LEFT, PIVOT.1))
-}
-
-/// The head's transform inside the body's `ts`: lag, crouch drop, then tilt about the neck.
-pub fn head_ts(pose: &Pose, ts: Transform) -> Transform {
-    let crouch = pose.body.crouch.clamp(0.0, 1.0);
-    ts.pre_translate(pose.head.0, pose.head.1 + crouch * CROUCH_DROP)
-        .pre_concat(Transform::from_rotate_at(
-            pose.body.head_tilt.clamp(-30.0, 30.0),
-            NECK.0,
-            NECK.1,
-        ))
-}
-
-/// The arms' transform inside the body's `ts`: the ports sink with a crouching torso.
-pub fn arm_ts(pose: &Pose, ts: Transform) -> Transform {
-    let crouch = pose.body.crouch.clamp(0.0, 1.0);
-    ts.pre_translate(
-        0.0,
-        (PIVOT.1 - arm::PORT_LEFT.1) * (1.0 - CROUCH_TORSO) * crouch,
-    )
-}
-
-fn draw_figure(pm: &mut Pixmap, pose: &Pose, ts: Transform) {
-    let crouch = pose.body.crouch.clamp(0.0, 1.0);
-    let ts = body_ts(&pose.body, ts);
+/// Him and what's round him, but for the bob and the shadow.
+fn draw_figure(figure: &mut Figure, pm: &mut Pixmap, pose: &Pose, scale: f32) {
+    let ts = figure_ts(scale);
+    let stance = Stance::of(pose);
     if pose.thruster > 0 {
-        draw_thruster(pm, pose.thruster, ts);
+        for under in stance.under() {
+            draw_flame(pm, pose.thruster, ts.pre_concat(under));
+        }
     }
-    draw_body(pm, pose.tread, pose.crackle, crouch, ts);
-    // Head, antenna and face hang on the springy neck, and tilt about it.
-    let head_ts = head_ts(pose, ts);
-    let antenna = Antenna::of(pose.from).mix(Antenna::of(pose.expression), pose.blend);
-    draw_antenna(pm, antenna, pose.head.0 * ANTENNA_SWAY, head_ts);
-    draw_head(pm, head_ts);
-    draw_face(pm, pose, head_ts);
-    // In front of the head, so a salute or a reach past it shows.
-    let arm_ts = arm_ts(pose, ts);
-    if let Some(main) = pose.carry {
-        corner::cube(pm, main, arm_ts.pre_translate(48.0, 109.0));
-    }
-    for a in pose.arms.iter().flatten() {
-        arm::draw_arm(pm, a, arm_ts);
+    let antenna = figure.antenna(pose);
+    draw_glow(pm, &antenna, stance.lamp(&antenna, pose.turn.sway), ts);
+    figure.draw(pm, pose, &stance);
+    if let Some(chest) = stance.chest() {
+        draw_sparks(pm, pose.crackle, ts.pre_concat(chest));
     }
     if let Some(p) = pose.bolt {
-        draw_bolt(pm, p, ts);
+        // From the side of him that is to the right.
+        let (s, c) = pose.turn.body.to_radians().sin_cos();
+        let side = 31.0 * c.abs() + 19.0 * s.abs();
+        draw_bolt(pm, p, ts.pre_translate(side - 31.0, 0.0));
     }
 }
 
@@ -448,170 +408,24 @@ fn draw_bolt(pm: &mut Pixmap, p: f32, ts: Transform) {
     dot(pm, 0.0, 0.0, 0.9, with_alpha(STEEL_SHADOW, alpha), ts);
 }
 
-/// A small warm flame under each end of the tread; the two frames differ in length.
-fn draw_thruster(pm: &mut Pixmap, frame: u8, ts: Transform) {
+/// A small warm flame, straight down from the origin; the two frames differ in length.
+fn draw_flame(pm: &mut Pixmap, frame: u8, ts: Transform) {
     let len = if frame == 1 { 5.0 } else { 3.5 };
-    for x in [TREAD_LEFT + 13.0, TREAD_RIGHT - 13.0] {
-        let top = 113.0;
-        let mut pb = PathBuilder::new();
-        pb.move_to(x - 2.6, top);
-        pb.quad_to(x - 2.0, top + len * 0.7, x, top + len);
-        pb.quad_to(x + 2.0, top + len * 0.7, x + 2.6, top);
-        pb.close();
-        if let Some(flame) = pb.finish() {
-            fill(
-                pm,
-                &flame,
-                vgrad(
-                    top,
-                    top + len,
-                    with_alpha(AMBER, 0.9),
-                    with_alpha(ALERT, 0.0),
-                ),
-                ts,
-            );
-        }
-        dot(pm, x, top + 0.8, 1.2, with_alpha(AMBER_HOT, 0.9), ts);
+    let mut pb = PathBuilder::new();
+    pb.move_to(-2.6, 0.0);
+    pb.quad_to(-2.0, len * 0.7, 0.0, len);
+    pb.quad_to(2.0, len * 0.7, 2.6, 0.0);
+    pb.close();
+    if let Some(flame) = pb.finish() {
+        let (hot, gone) = (with_alpha(AMBER, 0.9), with_alpha(ALERT, 0.0));
+        fill(pm, &flame, vgrad(0.0, len, hot, gone), ts);
     }
+    dot(pm, 0.0, 0.8, 1.2, with_alpha(AMBER_HOT, 0.9), ts);
 }
 
-fn draw_body(pm: &mut Pixmap, tread: f32, crackle: u8, crouch: f32, base: Transform) {
-    // Crouching squashes the torso (and what's on it) down toward the tread.
-    let ts = base
-        .pre_translate(0.0, PIVOT.1)
-        .pre_scale(1.0, 1.0 - (1.0 - CROUCH_TORSO) * crouch)
-        .pre_translate(0.0, -PIVOT.1);
-    // Torso: a sturdy little box, nearly as wide as the face screen, in old yellow paint.
-    let torso = rrect(29.0, 88.0, 62.0, 24.0, 10.0);
-    fill(pm, &torso, vgrad(88.0, 112.0, PAINT, PAINT_SHADE), ts);
-    // Grime where the rain runs off the shoulders.
-    stroke(
-        pm,
-        &line(36.0, 90.6, 84.0, 90.6),
-        with_alpha(Color::WHITE, 0.22),
-        1.4,
-        ts,
-    );
-    // Vent slots.
-    for i in 0..3 {
-        let y = 94.5 + i as f32 * 3.6;
-        stroke(
-            pm,
-            &line(38.0, y, 52.0, y),
-            with_alpha(RUST_DARK, 0.75),
-            1.8,
-            ts,
-        );
-    }
-    // Scratches through the paint.
-    for (a, b) in [((40.0, 102.0), (47.0, 99.5)), ((67.0, 91.5), (72.5, 92.0))] {
-        stroke(
-            pm,
-            &line(a.0, a.1, b.0, b.1),
-            with_alpha(BARE, 0.85),
-            0.9,
-            ts,
-        );
-    }
-    // Mismatched grey plate, bolted over a patched hole, lower right.
-    let plate = rrect(68.0, 93.5, 20.0, 10.5, 1.8);
-    fill(pm, &plate, vgrad(93.5, 104.0, STEEL_LIGHT, STEEL_DARK), ts);
-    stroke(pm, &plate, OUTLINE, 1.3, ts);
-    for (x, y) in [(70.6, 96.0), (85.4, 96.0), (70.6, 101.6), (85.4, 101.6)] {
-        dot(pm, x, y, 1.1, STEEL_SHADOW, ts);
-    }
-    stroke(pm, &torso, OUTLINE, 2.2, ts);
-    // Paint rubbed through to bare steel on the top corners.
-    for mirror in [false, true] {
-        let x = |v: f32| if mirror { 120.0 - v } else { v };
-        let mut pb = PathBuilder::new();
-        pb.move_to(x(30.9), 97.0);
-        pb.cubic_to(x(30.9), 92.0, x(34.0), 89.8, x(40.0), 89.8);
-        if let Some(p) = pb.finish() {
-            stroke(pm, &p, BARE, 2.0, ts);
-        }
-    }
-    // Rivets, each weeping a little rust.
-    for (x, y, len) in [(34.0, 92.8, 5.5), (86.5, 92.0, 4.0), (34.0, 100.5, 3.0)] {
-        stroke(
-            pm,
-            &line(x + 0.4, y + 1.0, x + 0.4, y + len),
-            with_alpha(RUST, 0.9),
-            1.2,
-            ts,
-        );
-        dot(pm, x, y, 1.5, STEEL_SHADOW, ts);
-        dot(pm, x - 0.3, y - 0.3, 0.6, BARE, ts);
-    }
-    // Rust blooming along the bottom of the paint.
-    for (x, y, r) in [(33.0, 101.0, 3.0), (51.0, 104.5, 2.2), (90.0, 100.0, 2.8)] {
-        dot(pm, x, y, r, with_alpha(RUST, 0.6), ts);
-        dot(
-            pm,
-            x + 0.4,
-            y + 0.6,
-            r * 0.5,
-            with_alpha(RUST_DARK, 0.6),
-            ts,
-        );
-    }
-    // Arm ports, one on each side.
-    for x in [arm::PORT_LEFT.0, 120.0 - arm::PORT_LEFT.0] {
-        let port = rrect(x - 3.0, arm::PORT_LEFT.1 - 3.5, 6.0, 7.0, 2.0);
-        fill(pm, &port, solid(STEEL_SHADOW), ts);
-        stroke(pm, &port, OUTLINE, 1.4, ts);
-    }
-    draw_grille(pm, crackle, ts);
-    // Status LED.
-    dot(pm, 78.0, 98.5, 2.4, AMBER, ts);
-    if let Some(p) = PathBuilder::from_circle(78.0, 98.5, 2.4) {
-        stroke(pm, &p, with_alpha(OUTLINE, 0.6), 1.0, ts);
-    }
-    draw_tread(pm, tread, base);
-    // Neck.
-    let neck = rrect(50.0, 84.0, 20.0, 7.0, 2.0);
-    fill(pm, &neck, solid(STEEL_SHADOW), ts);
-    stroke(pm, &neck, OUTLINE, 1.6, ts);
-}
-
-/// Where the speaker grille sits on the chest (old-box coords), and its radius.
-const GRILLE: (f32, f32, f32) = (60.0, 99.0, 6.0);
-
-/// The round speaker grille: four slots, a dent across it, and, while it's
-/// crackling, a few sparks around the rim (a different arrangement per frame).
-fn draw_grille(pm: &mut Pixmap, crackle: u8, ts: Transform) {
-    let (cx, cy, r) = GRILLE;
-    dot(pm, cx, cy, r, STEEL_SHADOW, ts);
-    for i in 0..4 {
-        let dy = -3.6 + i as f32 * 2.4;
-        let half = (r * r - (dy * dy + 1.0)).max(0.0).sqrt() - 0.8;
-        stroke(
-            pm,
-            &line(cx - half, cy + dy, cx + half, cy + dy),
-            with_alpha(OUTLINE, 0.85),
-            1.0,
-            ts,
-        );
-    }
-    if let Some(p) = PathBuilder::from_circle(cx, cy, r) {
-        stroke(pm, &p, OUTLINE, 1.4, ts);
-    }
-    // The dent: a bright edge and a dark one, slanting across the slots.
-    stroke(
-        pm,
-        &line(cx - 5.2, cy + 2.6, cx + 5.0, cy - 2.4),
-        with_alpha(BARE, 0.9),
-        0.9,
-        ts,
-    );
-    stroke(
-        pm,
-        &line(cx - 5.0, cy + 3.5, cx + 5.2, cy - 1.5),
-        with_alpha(OUTLINE, 0.9),
-        0.9,
-        ts,
-    );
-    // Sparks: short ticks pointing away from the grille.
+/// While his voice crackles: short ticks pointing away from the grille, at the origin, a
+/// different arrangement per frame.
+fn draw_sparks(pm: &mut Pixmap, crackle: u8, ts: Transform) {
     let ticks: &[(f32, f32)] = match crackle {
         1 => &[(-60.0, 9.0), (-160.0, 9.0), (15.0, 8.5)],
         2 => &[(-20.0, 9.0), (-110.0, 9.5), (175.0, 8.5)],
@@ -620,68 +434,28 @@ fn draw_grille(pm: &mut Pixmap, crackle: u8, ts: Transform) {
     };
     for (deg, from) in ticks {
         let (sin, cos) = deg.to_radians().sin_cos();
-        stroke(
-            pm,
-            &line(
-                cx + cos * from,
-                cy + sin * from,
-                cx + cos * (from + 3.0),
-                cy + sin * (from + 3.0),
-            ),
-            BOLT,
-            1.3,
-            ts,
-        );
-    }
-}
-
-/// Rubber tread band along the bottom; cleats scroll with horizontal travel.
-fn draw_tread(pm: &mut Pixmap, tread: f32, ts: Transform) {
-    let (top, h) = (104.0, 9.5);
-    let band = rrect(TREAD_LEFT, top, TREAD_RIGHT - TREAD_LEFT, h, h / 2.0);
-    fill(
-        pm,
-        &band,
-        vgrad(top, top + h, rgb(0x33, 0x3c, 0x48), rgb(0x1e, 0x25, 0x2e)),
-        ts,
-    );
-    // Cleats ride a loop as long as the band, so the same one is always the missing one.
-    // They fade out where the band curves round at each end.
-    let width = TREAD_RIGHT - TREAD_LEFT;
-    let lap = TREAD_SPACING * TREAD_CLEATS as f32;
-    for i in (0..TREAD_CLEATS).filter(|&i| i != MISSING_CLEAT) {
-        let pos = (tread + i as f32 * TREAD_SPACING).rem_euclid(lap);
-        let a = ((pos.min(width - pos) - 2.5) / 5.0).clamp(0.0, 1.0);
-        if a > 0.0 {
-            let x = TREAD_LEFT + pos;
-            let cleat = line(x, top + 2.2, x, top + h - 2.2);
-            stroke(pm, &cleat, with_alpha(rgb(0x5a, 0x68, 0x78), a), 2.0, ts);
-        }
-    }
-    stroke(pm, &band, OUTLINE, 2.0, ts);
-    // Rusty rollers at each end.
-    for x in [TREAD_LEFT + h / 2.0, TREAD_RIGHT - h / 2.0] {
-        let y = top + h / 2.0;
-        dot(pm, x, y, 3.3, RUST_DARK, ts);
-        if let Some(p) = PathBuilder::from_circle(x, y, 3.3) {
-            stroke(pm, &p, OUTLINE, 1.1, ts);
-        }
-        dot(pm, x, y, 1.1, RUST, ts);
-        dot(pm, x - 0.3, y - 0.3, 0.5, BARE, ts);
+        let to = from + GRILLE.2 / 2.0;
+        let tick = line(cos * from, sin * from, cos * to, sin * to);
+        stroke(pm, &tick, BOLT, 1.3, ts);
     }
 }
 
 /// The antenna's share of a mood.
 #[derive(Clone, Copy)]
-struct Antenna {
+pub struct Antenna {
     /// Bulb offset from its resting spot, logical px.
-    lean: (f32, f32),
-    bulb: Color,
+    pub lean: (f32, f32),
+    pub bulb: Color,
     /// Halo opacity.
     glow: f32,
 }
 
 impl Antenna {
+    /// As it is now, between two moods or not.
+    pub fn now(pose: &Pose) -> Antenna {
+        Antenna::of(pose.from).mix(Antenna::of(pose.expression), pose.blend)
+    }
+
     fn of(expression: Expression) -> Antenna {
         let (lean, bulb, glow) = match expression {
             Expression::Alert => ((-4.5, -2.0), AMBER_HOT, 0.9),
@@ -715,195 +489,349 @@ impl Antenna {
     }
 }
 
-/// `sway`: extra sideways offset of the bulb (logical px), so the antenna whips.
-fn draw_antenna(pm: &mut Pixmap, antenna: Antenna, sway: f32, ts: Transform) {
-    let Antenna {
-        lean: (dx, dy),
-        bulb: color,
-        glow,
-    } = antenna;
-    // Base cap.
-    let cap = rrect(54.0, 24.0, 12.0, 6.0, 2.0);
-    fill(pm, &cap, solid(STEEL_SHADOW), ts);
-    stroke(pm, &cap, OUTLINE, 1.6, ts);
-    // Stalk with a kink halfway up, like it's been sat on once: two halves, 12 degrees apart.
-    let (base, tip) = ((60.0_f32, 25.0_f32), (64.5 + sway + dx, 13.0 + dy));
-    let (cx, cy) = (tip.0 - base.0, tip.1 - base.1);
-    let (len, heading) = (cx.hypot(cy), cy.atan2(cx));
-    let first = heading - ANTENNA_KINK.to_radians() / 2.0;
-    let mid = (
-        base.0 + first.cos() * len / 2.0,
-        base.1 + first.sin() * len / 2.0,
+/// The light round his lamp, at `(x, y)`.
+fn draw_glow(pm: &mut Pixmap, antenna: &Antenna, (x, y): (f32, f32), ts: Transform) {
+    const R: f32 = 10.0;
+    let at = Point::from_xy(x, y);
+    let stops = vec![
+        GradientStop::new(0.0, with_alpha(antenna.bulb, antenna.glow)),
+        GradientStop::new(1.0, with_alpha(antenna.bulb, 0.0)),
+    ];
+    let light = RadialGradient::new(
+        at,
+        0.0,
+        at,
+        R,
+        stops,
+        SpreadMode::Pad,
+        Transform::identity(),
     );
-    let mut pb = PathBuilder::new();
-    pb.move_to(base.0, base.1);
-    pb.line_to(mid.0, mid.1);
-    pb.line_to(tip.0, tip.1);
-    if let Some(p) = pb.finish() {
-        stroke(pm, &p, OUTLINE, 2.6, ts);
-        stroke(pm, &p, with_alpha(BARE, 0.55), 0.8, ts);
+    if let (Some(halo), Some(light)) = (PathBuilder::from_circle(x, y, R), light) {
+        fill(pm, &halo, light, ts);
     }
-    // Bulb with its glow.
-    let (bx, by) = (64.5 + sway + dx, 10.5 + sway.abs() * 0.15 + dy);
-    if let Some(halo) = PathBuilder::from_circle(bx, by, 8.5) {
-        let shader = RadialGradient::new(
-            Point::from_xy(bx, by),
-            0.0,
-            Point::from_xy(bx, by),
-            8.5,
-            vec![
-                GradientStop::new(0.0, with_alpha(color, glow)),
-                GradientStop::new(1.0, with_alpha(color, 0.0)),
-            ],
-            SpreadMode::Pad,
-            Transform::identity(),
-        );
-        if let Some(s) = shader {
-            fill(pm, &halo, s, ts);
-        }
-    }
-    if let Some(bulb) = PathBuilder::from_circle(bx, by, 4.6) {
-        let shader = RadialGradient::new(
-            Point::from_xy(bx - 1.5, by - 1.5),
-            0.0,
-            Point::from_xy(bx - 1.5, by - 1.5),
-            5.5,
-            vec![
-                // The highlight fades with the glow, so a dark bulb looks off.
-                GradientStop::new(0.0, if glow > 0.0 { AMBER_HOT } else { color }),
-                GradientStop::new(1.0, color),
-            ],
-            SpreadMode::Pad,
-            Transform::identity(),
-        );
-        fill(pm, &bulb, shader.unwrap_or(solid(color)), ts);
-        stroke(pm, &bulb, OUTLINE, 1.6, ts);
-    }
-}
-
-/// The head's outline: a rounded box with a dent punched into the top-left corner.
-fn head_path() -> tiny_skia::Path {
-    let mut pb = PathBuilder::new();
-    pb.move_to(31.0, 28.0);
-    pb.line_to(89.0, 28.0);
-    pb.cubic_to(96.2, 28.0, 102.0, 33.8, 102.0, 41.0);
-    pb.line_to(102.0, 75.0);
-    pb.cubic_to(102.0, 82.2, 96.2, 88.0, 89.0, 88.0);
-    pb.line_to(31.0, 88.0);
-    pb.cubic_to(23.8, 88.0, 18.0, 82.2, 18.0, 75.0);
-    pb.line_to(18.0, 41.0);
-    // The dent: the corner is knocked in toward the screen.
-    pb.cubic_to(18.0, 38.0, 19.0, 36.0, 21.0, 34.5);
-    pb.line_to(26.5, 37.0);
-    pb.line_to(25.0, 31.0);
-    pb.cubic_to(27.0, 29.0, 28.5, 28.0, 31.0, 28.0);
-    pb.close();
-    pb.finish().expect("head outline has area")
-}
-
-fn draw_head(pm: &mut Pixmap, ts: Transform) {
-    // Ear bolts behind the head.
-    for x in [12.0, 101.0] {
-        let ear = rrect(x, 47.0, 7.0, 20.0, 3.0);
-        fill(pm, &ear, solid(STEEL_SHADOW), ts);
-        stroke(pm, &ear, OUTLINE, 1.8, ts);
-    }
-
-    let head = head_path();
-    fill(pm, &head, vgrad(28.0, 88.0, PAINT, PAINT_SHADE), ts);
-    // Top sheen.
-    stroke(
-        pm,
-        &line(34.0, 32.8, 62.0, 32.8),
-        with_alpha(Color::WHITE, 0.3),
-        2.0,
-        ts,
-    );
-    // A long scratch through the paint to the steel, and a few chips.
-    stroke(
-        pm,
-        &line(44.0, 36.0, 56.0, 31.2),
-        with_alpha(BARE, 0.9),
-        0.9,
-        ts,
-    );
-    for (x, y, r) in [(70.0, 35.0, 1.1), (37.0, 85.0, 1.0), (82.0, 85.0, 1.3)] {
-        dot(pm, x, y, r, BARE, ts);
-    }
-    // Battle scuffs, top right.
-    stroke(
-        pm,
-        &line(87.0, 34.0, 93.0, 39.0),
-        with_alpha(RUST_DARK, 0.55),
-        1.2,
-        ts,
-    );
-    stroke(
-        pm,
-        &line(91.0, 33.0, 96.0, 37.5),
-        with_alpha(RUST_DARK, 0.4),
-        1.0,
-        ts,
-    );
-    // Rust creeping up from the bottom edge, and running down from the scuffs.
-    for (x, y, r, a) in [
-        (22.5, 80.0, 3.4, 0.55),
-        (28.0, 85.0, 2.8, 0.6),
-        (41.0, 86.2, 2.2, 0.5),
-        (98.5, 70.0, 2.6, 0.5),
-        (93.0, 79.0, 3.0, 0.55),
-    ] {
-        dot(pm, x, y, r, with_alpha(RUST, a), ts);
-        dot(pm, x, y + 0.5, r * 0.5, with_alpha(RUST_DARK, a), ts);
-    }
-    stroke(
-        pm,
-        &line(90.5, 39.5, 91.3, 47.0),
-        with_alpha(RUST, 0.7),
-        1.2,
-        ts,
-    );
-    // Rivets, one with a rust streak below it.
-    stroke(
-        pm,
-        &line(96.4, 84.0, 96.4, 87.0),
-        with_alpha(RUST, 0.8),
-        1.1,
-        ts,
-    );
-    for x in [24.0, 96.0] {
-        dot(pm, x, 83.0, 1.6, STEEL_SHADOW, ts);
-    }
-    stroke(pm, &head, OUTLINE, 2.6, ts);
-    // Paint rubbed through to bare steel along the top-right corner, and the dent's rim.
-    let mut pb = PathBuilder::new();
-    pb.move_to(88.0, 29.7);
-    pb.cubic_to(94.0, 29.7, 100.3, 34.0, 100.3, 40.0);
-    if let Some(p) = pb.finish() {
-        stroke(pm, &p, BARE, 1.8, ts);
-    }
-    stroke(
-        pm,
-        &line(21.6, 35.6, 26.0, 37.7),
-        with_alpha(RUST_DARK, 0.8),
-        1.0,
-        ts,
-    );
-
-    // Face screen.
-    let screen = rrect(26.0, 40.0, 68.0, 40.0, 9.0);
-    fill(
-        pm,
-        &screen,
-        vgrad(40.0, 80.0, SCREEN_TOP, SCREEN_BOTTOM),
-        ts,
-    );
-    stroke(pm, &screen, rgb(0x2b, 0x3a, 0x48), 1.6, ts);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render::arm::{Move, Side, pose_at};
+    use crate::render::solid::CLEATS;
+    use std::time::{Duration, Instant};
+
+    fn render_at(pose: Pose, scale: f32) -> Pixmap {
+        let size = |v: f32| (v * scale) as u32;
+        let mut pm = Pixmap::new(size(BOX.0), size(BOX.1)).unwrap();
+        draw_robot(&mut pm, &pose, scale);
+        pm
+    }
+
+    fn render(pose: Pose) -> Pixmap {
+        render_at(pose, 2.0)
+    }
+
+    fn alpha(pm: &Pixmap, x: u32, y: u32) -> u8 {
+        pm.pixel(x, y).unwrap().alpha()
+    }
+
+    fn with_body(body: Body) -> Pose {
+        Pose {
+            body,
+            ..Pose::rest()
+        }
+    }
+
+    fn facing(body: f32, head: f32) -> Turn {
+        Turn {
+            body,
+            head,
+            ..Turn::default()
+        }
+    }
+
+    fn turned(body: f32, head: f32) -> Pose {
+        Pose {
+            turn: facing(body, head),
+            ..Pose::rest()
+        }
+    }
+
+    /// Solid bounding box: (left, top, right, bottom), inclusive.
+    fn solid_box(pm: &Pixmap) -> (u32, u32, u32, u32) {
+        let mut b = (u32::MAX, u32::MAX, 0, 0);
+        for y in 0..pm.height() {
+            for x in 0..pm.width() {
+                if alpha(pm, x, y) > 128 {
+                    b = (b.0.min(x), b.1.min(y), b.2.max(x), b.3.max(y));
+                }
+            }
+        }
+        b
+    }
+
+    fn glowing(pm: &Pixmap) -> usize {
+        let glow = |p: &&tiny_skia::PremultipliedColorU8| p.green() > 200 && p.red() < 160;
+        pm.pixels().iter().filter(glow).count()
+    }
+
+    #[test]
+    fn he_turns_and_his_face_goes_with_his_head() {
+        let lit = |body, head| glowing(&render(turned(body, head)));
+        let ahead = lit(0.0, 0.0);
+        assert!(ahead > 500);
+        assert!(lit(60.0, 60.0) > ahead / 4, "still in view side on");
+        assert_eq!(lit(180.0, 180.0), 0, "and gone from behind");
+        assert!(lit(180.0, 0.0) > ahead / 2, "whichever way the body is");
+        // Side on he shows less of his width.
+        let wide = |yaw| {
+            let b = solid_box(&render(turned(yaw, yaw)));
+            b.2 - b.0
+        };
+        assert!(wide(90.0) + 40 < wide(0.0));
+    }
+
+    #[test]
+    fn his_dent_stays_on_his_own_side() {
+        // What he faces for a script doesn't flip him any more.
+        let left = with_body(Body {
+            facing: Facing::Left,
+            ..Body::NEUTRAL
+        });
+        assert_eq!(render(left).data(), render(Pose::rest()).data());
+        // Only which way he leans.
+        let lean = |facing| {
+            let body = Body {
+                facing,
+                lean: 20.0,
+                ..Body::NEUTRAL
+            };
+            let b = solid_box(&render(with_body(body)));
+            b.0 + b.2
+        };
+        assert!(lean(Facing::Left) + 20 < lean(Facing::Right));
+    }
+
+    #[test]
+    fn nothing_he_does_is_cut_off_by_the_window() {
+        use crate::act::player::Player;
+        use crate::act::script::Catalogue;
+        use crate::render::animation::Animator;
+        let whole = |pose: Pose, what: &str| {
+            let pm = render_at(pose, 1.0);
+            let (w, h) = (pm.width(), pm.height());
+            let edge = (0..w)
+                .flat_map(|x| [(x, 0), (x, h - 1)])
+                .chain((0..h).flat_map(|y| [(0, y), (w - 1, y)]));
+            for (x, y) in edge {
+                assert!(alpha(&pm, x, y) < 90, "{what}: ({x},{y}) {:?}", pose.body);
+            }
+        };
+        let catalogue = Catalogue::builtin();
+        let t0 = Instant::now();
+        // Each direction on its own thread: they have nothing to do with each other.
+        std::thread::scope(|s| {
+            for (i, yaw) in [18.0_f32, -18.0, 60.0, -60.0].into_iter().enumerate() {
+                let (catalogue, whole) = (&catalogue, &whole);
+                s.spawn(move || {
+                    for id in catalogue.ids() {
+                        let mut player = Player::new(catalogue.get(id).unwrap(), t0, i as u64);
+                        let mut animator = Animator::new(t0, 1);
+                        // Two minutes at most; what repeats has shown itself by then.
+                        for frame in 0..1200 {
+                            let now = t0 + Duration::from_millis(frame * 100);
+                            // There at once, wherever it is.
+                            let beat = player.step(now, true);
+                            for (side, m) in beat.gestures {
+                                animator.gesture(now, m, side);
+                            }
+                            let base = animator.pose(now);
+                            let facing = if yaw < 0.0 {
+                                Facing::Left
+                            } else {
+                                Facing::Right
+                            };
+                            let body = Body {
+                                facing,
+                                ..beat.body.unwrap_or(Body::NEUTRAL)
+                            };
+                            let busy = body
+                                != with_body(Body {
+                                    facing,
+                                    ..Body::NEUTRAL
+                                })
+                                .body
+                                || base.arms.iter().any(Option::is_some);
+                            // A sample is enough: the moves take a second or so.
+                            if busy && (frame + i as u64).is_multiple_of(4) {
+                                let turn = self::facing(yaw, yaw);
+                                whole(Pose { body, turn, ..base }, id);
+                            }
+                            if player.done() {
+                                break;
+                            }
+                        }
+                    }
+                });
+            }
+        });
+        // And thrown about while he stands.
+        for lean in [-9.0, 9.0] {
+            for yaw in [-60.0, 0.0, 60.0] {
+                let mut pose = turned(yaw, yaw);
+                pose.turn.lean = lean;
+                pose.turn.squash = 0.1;
+                pose.turn.sway = lean;
+                pose.bob = 2.0;
+                whole(pose, "thrown");
+                // Flying, he tilts the way he goes.
+                pose.turn.tilt = 16.0_f32.copysign(lean);
+                whole(pose, "flying");
+            }
+        }
+    }
+
+    #[test]
+    fn a_kept_picture_is_the_same_as_a_fresh_one() {
+        let mut r = RobotRenderer::new(2.0);
+        let arm = pose_at(Move::Wave, Side::Left, Duration::from_millis(400));
+        let lean = Turn {
+            lean: -4.3,
+            sway: 3.0,
+            squash: 0.04,
+            ..facing(60.0, 41.0)
+        };
+        // In an order where each keeps some part of the one before.
+        let poses = [
+            Pose::rest(),
+            Pose {
+                bob: 1.5,
+                eye_open: 0.3,
+                ..Pose::rest()
+            },
+            turned(0.0, 20.0),
+            Pose {
+                arms: [arm, None],
+                ..turned(0.0, 20.0)
+            },
+            Pose {
+                bob: -2.0,
+                carry: Some(true),
+                ..turned(0.0, 20.0)
+            },
+            Pose {
+                expression: Expression::Annoyed,
+                from: Expression::Annoyed,
+                ..turned(0.0, 20.0)
+            },
+            Pose {
+                turn: lean,
+                tread: -17.0,
+                ..Pose::rest()
+            },
+            Pose {
+                turn: lean,
+                tread: 3.0,
+                head: (1.5, 0.0),
+                ..Pose::rest()
+            },
+            Pose::rest(),
+        ];
+        for pose in poses.iter().chain(&poses) {
+            let mut kept = Pixmap::new(320, 280).unwrap();
+            r.render(&mut kept, pose);
+            let mut fresh = Pixmap::new(320, 280).unwrap();
+            RobotRenderer::new(2.0).render(&mut fresh, pose);
+            assert!(kept.data() == fresh.data(), "{pose:?}");
+        }
+        assert!(r.sprites.len() < 6, "only what lasts is kept");
+    }
+
+    #[test]
+    fn an_angle_he_only_turns_through_is_not_kept() {
+        let mut r = RobotRenderer::new(1.0);
+        let mut pm = Pixmap::new(160, 140).unwrap();
+        for yaw in 0..60 {
+            r.render(&mut pm, &turned(yaw as f32, yaw as f32));
+        }
+        assert_eq!(r.sprites.len(), 0);
+        for _ in 0..3 {
+            r.render(&mut pm, &turned(60.0, 60.0));
+        }
+        assert_eq!(r.sprites.len(), 1);
+    }
+
+    #[test]
+    fn any_size_can_be_drawn() {
+        for scale in [0.05, 0.18, 0.5, 1.25, 3.0] {
+            let pm = render_at(turned(18.0, -20.0), scale);
+            assert!(pm.pixels().iter().any(|p| p.alpha() > 0), "{scale}");
+        }
+    }
+
+    #[test]
+    fn he_is_only_drawn_again_for_what_shows() {
+        let r = RobotRenderer::new(2.0);
+        let rest = r.key(&Pose::rest());
+        let key = |turn| {
+            r.key(&Pose {
+                turn,
+                ..Pose::rest()
+            })
+        };
+        assert_eq!(key(facing(0.1, -0.2)), rest);
+        assert_ne!(key(facing(1.0, 0.0)), rest);
+        assert_ne!(key(facing(0.0, 1.0)), rest);
+        let pushed = Turn {
+            lean: 1.0,
+            ..Turn::default()
+        };
+        assert_ne!(key(pushed), rest);
+    }
+
+    #[test]
+    fn lean_stops_at_its_limit() {
+        let at = |lean| {
+            render(with_body(Body {
+                lean,
+                ..Body::NEUTRAL
+            }))
+        };
+        assert_ne!(at(0.0).data(), at(20.0).data());
+        assert_eq!(at(25.0).data(), at(90.0).data());
+    }
+
+    #[test]
+    fn he_stands_and_lies_on_the_floor() {
+        for yaw in [-60.0, -18.0, 0.0, 18.0, 60.0] {
+            let floor = |body| {
+                let pose = Pose {
+                    body,
+                    ..turned(yaw, yaw)
+                };
+                solid_box(&render(pose)).3
+            };
+            let n = Body::NEUTRAL;
+            let standing = floor(n);
+            for (what, body) in [
+                ("lying", Body { lie: 1.0, ..n }),
+                ("starting to lie down", Body { lie: 0.25, ..n }),
+                ("half lying", Body { lie: 0.5, ..n }),
+                ("nearly lying", Body { lie: 0.75, ..n }),
+                (
+                    "lying the other way",
+                    Body {
+                        lie: 1.0,
+                        facing: Facing::Left,
+                        ..n
+                    },
+                ),
+                ("leaning", Body { lean: 20.0, ..n }),
+                ("crouched", Body { crouch: 1.0, ..n }),
+            ] {
+                let off = floor(body).abs_diff(standing);
+                assert!(off <= 10, "{what} at {yaw}: {off} px off the floor");
+            }
+        }
+    }
 
     #[test]
     fn sad_and_crying_droop_the_antenna() {
@@ -913,21 +841,6 @@ mod tests {
             assert!(a.lean.0 > rest.lean.0 && a.lean.1 > rest.lean.1, "{e:?}");
             assert!(a.glow < rest.glow, "{e:?}");
         }
-    }
-    use crate::render::arm::{Move, Side, pose_at};
-    use std::time::Duration;
-
-    #[test]
-    fn no_arm_means_the_same_key_as_before() {
-        let r = RobotRenderer::new(2.0);
-        assert_eq!(
-            r.key(&Pose::rest()),
-            r.key(&Pose {
-                arms: [None, None],
-                ..Pose::rest()
-            })
-        );
-        assert!(r.key(&Pose::rest()).arms.iter().all(Option::is_none));
     }
 
     #[test]
@@ -947,215 +860,6 @@ mod tests {
             2.0,
         );
         assert_ne!(a.data(), b.data());
-    }
-
-    #[test]
-    fn renders_with_arm_and_head_offset() {
-        let mut r = RobotRenderer::new(2.0);
-        let mut pm = Pixmap::new(320, 280).unwrap();
-        let arm = pose_at(Move::Tap, Side::Left, Duration::from_millis(300));
-        r.render(
-            &mut pm,
-            &Pose {
-                arms: [arm, None],
-                head: (4.0, 1.0),
-                ..Pose::rest()
-            },
-        );
-        let with_lag = pm.data().to_vec();
-        r.render(
-            &mut pm,
-            &Pose {
-                arms: [arm, None],
-                ..Pose::rest()
-            },
-        );
-        assert_ne!(with_lag, pm.data());
-        // The arm is drawn even on the cached path's turf.
-        let mut plain = Pixmap::new(320, 280).unwrap();
-        r.render(&mut plain, &Pose::rest());
-        assert_ne!(plain.data(), pm.data());
-    }
-
-    fn with_body(body: Body) -> Pose {
-        Pose {
-            body,
-            ..Pose::rest()
-        }
-    }
-
-    /// Opaque bounding box: (left, top, right, bottom), inclusive.
-    fn opaque_box(pm: &Pixmap) -> (u32, u32, u32, u32) {
-        let mut b = (u32::MAX, u32::MAX, 0, 0);
-        for y in 0..pm.height() {
-            for x in 0..pm.width() {
-                if alpha(pm, x, y) > 0 {
-                    b = (b.0.min(x), b.1.min(y), b.2.max(x), b.3.max(y));
-                }
-            }
-        }
-        b
-    }
-
-    #[test]
-    fn facing_left_is_a_mirror() {
-        let right = render(with_body(Body::NEUTRAL));
-        let left = render(with_body(Body {
-            facing: Facing::Left,
-            ..Body::NEUTRAL
-        }));
-        let (w, h) = (right.width(), right.height());
-        let same = (0..h)
-            .flat_map(|y| (0..w).map(move |x| (x, y)))
-            .filter(|&(x, y)| alpha(&right, w - 1 - x, y) > 0 || alpha(&left, x, y) > 0)
-            .collect::<Vec<_>>();
-        let total = same.len();
-        let same = same
-            .into_iter()
-            .filter(|&(x, y)| right.pixel(w - 1 - x, y) == left.pixel(x, y))
-            .count();
-        assert!(total > 5000, "figure should cover many pixels");
-        assert!(
-            same as f32 >= 0.98 * total as f32,
-            "only {same} of {total} figure pixels match"
-        );
-        assert_ne!(right.data(), left.data());
-    }
-
-    #[test]
-    fn crouch_lowers_the_head() {
-        let top = |crouch| {
-            opaque_box(&render(with_body(Body {
-                crouch,
-                ..Body::NEUTRAL
-            })))
-            .1
-        };
-        let (up, down) = (top(0.0), top(1.0));
-        assert!(down >= up + 6, "top row {up} -> {down}");
-    }
-
-    #[test]
-    fn lying_is_wider_than_tall() {
-        let b = opaque_box(&render(with_body(Body {
-            lie: 1.0,
-            ..Body::NEUTRAL
-        })));
-        let (w, h) = (b.2 - b.0, b.3 - b.1);
-        assert!(w > h, "{w} x {h}");
-        // And he stays inside the window.
-        assert!(b.0 > 0 && b.2 < 319 && b.3 < 279, "{b:?}");
-    }
-
-    #[test]
-    fn lean_and_tilt_move_things_and_clamp() {
-        let at = |body| render(with_body(body));
-        let rest = at(Body::NEUTRAL);
-        for body in [
-            Body {
-                lean: 20.0,
-                ..Body::NEUTRAL
-            },
-            Body {
-                head_tilt: 20.0,
-                ..Body::NEUTRAL
-            },
-            Body {
-                spin: 0.3,
-                ..Body::NEUTRAL
-            },
-        ] {
-            assert_ne!(rest.data(), at(body).data(), "{body:?}");
-        }
-        let (a, b) = (
-            at(Body {
-                lean: 25.0,
-                ..Body::NEUTRAL
-            }),
-            at(Body {
-                lean: 90.0,
-                ..Body::NEUTRAL
-            }),
-        );
-        assert_eq!(a.data(), b.data(), "lean clamps at 25");
-        // Edge-on still draws something.
-        let edge = at(Body {
-            spin: 0.5,
-            ..Body::NEUTRAL
-        });
-        assert!(opaque_box(&edge).2 > 0);
-    }
-
-    #[test]
-    fn spin_past_half_is_mirrored() {
-        let at = |spin| {
-            render(with_body(Body {
-                spin,
-                ..Body::NEUTRAL
-            }))
-        };
-        let (a, b) = (at(0.25), at(0.75));
-        let (w, h) = (a.width(), a.height());
-        let covered: Vec<_> = (0..h)
-            .flat_map(|y| (0..w).map(move |x| (x, y)))
-            .filter(|&(x, y)| alpha(&a, w - 1 - x, y) > 0 || alpha(&b, x, y) > 0)
-            .collect();
-        let same = covered
-            .iter()
-            .filter(|&&(x, y)| a.pixel(w - 1 - x, y) == b.pixel(x, y))
-            .count();
-        assert!(covered.len() > 3000, "figure should cover many pixels");
-        assert!(same as f32 >= 0.98 * covered.len() as f32);
-    }
-
-    #[test]
-    fn the_sprite_path_serves_neutral_bodies_and_matches_a_direct_draw() {
-        let mut r = RobotRenderer::new(2.0);
-        let posed = [
-            Body {
-                facing: Facing::Left,
-                ..Body::NEUTRAL
-            },
-            Body {
-                crouch: 0.6,
-                hop: 3.0,
-                ..Body::NEUTRAL
-            },
-            Body {
-                lean: -12.0,
-                head_tilt: 9.0,
-                ..Body::NEUTRAL
-            },
-            Body {
-                lie: 0.5,
-                spin: 0.2,
-                ..Body::NEUTRAL
-            },
-        ];
-        for body in posed {
-            let pose = with_body(body);
-            let mut cached = Pixmap::new(320, 280).unwrap();
-            r.render(&mut cached, &pose);
-            let snapped = Pose {
-                bob: -body.hop,
-                body: Body {
-                    hop: 0.0,
-                    ..body.snapped()
-                },
-                ..Pose::rest()
-            };
-            let direct = render(snapped);
-            let worst = direct
-                .data()
-                .iter()
-                .zip(cached.data())
-                .map(|(a, b)| a.abs_diff(*b))
-                .max()
-                .unwrap();
-            assert!(worst <= 3, "{body:?} differs by {worst}");
-        }
-        // Only facing joins the sprite cache; a posed body is drawn fresh.
-        assert_eq!(r.sprites.len(), 1);
     }
 
     #[test]
@@ -1194,195 +898,6 @@ mod tests {
         );
     }
 
-    /// Dev aid: `SKIPPER_PREVIEW=/tmp/body.png cargo test -p skipper body_sheet -- --ignored`
-    #[test]
-    #[ignore]
-    fn body_sheet() {
-        let path = std::env::var("SKIPPER_PREVIEW").expect("set SKIPPER_PREVIEW");
-        let n = Body::NEUTRAL;
-        let rows: [(&str, [Body; 3]); 6] = [
-            (
-                "facing",
-                [
-                    n,
-                    Body {
-                        facing: Facing::Left,
-                        ..n
-                    },
-                    n,
-                ],
-            ),
-            (
-                "crouch",
-                [Body { crouch: 0.5, ..n }, Body { crouch: 1.0, ..n }, n],
-            ),
-            (
-                "lean",
-                [
-                    Body { lean: 12.0, ..n },
-                    Body { lean: 25.0, ..n },
-                    Body { lean: -25.0, ..n },
-                ],
-            ),
-            (
-                "tilt",
-                [
-                    Body {
-                        head_tilt: 15.0,
-                        ..n
-                    },
-                    Body {
-                        head_tilt: 30.0,
-                        ..n
-                    },
-                    Body {
-                        head_tilt: -30.0,
-                        ..n
-                    },
-                ],
-            ),
-            (
-                "spin",
-                [
-                    Body { spin: 0.25, ..n },
-                    Body { spin: 0.5, ..n },
-                    Body { spin: 0.75, ..n },
-                ],
-            ),
-            (
-                "lie",
-                [
-                    Body { lie: 0.5, ..n },
-                    Body { lie: 1.0, ..n },
-                    Body {
-                        lie: 1.0,
-                        facing: Facing::Left,
-                        ..n
-                    },
-                ],
-            ),
-        ];
-        let mut sheet = Pixmap::new(320 * 3, 280 * rows.len() as u32).unwrap();
-        sheet.fill(Color::from_rgba8(0xd8, 0xdd, 0xe3, 255));
-        for (row, (_, bodies)) in rows.iter().enumerate() {
-            for (col, body) in bodies.iter().enumerate() {
-                let arm = pose_at(Move::Wave, Side::Left, Duration::from_millis(400));
-                let pose = Pose {
-                    arms: [arm, None],
-                    body: *body,
-                    ..Pose::rest()
-                };
-                sheet.draw_pixmap(
-                    col as i32 * 320,
-                    row as i32 * 280,
-                    render(pose).as_ref(),
-                    &Default::default(),
-                    Default::default(),
-                    None,
-                );
-            }
-        }
-        sheet.save_png(path).unwrap();
-    }
-
-    /// Dev aid: `SKIPPER_PREVIEW=/tmp/arms.png cargo test -p skipper arm_sheet -- --ignored`
-    #[test]
-    #[ignore]
-    fn arm_sheet() {
-        let path = std::env::var("SKIPPER_PREVIEW").expect("set SKIPPER_PREVIEW");
-        // Every move at a quarter, the midpoint on each side and on both at once,
-        // and three quarters.
-        let cols = 5u32;
-        let mut sheet = Pixmap::new(320 * cols, 280 * Move::ALL.len() as u32).unwrap();
-        sheet.fill(Color::from_rgba8(0xd8, 0xdd, 0xe3, 255));
-        for (row, m) in Move::ALL.iter().enumerate() {
-            let at = |num: u32| m.length() * num / 4;
-            let shots = [
-                [pose_at(*m, Side::Left, at(1)), None],
-                [pose_at(*m, Side::Left, at(2)), None],
-                [None, pose_at(*m, Side::Right, at(2))],
-                [
-                    pose_at(*m, Side::Left, at(2)),
-                    pose_at(*m, Side::Right, at(2)),
-                ],
-                [pose_at(*m, Side::Left, at(3)), None],
-            ];
-            for (col, arms) in shots.into_iter().enumerate() {
-                let mut pm = Pixmap::new(320, 280).unwrap();
-                draw_robot(
-                    &mut pm,
-                    &Pose {
-                        arms,
-                        ..Pose::rest()
-                    },
-                    2.0,
-                );
-                sheet.draw_pixmap(
-                    (col as u32 * 320) as i32,
-                    (row * 280) as i32,
-                    pm.as_ref(),
-                    &Default::default(),
-                    Default::default(),
-                    None,
-                );
-            }
-        }
-        sheet.save_png(path).unwrap();
-    }
-
-    /// Dev aid: `SKIPPER_PREVIEW=/tmp/faces.png cargo test -p skipper face_sheet -- --ignored`
-    #[test]
-    #[ignore]
-    fn face_sheet() {
-        let path = std::env::var("SKIPPER_PREVIEW").expect("set SKIPPER_PREVIEW");
-        let faces = [
-            Expression::Idle,
-            Expression::Alert,
-            Expression::Pleased,
-            Expression::Annoyed,
-            Expression::Sleeping,
-            Expression::Thinking,
-        ];
-        let mut sheet = Pixmap::new(320 * faces.len() as u32, 280).unwrap();
-        sheet.fill(Color::from_rgba8(0xd8, 0xdd, 0xe3, 255));
-        for (col, e) in faces.iter().enumerate() {
-            let mut pm = Pixmap::new(320, 280).unwrap();
-            let pose = Pose {
-                expression: *e,
-                from: *e,
-                blend: 1.0,
-                eye_open: if *e == Expression::Sleeping { 0.0 } else { 1.0 },
-                ..Pose::rest()
-            };
-            draw_robot(&mut pm, &pose, 2.0);
-            sheet.draw_pixmap(
-                col as i32 * 320,
-                0,
-                pm.as_ref(),
-                &Default::default(),
-                Default::default(),
-                None,
-            );
-        }
-        sheet.save_png(path).unwrap();
-    }
-
-    fn alpha(pm: &Pixmap, x: u32, y: u32) -> u8 {
-        pm.pixel(x, y).unwrap().alpha()
-    }
-
-    #[test]
-    fn figure_is_centred_horizontally() {
-        let mut pm = Pixmap::new(BOX.0 as u32, BOX.1 as u32).unwrap();
-        draw_robot(&mut pm, &Pose::rest(), 1.0);
-        let cols: Vec<u32> = (0..pm.width())
-            .filter(|&x| (0..pm.height()).any(|y| alpha(&pm, x, y) > 0))
-            .collect();
-        let (first, last) = (*cols.first().unwrap(), *cols.last().unwrap());
-        assert!(first >= 15, "left edge at {first}");
-        assert!(pm.width() - 1 - last >= 15, "right edge at {last}");
-    }
-
     #[test]
     fn robot_corners_transparent_center_opaque() {
         let mut pm = Pixmap::new(320, 280).unwrap();
@@ -1391,71 +906,6 @@ mod tests {
             assert_eq!(alpha(&pm, x, y), 0, "corner ({x},{y}) should be clear");
         }
         assert_eq!(alpha(&pm, 160, 140), 255, "face should be opaque");
-    }
-
-    /// Dev aid: `SKIPPER_PREVIEW=/tmp/x.png cargo test preview -- --ignored`
-    #[test]
-    #[ignore]
-    fn preview_png() {
-        let path = std::env::var("SKIPPER_PREVIEW").expect("set SKIPPER_PREVIEW");
-        let mut pm = Pixmap::new(640, 560).unwrap();
-        draw_robot(&mut pm, &Pose::rest(), 4.0);
-        pm.save_png(&path).unwrap();
-        let swing = Pose {
-            head: (-6.0, 1.5),
-            tread: 3.0,
-            ..Pose::rest()
-        };
-        draw_robot(&mut pm, &swing, 4.0);
-        pm.save_png(path.replace(".png", "-moving.png")).unwrap();
-    }
-
-    #[test]
-    fn cached_renderer_matches_direct_draw() {
-        let mut r = RobotRenderer::new(2.0);
-        for pose in [
-            Pose::rest(),
-            Pose {
-                bob: 1.5,
-                ..Pose::rest()
-            },
-            Pose {
-                bob: -2.0,
-                eye_open: 0.3,
-                ..Pose::rest()
-            },
-            Pose {
-                tread: 3.2,
-                ..Pose::rest()
-            },
-            Pose {
-                head: (4.3, -1.2),
-                tread: -17.0,
-                bob: 1.0,
-                ..Pose::rest()
-            },
-        ] {
-            let px = |v: f32| (v * 2.0).round() / 2.0;
-            let snapped = Pose {
-                bob: px(pose.bob),
-                eye_open: (pose.eye_open * 20.0).round() / 20.0,
-                head: (px(pose.head.0), px(pose.head.1)),
-                tread: px(pose.tread),
-                ..pose
-            };
-            let mut direct = Pixmap::new(320, 280).unwrap();
-            draw_robot(&mut direct, &snapped, 2.0);
-            let mut cached = Pixmap::new(320, 280).unwrap();
-            r.render(&mut cached, &pose);
-            let worst = direct
-                .data()
-                .iter()
-                .zip(cached.data())
-                .map(|(a, b)| a.abs_diff(*b))
-                .max()
-                .unwrap();
-            assert!(worst <= 3, "cached frame differs by {worst} for {pose:?}");
-        }
     }
 
     #[test]
@@ -1485,12 +935,6 @@ mod tests {
             },
         );
         assert_eq!(pm.data(), fire(1).data());
-    }
-
-    fn render(pose: Pose) -> Pixmap {
-        let mut pm = Pixmap::new(320, 280).unwrap();
-        draw_robot(&mut pm, &pose, 2.0);
-        pm
     }
 
     #[test]
@@ -1556,91 +1000,15 @@ mod tests {
         );
     }
 
-    /// Dev aid: `SKIPPER_PREVIEW=/tmp/x.png cargo test crackle_sheet -- --ignored`
-    #[test]
-    #[ignore]
-    fn crackle_sheet() {
-        let path = std::env::var("SKIPPER_PREVIEW").expect("set SKIPPER_PREVIEW");
-        let mut sheet = Pixmap::new(4 * 320, 280).unwrap();
-        for c in 0..4u8 {
-            let mut pm = Pixmap::new(320, 280).unwrap();
-            draw_robot(
-                &mut pm,
-                &Pose {
-                    crackle: c,
-                    ..Pose::rest()
-                },
-                2.0,
-            );
-            sheet.draw_pixmap(
-                c as i32 * 320,
-                0,
-                pm.as_ref(),
-                &tiny_skia::PixmapPaint::default(),
-                Transform::identity(),
-                None,
-            );
-        }
-        sheet.save_png(path).unwrap();
-    }
-
     #[test]
     fn body_is_painted_yellow() {
-        let pm = render_at_1(Pose::rest());
+        let pm = render_at(Pose::rest(), 1.0);
         // Torso, clear of the grille, vents and tread: old-box (45, 101) plus the inset.
         let p = pm.pixel(65, 121).unwrap();
         assert!(
             p.red() as i32 > p.blue() as i32 + 60,
             "torso should be yellow, got {p:?}"
         );
-    }
-
-    fn render_at_1(pose: Pose) -> Pixmap {
-        let mut pm = Pixmap::new(BOX.0 as u32, BOX.1 as u32).unwrap();
-        draw_robot(&mut pm, &pose, 1.0);
-        pm
-    }
-
-    /// The tread band's rows (old-box 104..114 plus the inset) as raw bytes.
-    fn tread_band(tread: f32) -> Vec<u8> {
-        let pm = render_at_1(Pose {
-            tread,
-            ..Pose::rest()
-        });
-        let row = pm.width() as usize * 4;
-        pm.data()[122 * row..137 * row].to_vec()
-    }
-
-    #[test]
-    fn missing_cleat_rolls_with_the_tread() {
-        let rest = tread_band(0.0);
-        assert_ne!(rest, tread_band(TREAD_SPACING * 2.0), "the gap moves");
-        assert_eq!(
-            rest,
-            tread_band(TREAD_SPACING * TREAD_CLEATS as f32),
-            "a full lap puts the gap back"
-        );
-    }
-
-    #[test]
-    fn tread_scrolls_and_repeats() {
-        let a = render(Pose::rest());
-        let b = render(Pose {
-            tread: 3.0,
-            ..Pose::rest()
-        });
-        let lap = TREAD_SPACING * TREAD_CLEATS as f32;
-        let c = render(Pose {
-            tread: lap,
-            ..Pose::rest()
-        });
-        let d = render(Pose {
-            tread: -lap * 3.0,
-            ..Pose::rest()
-        });
-        assert_ne!(a.data(), b.data(), "moving should scroll the tread");
-        assert_eq!(a.data(), c.data(), "one full lap later looks the same");
-        assert_eq!(a.data(), d.data(), "backwards works too");
     }
 
     #[test]
@@ -1665,32 +1033,215 @@ mod tests {
             "closing the eyes should hide glow pixels"
         );
     }
-}
 
-#[cfg(test)]
-mod bench {
-    use super::*;
-    /// `cargo test --release bench_draw -- --ignored --nocapture`
     #[test]
-    #[ignore]
+    fn crouching_lowers_the_head() {
+        let top = |crouch| {
+            solid_box(&render(with_body(Body {
+                crouch,
+                ..Body::NEUTRAL
+            })))
+            .1
+        };
+        assert!(top(1.0) >= top(0.0) + 6);
+    }
+
+    #[test]
+    fn lying_is_wider_than_tall() {
+        let b = solid_box(&render(with_body(Body {
+            lie: 1.0,
+            ..Body::NEUTRAL
+        })));
+        assert!(b.2 - b.0 > b.3 - b.1, "{b:?}");
+    }
+
+    #[test]
+    fn he_stands_in_the_middle() {
+        let b = solid_box(&render_at(Pose::rest(), 1.0));
+        assert!(b.0 >= 15 && 159 - b.2 >= 15, "{b:?}");
+        assert!(b.0.abs_diff(159 - b.2) <= 3, "{b:?}");
+    }
+
+    #[test]
+    fn the_tracks_roll_and_a_lap_puts_the_missing_cleat_back() {
+        let at = |tread| {
+            render(Pose {
+                tread,
+                ..turned(60.0, 60.0)
+            })
+        };
+        let rest = at(0.0);
+        assert_ne!(rest.data(), at(2.0).data());
+        assert_ne!(
+            rest.data(),
+            at(TRACK_LOOP / CLEATS as f32).data(),
+            "the gap moves"
+        );
+        assert_eq!(rest.data(), at(TRACK_LOOP * 3.0).data());
+    }
+
+    /// `cells` side by side on blue, `SKIPPER_PREVIEW` the file to write.
+    fn sheet(cells: &[Pose], across: usize) {
+        let path = std::env::var("SKIPPER_PREVIEW").expect("set SKIPPER_PREVIEW");
+        let down = cells.len().div_ceil(across);
+        let mut sheet = Pixmap::new(320 * across as u32, 280 * down as u32).unwrap();
+        sheet.fill(Color::from_rgba8(0x5b, 0x7f, 0xa6, 255));
+        for (i, pose) in cells.iter().enumerate() {
+            let (x, y) = ((i % across) as i32 * 320, (i / across) as i32 * 280);
+            let (paint, ts) = (Default::default(), Transform::identity());
+            sheet.draw_pixmap(x, y, render(*pose).as_ref(), &paint, ts, None);
+        }
+        sheet.save_png(path).unwrap();
+    }
+
+    /// Dev aid: `SKIPPER_PREVIEW=/path.png cargo test -p skipper turning_sheet -- --ignored`
+    #[test]
+    #[ignore = "writes a picture"]
+    fn turning_sheet() {
+        let yaws = [0, 18, 45, 60, 90, 135, 180, 225, 270, 300, -18, 0];
+        let mut cells: Vec<Pose> = yaws.iter().map(|y| turned(*y as f32, *y as f32)).collect();
+        cells[11].turn.head = 35.0;
+        sheet(&cells, 4);
+    }
+
+    /// Dev aid, as above: up close, for the outline.
+    #[test]
+    #[ignore = "writes a picture"]
+    fn close_sheet() {
+        let path = std::env::var("SKIPPER_PREVIEW").expect("set SKIPPER_PREVIEW");
+        let mut sheet = Pixmap::new(640 * 3, 560 * 2).unwrap();
+        sheet.fill(Color::from_rgba8(0x5b, 0x7f, 0xa6, 255));
+        for (i, yaw) in [18.0, 45.0, 60.0, 90.0, 180.0, -60.0]
+            .into_iter()
+            .enumerate()
+        {
+            let (x, y) = ((i % 3) as i32 * 640, (i / 3) as i32 * 560);
+            let (paint, ts) = (Default::default(), Transform::identity());
+            let him = render_at(turned(yaw, yaw), 4.0);
+            sheet.draw_pixmap(x, y, him.as_ref(), &paint, ts, None);
+        }
+        sheet.save_png(path).unwrap();
+    }
+
+    /// Dev aid, as above: every posture, turned four ways.
+    #[test]
+    #[ignore = "writes a picture"]
+    fn body_sheet() {
+        let n = Body::NEUTRAL;
+        let mut cells = vec![];
+        for body in [
+            Body { crouch: 1.0, ..n },
+            Body { lean: 20.0, ..n },
+            Body { lean: -12.0, ..n },
+            Body {
+                head_tilt: 20.0,
+                ..n
+            },
+            Body { lie: 0.5, ..n },
+            Body { lie: 1.0, ..n },
+        ] {
+            for yaw in [0.0, 18.0, -18.0, 60.0, -60.0] {
+                let facing = if yaw < 0.0 {
+                    Facing::Left
+                } else {
+                    Facing::Right
+                };
+                let body = Body { facing, ..body };
+                cells.push(Pose {
+                    body,
+                    ..turned(yaw, yaw)
+                });
+            }
+        }
+        sheet(&cells, 5);
+    }
+
+    /// Dev aid, as above: every arm move halfway, and at a quarter.
+    #[test]
+    #[ignore = "writes a picture"]
+    fn arm_sheet() {
+        let mut cells = vec![];
+        for m in Move::ALL {
+            for (yaw, quarter) in [(0.0, 1), (0.0, 2), (18.0, 2), (-18.0, 2), (60.0, 2)] {
+                let at = m.length() * quarter / 4;
+                cells.push(Pose {
+                    arms: Side::BOTH.map(|side| pose_at(m, side, at)),
+                    ..turned(yaw, yaw)
+                });
+            }
+        }
+        for carry in [true, false] {
+            for yaw in [0.0, 18.0, -18.0, 60.0, -60.0] {
+                cells.push(Pose {
+                    arms: crate::render::arm::carrying(),
+                    carry: Some(carry),
+                    ..turned(yaw, yaw)
+                });
+            }
+        }
+        for (i, yaw) in [0.0, 18.0, -18.0, 60.0, -60.0].into_iter().enumerate() {
+            cells.push(Pose {
+                bolt: Some(0.2 + 0.15 * i as f32),
+                thruster: 1 + i as u8 % 2,
+                crackle: 1 + i as u8 % 3,
+                desk: false,
+                ..turned(yaw, yaw)
+            });
+        }
+        sheet(&cells, 5);
+    }
+
+    /// `cargo test --release -p skipper bench_draw -- --ignored --nocapture`
+    #[test]
+    #[ignore = "measures"]
     fn bench_draw() {
-        let mut pm = Pixmap::new(320, 280).unwrap();
-        let t = std::time::Instant::now();
-        for _ in 0..200 {
-            draw_robot(&mut pm, &Pose::rest(), 2.0);
-        }
-        eprintln!("draw_robot: {:?} per frame", t.elapsed() / 200);
         let mut r = RobotRenderer::new(2.0);
-        let t = std::time::Instant::now();
-        for i in 0..200 {
-            r.render(
-                &mut pm,
-                &Pose {
-                    bob: (i % 9) as f32 * 0.5 - 2.0,
-                    ..Pose::rest()
-                },
-            );
-        }
-        eprintln!("RobotRenderer: {:?} per frame", t.elapsed() / 200);
+        let mut pm = Pixmap::new(320, 280).unwrap();
+        let mut time = |what: &str, pose: fn(f32) -> Pose| {
+            r.render(&mut pm, &pose(-1.0));
+            // The best of a few, as other programs only ever slow it down.
+            let best = (0..5).map(|n| {
+                let t = Instant::now();
+                for i in 0..20 {
+                    r.render(&mut pm, &pose((n * 20 + i) as f32));
+                }
+                t.elapsed().as_secs_f64() * 50.0
+            });
+            let best = best.fold(f64::MAX, f64::min);
+            eprintln!("{what}: {best:.2} ms a frame");
+        };
+        time("driving", |i| Pose {
+            tread: i,
+            turn: Turn {
+                lean: (i * 0.3).sin() * 5.0,
+                sway: 3.0,
+                ..facing(60.0, 60.0)
+            },
+            ..Pose::rest()
+        });
+        time("turning", |i| turned(i * 0.7, i * 0.7 + 5.0));
+        time("only the head", |i| turned(18.0, i * 0.5));
+        time("only the face", |i| Pose {
+            expression: Expression::Talking,
+            from: Expression::Talking,
+            mouth: (i * 0.1) % 1.0,
+            look: ((i * 0.01) % 1.0, 0.0),
+            ..turned(18.0, 18.0)
+        });
+        time("only an arm", |i| Pose {
+            arms: [
+                pose_at(
+                    Move::Wave,
+                    Side::Left,
+                    Duration::from_millis(100 + i as u64 * 2 % 700),
+                ),
+                None,
+            ],
+            ..turned(18.0, 18.0)
+        });
+        time("at rest", |i| Pose {
+            bob: i % 4.0,
+            ..turned(18.0, 18.0)
+        });
     }
 }

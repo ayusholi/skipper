@@ -119,7 +119,7 @@ impl Stands {
             let left = ((x - INSET.0 * crew::SIZE) * scale).round() as i32;
             let top = ((floor - HAND_FEET) * scale).round() as i32;
             let (paint, ts) = (PixmapPaint::default(), Transform::identity());
-            pm.draw_pixmap(left, top, picture.as_ref(), &paint, ts, None);
+            pm.draw_pixmap(left, top, (*picture).as_ref(), &paint, ts, None);
             x += HAND_W + GAP;
         }
         if !self.painting.is_empty() {
@@ -145,7 +145,7 @@ impl Stands {
 }
 
 /// 24 wide, its top corner 25 up and its front one 5 below.
-pub fn cube(pm: &mut Pixmap, main: bool, ts: Transform) {
+fn cube(pm: &mut Pixmap, main: bool, ts: Transform) {
     let [left, top, right] = match main {
         true => [GREEN, rgb(0x72, 0xf5, 0xd6), rgb(0x1f, 0x85, 0x73)],
         false => [
@@ -471,6 +471,10 @@ mod tests {
                 frame: 1,
                 ..Pose::rest()
             };
+            if !desk {
+                pose.turn.body = -18.0;
+                pose.turn.head = -18.0;
+            }
             pose.carry = carry;
             if carry.is_some() {
                 pose.arms = crate::render::arm::carrying();

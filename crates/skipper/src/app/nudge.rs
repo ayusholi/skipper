@@ -154,7 +154,6 @@ impl App {
             robot.at = frame.at;
             robot.overlay.move_to(frame.at.0, frame.at.1);
             robot.tilt = frame.tilt;
-            robot.drawn_key = None;
         }
         if was == Phase::Out
             && frame.phase == Phase::Press

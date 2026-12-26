@@ -17,7 +17,7 @@ use crate::act::script::Catalogue;
 use crate::config::{self, Config};
 use crate::link::{Link, LinkEvent};
 use crate::quiet;
-use crate::render::animation::{Animator, Expression, Motion, Pose};
+use crate::render::animation::{Animator, Expression, Pose, Turn};
 use crate::render::arm::{self, Move, Side};
 use crate::render::badge;
 use crate::render::bubble::{self, BubbleLayout, Lifetime, Reveal, Tail};
@@ -53,12 +53,14 @@ mod reflexes;
 mod tray_menu;
 mod usage;
 mod wake;
+mod weight;
 
 use app_closer::{Closing, Trip};
 use badges::Badge;
 use brain::{Brain, Item};
 use clicks::Clicks;
 use input::InputBox;
+use weight::Weight;
 
 type Error = Box<dyn std::error::Error>;
 
@@ -109,18 +111,30 @@ const MENU_UNTOUCHED: Duration = Duration::from_secs(5);
 /// How often to look at the clock for the start and end of quiet hours.
 const QUIET_CHECK: Duration = Duration::from_secs(5);
 
+/// Drawing him is held to about 30 pictures a second, or 20 while he drives or turns, as
+/// all of him is drawn anew then. Moving him is held to about 60 steps.
+const FRAME: Duration = Duration::from_millis(33);
+const MOVING_FRAME: Duration = Duration::from_millis(50);
+const STEP: Duration = Duration::from_millis(16);
+
 struct Robot {
     overlay: Overlay,
     animator: Animator,
-    motion: Motion,
+    weight: Weight,
+    /// Which way the middle of his screen is: -1 for left, 1 for right.
+    inward: f32,
+    /// Where he was when that was last worked out, and when.
+    inward_at: Option<((i32, i32), Instant)>,
     next_frame: Instant,
+    /// When his pose was last worked out.
+    posed: Instant,
     /// Pose to draw on the next RedrawRequested (also used for Expose repaints).
     pose: Pose,
     renderer: RobotRenderer,
     /// Key of the last frame drawn; idle ticks that wouldn't change a pixel are skipped.
     drawn_key: Option<FrameKey>,
-    /// What the click-through shape was last built from; resent only when it changes.
-    shape_key: Option<hitbox::InputKey>,
+    /// The click-through shape as last sent; sent again only when it changes.
+    shape: Option<Vec<Rect>>,
     /// Where we last put the window (the WM moves it asynchronously).
     at: (i32, i32),
     /// Lean while flying, radians clockwise.
@@ -235,6 +249,8 @@ pub struct App {
     ring_after_move: Option<brain::Item>,
     /// Something to sense: a pointer reading, an idle reading or a new active window.
     sense_due: bool,
+    /// When he may next be moved along.
+    next_step: Instant,
     /// The user came back (true) or went away (false), not yet reacted to.
     pending_presence: Option<bool>,
     /// The last idle reading, for presence only: input noticed in between doesn't change it.
@@ -328,6 +344,7 @@ impl App {
             land_pending: false,
             ring_after_move: None,
             sense_due: false,
+            next_step: Instant::now(),
             pending_presence: None,
             presence_idle: None,
             pending_look: None,
@@ -367,12 +384,15 @@ impl App {
         self.robot = Some(Robot {
             overlay,
             animator,
-            motion: Motion::new(now),
+            weight: Weight::new(now),
+            inward: -1.0,
+            inward_at: None,
             next_frame: now,
+            posed: now,
             pose: Pose::rest(),
             renderer: RobotRenderer::new(scale as f32),
             drawn_key: None,
-            shape_key: None,
+            shape: None,
             at: (x, y),
             tilt: 0.0,
             power: None,
@@ -485,7 +505,7 @@ impl App {
         if let Some(robot) = self.robot.as_mut() {
             let s = robot.overlay.window.scale_factor();
             robot
-                .motion
+                .weight
                 .on_moved(((p.x as f64 / s) as f32, (p.y as f64 / s) as f32));
         }
         self.follow_input();
@@ -913,7 +933,7 @@ impl App {
         let (Some(robot), Some(x11)) = (self.robot.as_mut(), self.x11.as_ref()) else {
             return;
         };
-        if robot.tilt == 0.0 && robot.look == Look::NORMAL {
+        if robot.look == Look::NORMAL {
             robot
                 .renderer
                 .render(&mut robot.overlay.pixmap, &robot.pose);
@@ -922,15 +942,17 @@ impl App {
         }
         if offline {
             let scale = robot.overlay.window.scale_factor() as f32;
-            badge::offline_dot(&mut robot.overlay.pixmap, scale);
+            badge::offline_dot(&mut robot.overlay.pixmap, &robot.pose, scale);
         }
         robot.drawn_key = Some(robot.renderer.key(&robot.pose));
         // While flying or waking the figure is tilted or scaled, so the shape is left as is.
-        let key = hitbox::input_key(&robot.pose);
-        if robot.tilt == 0.0 && robot.look == Look::NORMAL && robot.shape_key != Some(key) {
+        if robot.tilt == 0.0 && robot.look == Look::NORMAL {
             let scale = robot.overlay.window.scale_factor() as f32;
-            x11.set_input_shape(robot.overlay.xid(), &hitbox::hitbox(&robot.pose, scale));
-            robot.shape_key = Some(key);
+            let shape = hitbox::hitbox(&robot.pose, scale);
+            if robot.shape.as_ref() != Some(&shape) {
+                x11.set_input_shape(robot.overlay.xid(), &shape);
+                robot.shape = Some(shape);
+            }
         }
         robot.overlay.present(x11);
     }
@@ -1091,19 +1113,25 @@ impl ApplicationHandler<UserEvent> for App {
         }
         self.sync_tray();
         self.check_focus(now);
-        let trip_wake = self.advance_trip(now);
-        let visit_wake = self.advance_visit(event_loop, now);
+        // Moving his window sends an event back. Were each event to bring the next step, he'd
+        // step as fast as X answers.
+        let early = (now < self.next_step).then_some(self.next_step);
+        if early.is_none() {
+            self.next_step = now + STEP;
+        }
+        let trip_wake = early.or_else(|| self.advance_trip(now));
+        let visit_wake = early.or_else(|| self.advance_visit(event_loop, now));
         let hook_wake = self.check_hook(now);
         let poll_wake = self.poll_pointer(now);
         if std::mem::take(&mut self.sense_due) {
             self.sense_reflexes(now);
         }
-        let move_wake = self.advance_reflex_move(now);
+        let move_wake = early.or_else(|| self.advance_reflex_move(now));
         // The step aside is over, or was cut short: the line opens wherever he is.
         if self.reflex_move.is_none() {
             self.release_after_move(event_loop);
         }
-        let act_wake = self.advance_activity(event_loop, now);
+        let act_wake = early.or_else(|| self.advance_activity(event_loop, now));
         self.keep_clear_when_idle(now);
         let fallback_wake = self.check_fallback(now);
         let closing_wake = self.check_closing(event_loop, now);
@@ -1174,39 +1202,46 @@ impl ApplicationHandler<UserEvent> for App {
         let (desk, carry) = (self.at_desk(), self.corner.cube());
         // At his desk he looks at his work, and up while something is being said.
         let speaking = self.bubble.is_some();
+        let facing = self.facing(now);
         let Some(robot) = self.robot.as_mut() else {
             return;
         };
         if desk != robot.pose.desk {
             robot.next_frame = now;
         }
-        if now >= robot.next_frame
-            || self.trip.is_some()
-            || self.visit.is_some()
-            || acting.is_some()
-        {
+        let busy = self.trip.is_some() || self.visit.is_some() || acting.is_some();
+        if busy {
+            let still = robot.weight.is_settled();
+            let frame = if still { FRAME } else { MOVING_FRAME };
+            robot.next_frame = robot.next_frame.min(robot.posed + frame);
+        }
+        if now >= robot.next_frame {
+            robot.posed = now;
             if !App::step_power(robot, now) {
                 log!("asleep");
                 return event_loop.exit();
             }
-            robot.motion.step(now);
             let base = robot.animator.pose(now);
-            let lag = robot.motion.head_offset();
+            let look = match (desk, speaking) {
+                (true, false) => (0.7, 1.0),
+                (true, true) => (0.0, -1.0),
+                _ => base.look,
+            };
+            robot.weight.step(now, weight::Aim::new(facing, look));
             robot.pose = Pose {
                 bob: base.bob + robot.look.bob,
-                head: (base.head.0 + lag.0, base.head.1 + lag.1),
-                tread: robot.motion.tread(),
+                tread: robot.weight.tread(),
+                turn: Turn {
+                    tilt: robot.tilt.to_degrees(),
+                    ..robot.weight.turn()
+                },
                 body: acting.unwrap_or(base.body),
                 arms: if carry.is_some() {
                     arm::carrying()
                 } else {
                     base.arms
                 },
-                look: match (desk, speaking) {
-                    (true, false) => (0.7, 1.0),
-                    (true, true) => (0.0, -1.0),
-                    _ => base.look,
-                },
+                look,
                 carry,
                 desk,
                 ..base
@@ -1214,14 +1249,15 @@ impl ApplicationHandler<UserEvent> for App {
             if robot.drawn_key != Some(robot.renderer.key(&robot.pose)) {
                 robot.overlay.window.request_redraw();
             }
-            // Full rate while he is being moved or powering up; otherwise the animator
+            // A steady rate while he is being moved or powering up; otherwise the animator
             // says how soon the next frame is worth drawing.
-            robot.next_frame =
-                if self.drag.is_some() || robot.power.is_some() || !robot.motion.is_settled() {
-                    now + Duration::from_millis(33)
-                } else {
-                    robot.animator.next_frame(now)
-                };
+            robot.next_frame = if !robot.weight.is_settled() {
+                now + MOVING_FRAME
+            } else if self.drag.is_some() || robot.power.is_some() {
+                now + FRAME
+            } else {
+                robot.animator.next_frame(now)
+            };
         }
         let hide_at = self.bubble.as_ref().and_then(|b| b.life.deadline());
         let wake = [

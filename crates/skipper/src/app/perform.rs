@@ -17,7 +17,7 @@ use crate::watch::zone::{self, NUDGE_STALE};
 use crate::window::flight::{Flight, LEG, Phase};
 use crate::window::geometry::{Rect, clamp_nudge, clamp_to_screen, figure_rect, outward_dx};
 
-use super::{App, robot_area, seed};
+use super::{App, robot_area, seed, weight};
 
 /// Frame length while performing (about 30 fps).
 const STEP: Duration = Duration::from_millis(33);
@@ -53,6 +53,8 @@ pub(super) struct Running {
     /// Sign of the travel along x.
     dir: i32,
     facing: Facing,
+    /// He has turned his back to where he was going, and stays side on.
+    turned: bool,
     /// The body pose for the frame.
     pub(super) body: Body,
     /// Flying out of the work zone: the script's own moves wait.
@@ -344,6 +346,22 @@ fn edge_facing(target_x: i32, size_w: i32, area: Rect) -> Facing {
 /// Where a stopped activity leaves the window: back wholly on screen.
 fn rest_position(at: (i32, i32), size: (i32, i32), monitors: &[Rect]) -> (i32, i32) {
     clamp_to_screen(at, size, monitors)
+}
+
+impl Running {
+    /// Side on while he drives forward or backward, else a little that way.
+    pub(super) fn stands(&self) -> weight::Facing {
+        let way = if self.facing == Facing::Left {
+            -1.0
+        } else {
+            1.0
+        };
+        let drives = self.travel.is_some() && self.gait != Gait::Side;
+        match drives || self.turned {
+            true => weight::Facing::Side(way),
+            false => weight::Facing::Rest(way),
+        }
+    }
 }
 
 impl App {
@@ -644,8 +662,10 @@ impl App {
                     .find(|a| a.contains_point((t.0 + size.0 / 2, t.1 + size.1 / 2)))
                     .or(areas.first())
                     .map_or(Facing::Right, |a| edge_facing(t.0, size.0, *a)),
+                _ if robot.inward < 0.0 => Facing::Left,
                 _ => Facing::Right,
             },
+            turned: false,
             body: Body::NEUTRAL,
             evading: false,
             stuck: false,
@@ -683,10 +703,7 @@ impl App {
         }
         if let Some(robot) = self.robot.as_mut() {
             robot.animator.set_activity_face(None);
-            if robot.tilt != 0.0 {
-                robot.tilt = 0.0;
-                robot.drawn_key = None;
-            }
+            robot.tilt = 0.0;
             robot.next_frame = Instant::now();
         }
         // Cut short in the air: he comes down rather than hover, maybe over the work.
@@ -799,6 +816,7 @@ impl App {
 
         if beat.turn {
             run.facing = flipped(run.facing);
+            run.turned = true;
         }
         self.advance_moving(&mut run, now);
         run.facing = if run.travel.is_some() {
@@ -827,11 +845,8 @@ impl App {
     }
 
     pub(super) fn set_tilt(&mut self, tilt: f32) {
-        if let Some(robot) = self.robot.as_mut()
-            && robot.tilt != tilt
-        {
+        if let Some(robot) = self.robot.as_mut() {
             robot.tilt = tilt;
-            robot.drawn_key = None;
         }
     }
 

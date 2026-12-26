@@ -1,7 +1,7 @@
 # Skipper
 
 A tiny, sarcastic desktop robot that lives in the bottom-right corner of your screen.
-He blinks, bobs, rolls on his tread when you drag him, talks back when you poke him,
+He blinks, bobs, turns and rolls on his tracks when you drag him, talks back when you poke him,
 and pulls a face on his dot-matrix screen when something happens on your laptop.
 
 Two programs: the robot on your screen, and `skipper-brain`, which does the remembering and

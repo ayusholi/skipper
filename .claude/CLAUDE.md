@@ -32,10 +32,13 @@ crates/skipper/src/          the body
   app.rs, app/               windows, input, bubbles, badges, doing what the brain says
   app/focus.rs, usage.rs     the focus countdown; adding up screen time
   app/perform.rs, reflexes.rs  running activities (travel, zone, fallback, SKIPPER_PERFORM hook); reflexes
+  app/weight.rs              the springs that turn him and give him weight, and which way he faces
   app/corner.rs              the window with the crew, his cubes, plant, crate and painting (render/corner.rs, crew.rs)
   act/                       activity engine: script.rs, player.rs, place.rs, fallback.rs (offline), reflex.rs
   window/                    X11 window setup, always-on-top, positioning, drag, flight, hitbox.rs (shape)
   render/                    face, moods, animations, speech bubble, input box, menu, badges
+  render/robot.rs            his pose, the kept pictures, shadow, flame, sparks; figure.rs: his 3D shape and paint;
+                             solid.rs: the painter that draws it
   sound/                     synthesized robot beeps
   watch/                     idle, fullscreen, app and system watchers; zone.rs (work zone he keeps out of);
                              shell.rs (every window, from the GNOME add-on)

@@ -8,9 +8,8 @@
 
 use std::time::Duration;
 
-use tiny_skia::{Color, LineCap, LineJoin, Paint, Path, PathBuilder, Pixmap, Stroke, Transform};
-
-use super::paint::{AMBER, OUTLINE, STEEL_DARK, STEEL_LIGHT, fill, solid, stroke};
+use super::animation::Pose;
+use super::figure::Stance;
 use super::robot::INSET;
 
 /// Where each arm comes out of the torso, logical px.
@@ -178,11 +177,11 @@ const SCRATCH: &[Key] = &[
     (1100, 0.0, 0.0, 0.0, 0.0),
 ];
 
-/// The elbow bends back so the hand lands on the torso side.
+/// The elbow points out, and the hand rests on top of the track beside him.
 const HANDS_ON_HIPS: &[Key] = &[
     (0, 0.0, 0.0, 0.0, 0.0),
-    (200, 1.0, 45.0, -105.0, 0.0),
-    (1000, 1.0, 45.0, -105.0, 0.0),
+    (200, 1.0, 100.0, -140.0, 0.0),
+    (1000, 1.0, 100.0, -140.0, 0.0),
     (1200, 0.0, 0.0, 0.0, 0.0),
 ];
 
@@ -319,8 +318,8 @@ pub fn carrying() -> [Option<ArmPose>; 2] {
     })
 }
 
-/// Port, elbow and hand, logical robot coordinates.
-pub fn joints(p: &ArmPose) -> [(f32, f32); 3] {
+/// Port, elbow and hand, flat on his torso as seen from the front.
+fn joints(p: &ArmPose) -> [(f32, f32); 3] {
     // A unit step `deg` from straight down, turning outward (left) then up.
     let step = |deg: f32, len: f32| {
         let r = deg.to_radians();
@@ -337,77 +336,64 @@ pub fn joints(p: &ArmPose) -> [(f32, f32); 3] {
     [flip(port), flip(elbow), flip(hand)]
 }
 
-/// Arm stroke widths: dark outline under a steel core.
-const ARM_OUTLINE: f32 = 5.0;
-const ARM_CORE: f32 = 3.0;
-const ELBOW_R: f32 = 2.5;
+/// How far forward of the ports an arm goes to clear his head and his chest, logical px.
+const OVER_HEAD: f32 = 31.0;
+const OVER_CHEST: f32 = 25.0;
+/// The ports' own depth.
+const PORT_Z: f32 = 2.0;
+/// Where his head ends and his chest begins.
+const CHIN: f32 = 88.0;
 const FINGER: f32 = 4.5;
 
-/// Draw the arm. Nothing when it's tucked in.
-pub fn draw_arm(pm: &mut Pixmap, p: &ArmPose, ts: Transform) {
-    if p.out < 0.02 {
-        return;
-    }
-    let [port, elbow, hand] = joints(p);
-    let mut pb = PathBuilder::new();
-    pb.move_to(port.0, port.1);
-    pb.line_to(elbow.0, elbow.1);
-    pb.line_to(hand.0, hand.1);
-    let Some(limb) = pb.finish() else {
-        return;
+/// How far forward a joint at `x`, `y` sits: whatever is over him passes in front of him.
+fn forward((x, y): (f32, f32)) -> f32 {
+    let from_edge = x.min(WIDTH - x);
+    let (edge, z) = if y < CHIN {
+        (6.0, OVER_HEAD)
+    } else {
+        (24.0, OVER_CHEST)
     };
-    thick(pm, &limb, OUTLINE, ARM_OUTLINE, ts);
-    thick(pm, &limb, STEEL_DARK, ARM_CORE, ts);
-    // Grabber: two fingers along the forearm, spread wider the looser the grip.
-    let (dx, dy) = (hand.0 - elbow.0, hand.1 - elbow.1);
-    let along = dy.atan2(dx);
-    let spread = (15.0 + 25.0 * (1.0 - p.grip.clamp(0.0, 1.0))).to_radians();
-    let reach = FINGER * p.out;
-    let mut pb = PathBuilder::new();
-    for a in [along - spread, along + spread] {
-        pb.move_to(hand.0, hand.1);
-        pb.line_to(hand.0 + reach * a.cos(), hand.1 + reach * a.sin());
-    }
-    if let Some(fingers) = pb.finish() {
-        thick(pm, &fingers, OUTLINE, 3.2, ts);
-        thick(pm, &fingers, STEEL_LIGHT, 1.4, ts);
-    }
-    for (at, r, color) in [(hand, 2.2, STEEL_LIGHT), (elbow, ELBOW_R, AMBER)] {
-        if let Some(c) = PathBuilder::from_circle(at.0, at.1, r) {
-            fill(pm, &c, solid(color), ts);
-            stroke(pm, &c, OUTLINE, 1.2, ts);
-        }
-    }
+    PORT_Z + (z - PORT_Z) * smooth(((from_edge - edge) / 8.0).clamp(0.0, 1.0))
 }
 
-/// A round-capped, round-jointed stroke.
-fn thick(pm: &mut Pixmap, path: &Path, color: Color, width: f32, ts: Transform) {
-    let paint = Paint {
-        shader: solid(color),
-        anti_alias: true,
-        ..Paint::default()
-    };
-    let s = Stroke {
-        width,
-        line_cap: LineCap::Round,
-        line_join: LineJoin::Round,
-        ..Stroke::default()
-    };
-    pm.stroke_path(path, &paint, &s, ts, None);
+/// Port, elbow and hand with their depth, on his torso.
+pub fn reaching(p: &ArmPose) -> [[f32; 3]; 3] {
+    let [port, elbow, hand] = joints(p);
+    let out = p.out.clamp(0.0, 1.0);
+    let deep = |at: (f32, f32)| PORT_Z + (forward(at) - PORT_Z) * out;
+    [
+        [port.0, port.1, PORT_Z],
+        [elbow.0, elbow.1, deep(elbow)],
+        [hand.0, hand.1, deep(hand)],
+    ]
+}
+
+/// The tips of the grabber's two fingers: along the forearm, spread wider the looser the grip.
+pub fn fingers(p: &ArmPose) -> [[f32; 3]; 2] {
+    let [_, elbow, hand] = joints(p);
+    let along = (hand.1 - elbow.1).atan2(hand.0 - elbow.0);
+    let spread = (15.0 + 25.0 * (1.0 - p.grip.clamp(0.0, 1.0))).to_radians();
+    let reach = FINGER * p.out;
+    let z = reaching(p)[2][2];
+    [along - spread, along + spread]
+        .map(|a| [hand.0 + reach * a.cos(), hand.1 + reach * a.sin(), z])
+}
+
+/// Where `side`'s hand shows in the window, `at` into `m`, while he faces us squarely.
+fn hand_at(m: Move, side: Side, at: Duration) -> (f32, f32) {
+    let arm = pose_at(m, side, at).expect("inside the move");
+    let (x, y) = Stance::of(&Pose::rest()).joints(&arm)[2];
+    (x + INSET.0, y + INSET.1)
 }
 
 /// Where the left hand reaches at the far end of a tap's poke.
 pub fn tap_point() -> (f32, f32) {
-    let p = pose_at(Move::Tap, Side::Left, Duration::from_millis(200)).expect("inside the tap");
-    let (x, y) = joints(&p)[2];
-    (x + INSET.0, y + INSET.1)
+    hand_at(Move::Tap, Side::Left, Duration::from_millis(200))
 }
 
 /// Where the right hand closes its grip in a press.
 pub fn press_hit_point() -> (f32, f32) {
-    let p = pose_at(Move::Press, Side::Right, PRESS_HIT).expect("the hit is inside the press");
-    let (x, y) = joints(&p)[2];
-    (x + INSET.0, y + INSET.1)
+    hand_at(Move::Press, Side::Right, PRESS_HIT)
 }
 
 #[cfg(test)]
@@ -497,12 +483,27 @@ mod tests {
     }
 
     #[test]
-    fn tap_point_is_inside_the_bigger_box() {
-        let p = pose_at(Move::Tap, Side::Left, Duration::from_millis(200)).unwrap();
-        let old = joints(&p)[2];
-        let new = tap_point();
-        assert!((new.0 - (old.0 + INSET.0)).abs() < 0.01, "{new:?} {old:?}");
-        assert!((new.1 - (old.1 + INSET.1)).abs() < 0.01, "{new:?} {old:?}");
+    fn the_hands_show_about_where_the_moves_put_them() {
+        for (m, side, ms, seen) in [
+            (Move::Tap, Side::Left, 200, tap_point()),
+            (Move::Press, Side::Right, 300, press_hit_point()),
+        ] {
+            let flat = joints(&pose_at(m, side, Duration::from_millis(ms)).unwrap())[2];
+            let off = (seen.0 - INSET.0 - flat.0).hypot(seen.1 - INSET.1 - flat.1);
+            assert!(off < 4.0, "{m:?} {seen:?} {flat:?}");
+        }
+    }
+
+    #[test]
+    fn a_hand_over_him_passes_in_front() {
+        let hand = |m: Move, ms| {
+            let p = pose_at(m, Side::Left, Duration::from_millis(ms)).unwrap();
+            reaching(&p)[2]
+        };
+        // Over the screen, and over the grille.
+        assert!(hand(Move::CoverFace, 500)[2] > 25.0);
+        assert!(hand(Move::Rub, 150)[2] > 19.0);
+        assert!(hand(Move::Tap, 200)[2] < 5.0, "out to the side");
     }
 
     #[test]

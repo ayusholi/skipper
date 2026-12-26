@@ -1,3 +1,11 @@
 [workspace]
 members = ["crates/skipper", "crates/skipper-brain", "crates/skipper-protocol"]
 resolver = "3"
+
+# Drawing is far too slow unoptimised; this keeps the tests quick. Checks for overflow stay on.
+[profile.dev.package.tiny-skia]
+opt-level = 3
+[profile.dev.package.tiny-skia-path]
+opt-level = 3
+[profile.dev.package.skipper]
+opt-level = 1
