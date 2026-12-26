@@ -1,0 +1,997 @@
+--- crates/skipper/src/render/robot.rs	2026-12-26 13:55:19.065884977 +0000
++++ /tmp/claude-1000/s/327424866508/scratchpad/turn/src/render/robot.rs	2026-12-26 15:24:00.212521355 +0000
+@@ -43,7 +43,6 @@
+ const SPRITE_CACHE_MAX: usize = 32;
+ 
+ /// Reference renderer (tests and previews): draw Skipper into `pm` from scratch.
+-#[cfg(test)]
+ pub fn draw_robot(pm: &mut Pixmap, pose: &Pose, scale: f32) {
+     pm.fill(Color::TRANSPARENT);
+     draw_shadow(pm, pose.bob, scale, BlendMode::SourceOver);
+@@ -901,796 +900,213 @@
+     stroke(pm, &screen, rgb(0x2b, 0x3a, 0x48), 1.6, ts);
+ }
+ 
+-#[cfg(test)]
+-mod tests {
+-    use super::*;
+-
+-    #[test]
+-    fn sad_and_crying_droop_the_antenna() {
+-        let rest = Antenna::of(Expression::Idle);
+-        for e in [Expression::Sad, Expression::Crying] {
+-            let a = Antenna::of(e);
+-            assert!(a.lean.0 > rest.lean.0 && a.lean.1 > rest.lean.1, "{e:?}");
+-            assert!(a.glow < rest.glow, "{e:?}");
+-        }
+-    }
+-    use crate::render::arm::{Move, Side, pose_at};
+-    use std::time::Duration;
+-
+-    #[test]
+-    fn no_arm_means_the_same_key_as_before() {
+-        let r = RobotRenderer::new(2.0);
+-        assert_eq!(
+-            r.key(&Pose::rest()),
+-            r.key(&Pose {
+-                arms: [None, None],
+-                ..Pose::rest()
+-            })
+-        );
+-        assert!(r.key(&Pose::rest()).arms.iter().all(Option::is_none));
+-    }
+-
+-    #[test]
+-    fn arm_changes_the_frame() {
+-        let arm = pose_at(Move::Wave, Side::Left, Duration::from_millis(400));
+-        let (mut a, mut b) = (
+-            Pixmap::new(320, 280).unwrap(),
+-            Pixmap::new(320, 280).unwrap(),
+-        );
+-        draw_robot(&mut a, &Pose::rest(), 2.0);
+-        draw_robot(
+-            &mut b,
+-            &Pose {
+-                arms: [arm, None],
+-                ..Pose::rest()
+-            },
+-            2.0,
+-        );
+-        assert_ne!(a.data(), b.data());
+-    }
+-
+-    #[test]
+-    fn renders_with_arm_and_head_offset() {
+-        let mut r = RobotRenderer::new(2.0);
+-        let mut pm = Pixmap::new(320, 280).unwrap();
+-        let arm = pose_at(Move::Tap, Side::Left, Duration::from_millis(300));
+-        r.render(
+-            &mut pm,
+-            &Pose {
+-                arms: [arm, None],
+-                head: (4.0, 1.0),
+-                ..Pose::rest()
+-            },
+-        );
+-        let with_lag = pm.data().to_vec();
+-        r.render(
+-            &mut pm,
+-            &Pose {
+-                arms: [arm, None],
+-                ..Pose::rest()
+-            },
+-        );
+-        assert_ne!(with_lag, pm.data());
+-        // The arm is drawn even on the cached path's turf.
+-        let mut plain = Pixmap::new(320, 280).unwrap();
+-        r.render(&mut plain, &Pose::rest());
+-        assert_ne!(plain.data(), pm.data());
+-    }
+-
+-    fn with_body(body: Body) -> Pose {
+-        Pose {
+-            body,
+-            ..Pose::rest()
+-        }
+-    }
+-
+-    /// Opaque bounding box: (left, top, right, bottom), inclusive.
+-    fn opaque_box(pm: &Pixmap) -> (u32, u32, u32, u32) {
+-        let mut b = (u32::MAX, u32::MAX, 0, 0);
+-        for y in 0..pm.height() {
+-            for x in 0..pm.width() {
+-                if alpha(pm, x, y) > 0 {
+-                    b = (b.0.min(x), b.1.min(y), b.2.max(x), b.3.max(y));
+-                }
+-            }
+-        }
+-        b
+-    }
+-
+-    #[test]
+-    fn facing_left_is_a_mirror() {
+-        let right = render(with_body(Body::NEUTRAL));
+-        let left = render(with_body(Body {
+-            facing: Facing::Left,
+-            ..Body::NEUTRAL
+-        }));
+-        let (w, h) = (right.width(), right.height());
+-        let same = (0..h)
+-            .flat_map(|y| (0..w).map(move |x| (x, y)))
+-            .filter(|&(x, y)| alpha(&right, w - 1 - x, y) > 0 || alpha(&left, x, y) > 0)
+-            .collect::<Vec<_>>();
+-        let total = same.len();
+-        let same = same
+-            .into_iter()
+-            .filter(|&(x, y)| right.pixel(w - 1 - x, y) == left.pixel(x, y))
+-            .count();
+-        assert!(total > 5000, "figure should cover many pixels");
+-        assert!(
+-            same as f32 >= 0.98 * total as f32,
+-            "only {same} of {total} figure pixels match"
+-        );
+-        assert_ne!(right.data(), left.data());
+-    }
+-
+-    #[test]
+-    fn crouch_lowers_the_head() {
+-        let top = |crouch| {
+-            opaque_box(&render(with_body(Body {
+-                crouch,
+-                ..Body::NEUTRAL
+-            })))
+-            .1
+-        };
+-        let (up, down) = (top(0.0), top(1.0));
+-        assert!(down >= up + 6, "top row {up} -> {down}");
+-    }
+-
+-    #[test]
+-    fn lying_is_wider_than_tall() {
+-        let b = opaque_box(&render(with_body(Body {
+-            lie: 1.0,
+-            ..Body::NEUTRAL
+-        })));
+-        let (w, h) = (b.2 - b.0, b.3 - b.1);
+-        assert!(w > h, "{w} x {h}");
+-        // And he stays inside the window.
+-        assert!(b.0 > 0 && b.2 < 319 && b.3 < 279, "{b:?}");
+-    }
+-
+-    #[test]
+-    fn lean_and_tilt_move_things_and_clamp() {
+-        let at = |body| render(with_body(body));
+-        let rest = at(Body::NEUTRAL);
+-        for body in [
+-            Body {
+-                lean: 20.0,
+-                ..Body::NEUTRAL
+-            },
+-            Body {
+-                head_tilt: 20.0,
+-                ..Body::NEUTRAL
+-            },
+-            Body {
+-                spin: 0.3,
+-                ..Body::NEUTRAL
+-            },
+-        ] {
+-            assert_ne!(rest.data(), at(body).data(), "{body:?}");
+-        }
+-        let (a, b) = (
+-            at(Body {
+-                lean: 25.0,
+-                ..Body::NEUTRAL
+-            }),
+-            at(Body {
+-                lean: 90.0,
+-                ..Body::NEUTRAL
+-            }),
+-        );
+-        assert_eq!(a.data(), b.data(), "lean clamps at 25");
+-        // Edge-on still draws something.
+-        let edge = at(Body {
+-            spin: 0.5,
+-            ..Body::NEUTRAL
+-        });
+-        assert!(opaque_box(&edge).2 > 0);
+-    }
+-
+-    #[test]
+-    fn spin_past_half_is_mirrored() {
+-        let at = |spin| {
+-            render(with_body(Body {
+-                spin,
+-                ..Body::NEUTRAL
+-            }))
+-        };
+-        let (a, b) = (at(0.25), at(0.75));
+-        let (w, h) = (a.width(), a.height());
+-        let covered: Vec<_> = (0..h)
+-            .flat_map(|y| (0..w).map(move |x| (x, y)))
+-            .filter(|&(x, y)| alpha(&a, w - 1 - x, y) > 0 || alpha(&b, x, y) > 0)
+-            .collect();
+-        let same = covered
+-            .iter()
+-            .filter(|&&(x, y)| a.pixel(w - 1 - x, y) == b.pixel(x, y))
+-            .count();
+-        assert!(covered.len() > 3000, "figure should cover many pixels");
+-        assert!(same as f32 >= 0.98 * covered.len() as f32);
+-    }
+-
+-    #[test]
+-    fn the_sprite_path_serves_neutral_bodies_and_matches_a_direct_draw() {
+-        let mut r = RobotRenderer::new(2.0);
+-        let posed = [
+-            Body {
+-                facing: Facing::Left,
+-                ..Body::NEUTRAL
+-            },
+-            Body {
+-                crouch: 0.6,
+-                hop: 3.0,
+-                ..Body::NEUTRAL
+-            },
+-            Body {
+-                lean: -12.0,
+-                head_tilt: 9.0,
+-                ..Body::NEUTRAL
+-            },
+-            Body {
+-                lie: 0.5,
+-                spin: 0.2,
+-                ..Body::NEUTRAL
+-            },
+-        ];
+-        for body in posed {
+-            let pose = with_body(body);
+-            let mut cached = Pixmap::new(320, 280).unwrap();
+-            r.render(&mut cached, &pose);
+-            let snapped = Pose {
+-                bob: -body.hop,
+-                body: Body {
+-                    hop: 0.0,
+-                    ..body.snapped()
+-                },
+-                ..Pose::rest()
+-            };
+-            let direct = render(snapped);
+-            let worst = direct
+-                .data()
+-                .iter()
+-                .zip(cached.data())
+-                .map(|(a, b)| a.abs_diff(*b))
+-                .max()
+-                .unwrap();
+-            assert!(worst <= 3, "{body:?} differs by {worst}");
+-        }
+-        // Only facing joins the sprite cache; a posed body is drawn fresh.
+-        assert_eq!(r.sprites.len(), 1);
+-    }
+-
+-    #[test]
+-    fn body_changes_the_key_only_when_it_is_drawn_differently() {
+-        let r = RobotRenderer::new(2.0);
+-        let key = |b| r.key(&with_body(b));
+-        assert_eq!(key(Body::NEUTRAL), r.key(&Pose::rest()));
+-        assert_eq!(
+-            key(Body {
+-                lean: 0.3,
+-                ..Body::NEUTRAL
+-            }),
+-            key(Body::NEUTRAL)
+-        );
+-        assert_ne!(
+-            key(Body {
+-                lean: 1.0,
+-                ..Body::NEUTRAL
+-            }),
+-            key(Body::NEUTRAL)
+-        );
+-        assert_ne!(
+-            key(Body {
+-                facing: Facing::Left,
+-                ..Body::NEUTRAL
+-            }),
+-            key(Body::NEUTRAL)
+-        );
+-        // A hop lifts the bob.
+-        assert_ne!(
+-            key(Body {
+-                hop: 4.0,
+-                ..Body::NEUTRAL
+-            }),
+-            key(Body::NEUTRAL)
+-        );
+-    }
+-
+-    /// Dev aid: `SKIPPER_PREVIEW=/tmp/body.png cargo test -p skipper body_sheet -- --ignored`
+-    #[test]
+-    #[ignore]
+-    fn body_sheet() {
+-        let path = std::env::var("SKIPPER_PREVIEW").expect("set SKIPPER_PREVIEW");
+-        let n = Body::NEUTRAL;
+-        let rows: [(&str, [Body; 3]); 6] = [
+-            (
+-                "facing",
+-                [
+-                    n,
+-                    Body {
+-                        facing: Facing::Left,
+-                        ..n
+-                    },
+-                    n,
+-                ],
+-            ),
+-            (
+-                "crouch",
+-                [Body { crouch: 0.5, ..n }, Body { crouch: 1.0, ..n }, n],
+-            ),
+-            (
+-                "lean",
+-                [
+-                    Body { lean: 12.0, ..n },
+-                    Body { lean: 25.0, ..n },
+-                    Body { lean: -25.0, ..n },
+-                ],
+-            ),
+-            (
+-                "tilt",
+-                [
+-                    Body {
+-                        head_tilt: 15.0,
+-                        ..n
+-                    },
+-                    Body {
+-                        head_tilt: 30.0,
+-                        ..n
+-                    },
+-                    Body {
+-                        head_tilt: -30.0,
+-                        ..n
+-                    },
+-                ],
+-            ),
+-            (
+-                "spin",
+-                [
+-                    Body { spin: 0.25, ..n },
+-                    Body { spin: 0.5, ..n },
+-                    Body { spin: 0.75, ..n },
+-                ],
+-            ),
+-            (
+-                "lie",
+-                [
+-                    Body { lie: 0.5, ..n },
+-                    Body { lie: 1.0, ..n },
+-                    Body {
+-                        lie: 1.0,
+-                        facing: Facing::Left,
+-                        ..n
+-                    },
+-                ],
+-            ),
+-        ];
+-        let mut sheet = Pixmap::new(320 * 3, 280 * rows.len() as u32).unwrap();
+-        sheet.fill(Color::from_rgba8(0xd8, 0xdd, 0xe3, 255));
+-        for (row, (_, bodies)) in rows.iter().enumerate() {
+-            for (col, body) in bodies.iter().enumerate() {
+-                let arm = pose_at(Move::Wave, Side::Left, Duration::from_millis(400));
+-                let pose = Pose {
+-                    arms: [arm, None],
+-                    body: *body,
+-                    ..Pose::rest()
+-                };
+-                sheet.draw_pixmap(
+-                    col as i32 * 320,
+-                    row as i32 * 280,
+-                    render(pose).as_ref(),
+-                    &Default::default(),
+-                    Default::default(),
+-                    None,
+-                );
+-            }
+-        }
+-        sheet.save_png(path).unwrap();
+-    }
+-
+-    /// Dev aid: `SKIPPER_PREVIEW=/tmp/arms.png cargo test -p skipper arm_sheet -- --ignored`
+-    #[test]
+-    #[ignore]
+-    fn arm_sheet() {
+-        let path = std::env::var("SKIPPER_PREVIEW").expect("set SKIPPER_PREVIEW");
+-        // Every move at a quarter, the midpoint on each side and on both at once,
+-        // and three quarters.
+-        let cols = 5u32;
+-        let mut sheet = Pixmap::new(320 * cols, 280 * Move::ALL.len() as u32).unwrap();
+-        sheet.fill(Color::from_rgba8(0xd8, 0xdd, 0xe3, 255));
+-        for (row, m) in Move::ALL.iter().enumerate() {
+-            let at = |num: u32| m.length() * num / 4;
+-            let shots = [
+-                [pose_at(*m, Side::Left, at(1)), None],
+-                [pose_at(*m, Side::Left, at(2)), None],
+-                [None, pose_at(*m, Side::Right, at(2))],
+-                [
+-                    pose_at(*m, Side::Left, at(2)),
+-                    pose_at(*m, Side::Right, at(2)),
+-                ],
+-                [pose_at(*m, Side::Left, at(3)), None],
+-            ];
+-            for (col, arms) in shots.into_iter().enumerate() {
+-                let mut pm = Pixmap::new(320, 280).unwrap();
+-                draw_robot(
+-                    &mut pm,
+-                    &Pose {
+-                        arms,
+-                        ..Pose::rest()
+-                    },
+-                    2.0,
+-                );
+-                sheet.draw_pixmap(
+-                    (col as u32 * 320) as i32,
+-                    (row * 280) as i32,
+-                    pm.as_ref(),
+-                    &Default::default(),
+-                    Default::default(),
+-                    None,
+-                );
+-            }
+-        }
+-        sheet.save_png(path).unwrap();
+-    }
+-
+-    /// Dev aid: `SKIPPER_PREVIEW=/tmp/faces.png cargo test -p skipper face_sheet -- --ignored`
+-    #[test]
+-    #[ignore]
+-    fn face_sheet() {
+-        let path = std::env::var("SKIPPER_PREVIEW").expect("set SKIPPER_PREVIEW");
+-        let faces = [
+-            Expression::Idle,
+-            Expression::Alert,
+-            Expression::Pleased,
+-            Expression::Annoyed,
+-            Expression::Sleeping,
+-            Expression::Thinking,
+-        ];
+-        let mut sheet = Pixmap::new(320 * faces.len() as u32, 280).unwrap();
+-        sheet.fill(Color::from_rgba8(0xd8, 0xdd, 0xe3, 255));
+-        for (col, e) in faces.iter().enumerate() {
+-            let mut pm = Pixmap::new(320, 280).unwrap();
+-            let pose = Pose {
+-                expression: *e,
+-                from: *e,
+-                blend: 1.0,
+-                eye_open: if *e == Expression::Sleeping { 0.0 } else { 1.0 },
+-                ..Pose::rest()
+-            };
+-            draw_robot(&mut pm, &pose, 2.0);
+-            sheet.draw_pixmap(
+-                col as i32 * 320,
+-                0,
+-                pm.as_ref(),
+-                &Default::default(),
+-                Default::default(),
+-                None,
+-            );
+-        }
+-        sheet.save_png(path).unwrap();
+-    }
+-
+-    fn alpha(pm: &Pixmap, x: u32, y: u32) -> u8 {
+-        pm.pixel(x, y).unwrap().alpha()
++pub fn tex_head(pm: &mut Pixmap, ts: Transform) {
++    let head = rrect(0.0, 10.0, 120.0, 100.0, 1.0);
++    fill(pm, &head, vgrad(28.0, 88.0, PAINT, PAINT_SHADE), ts);
++    // Top sheen.
++    stroke(
++        pm,
++        &line(34.0, 32.8, 62.0, 32.8),
++        with_alpha(Color::WHITE, 0.3),
++        2.0,
++        ts,
++    );
++    // A long scratch through the paint to the steel, and a few chips.
++    stroke(
++        pm,
++        &line(44.0, 36.0, 56.0, 31.2),
++        with_alpha(BARE, 0.9),
++        0.9,
++        ts,
++    );
++    for (x, y, r) in [(70.0, 35.0, 1.1), (37.0, 85.0, 1.0), (82.0, 85.0, 1.3)] {
++        dot(pm, x, y, r, BARE, ts);
+     }
+-
+-    #[test]
+-    fn figure_is_centred_horizontally() {
+-        let mut pm = Pixmap::new(BOX.0 as u32, BOX.1 as u32).unwrap();
+-        draw_robot(&mut pm, &Pose::rest(), 1.0);
+-        let cols: Vec<u32> = (0..pm.width())
+-            .filter(|&x| (0..pm.height()).any(|y| alpha(&pm, x, y) > 0))
+-            .collect();
+-        let (first, last) = (*cols.first().unwrap(), *cols.last().unwrap());
+-        assert!(first >= 15, "left edge at {first}");
+-        assert!(pm.width() - 1 - last >= 15, "right edge at {last}");
+-    }
+-
+-    #[test]
+-    fn robot_corners_transparent_center_opaque() {
+-        let mut pm = Pixmap::new(320, 280).unwrap();
+-        draw_robot(&mut pm, &Pose::rest(), 2.0);
+-        for (x, y) in [(0, 0), (319, 0), (0, 279), (319, 279)] {
+-            assert_eq!(alpha(&pm, x, y), 0, "corner ({x},{y}) should be clear");
+-        }
+-        assert_eq!(alpha(&pm, 160, 140), 255, "face should be opaque");
++    // Battle scuffs, top right.
++    stroke(
++        pm,
++        &line(87.0, 34.0, 93.0, 39.0),
++        with_alpha(RUST_DARK, 0.55),
++        1.2,
++        ts,
++    );
++    stroke(
++        pm,
++        &line(91.0, 33.0, 96.0, 37.5),
++        with_alpha(RUST_DARK, 0.4),
++        1.0,
++        ts,
++    );
++    // Rust creeping up from the bottom edge, and running down from the scuffs.
++    for (x, y, r, a) in [
++        (22.5, 80.0, 3.4, 0.55),
++        (28.0, 85.0, 2.8, 0.6),
++        (41.0, 86.2, 2.2, 0.5),
++        (98.5, 70.0, 2.6, 0.5),
++        (93.0, 79.0, 3.0, 0.55),
++    ] {
++        dot(pm, x, y, r, with_alpha(RUST, a), ts);
++        dot(pm, x, y + 0.5, r * 0.5, with_alpha(RUST_DARK, a), ts);
+     }
+-
+-    /// Dev aid: `SKIPPER_PREVIEW=/tmp/x.png cargo test preview -- --ignored`
+-    #[test]
+-    #[ignore]
+-    fn preview_png() {
+-        let path = std::env::var("SKIPPER_PREVIEW").expect("set SKIPPER_PREVIEW");
+-        let mut pm = Pixmap::new(640, 560).unwrap();
+-        draw_robot(&mut pm, &Pose::rest(), 4.0);
+-        pm.save_png(&path).unwrap();
+-        let swing = Pose {
+-            head: (-6.0, 1.5),
+-            tread: 3.0,
+-            ..Pose::rest()
+-        };
+-        draw_robot(&mut pm, &swing, 4.0);
+-        pm.save_png(path.replace(".png", "-moving.png")).unwrap();
++    stroke(
++        pm,
++        &line(90.5, 39.5, 91.3, 47.0),
++        with_alpha(RUST, 0.7),
++        1.2,
++        ts,
++    );
++    // Rivets, one with a rust streak below it.
++    stroke(
++        pm,
++        &line(96.4, 84.0, 96.4, 87.0),
++        with_alpha(RUST, 0.8),
++        1.1,
++        ts,
++    );
++    for x in [24.0, 96.0] {
++        dot(pm, x, 83.0, 1.6, STEEL_SHADOW, ts);
+     }
+-
+-    #[test]
+-    fn cached_renderer_matches_direct_draw() {
+-        let mut r = RobotRenderer::new(2.0);
+-        for pose in [
+-            Pose::rest(),
+-            Pose {
+-                bob: 1.5,
+-                ..Pose::rest()
+-            },
+-            Pose {
+-                bob: -2.0,
+-                eye_open: 0.3,
+-                ..Pose::rest()
+-            },
+-            Pose {
+-                tread: 3.2,
+-                ..Pose::rest()
+-            },
+-            Pose {
+-                head: (4.3, -1.2),
+-                tread: -17.0,
+-                bob: 1.0,
+-                ..Pose::rest()
+-            },
+-        ] {
+-            let px = |v: f32| (v * 2.0).round() / 2.0;
+-            let snapped = Pose {
+-                bob: px(pose.bob),
+-                eye_open: (pose.eye_open * 20.0).round() / 20.0,
+-                head: (px(pose.head.0), px(pose.head.1)),
+-                tread: px(pose.tread),
+-                ..pose
+-            };
+-            let mut direct = Pixmap::new(320, 280).unwrap();
+-            draw_robot(&mut direct, &snapped, 2.0);
+-            let mut cached = Pixmap::new(320, 280).unwrap();
+-            r.render(&mut cached, &pose);
+-            let worst = direct
+-                .data()
+-                .iter()
+-                .zip(cached.data())
+-                .map(|(a, b)| a.abs_diff(*b))
+-                .max()
+-                .unwrap();
+-            assert!(worst <= 3, "cached frame differs by {worst} for {pose:?}");
+-        }
++    // Paint rubbed through to bare steel along the top-right corner, and the dent's rim.
++    let mut pb = PathBuilder::new();
++    pb.move_to(88.0, 29.7);
++    pb.cubic_to(94.0, 29.7, 100.3, 34.0, 100.3, 40.0);
++    if let Some(p) = pb.finish() {
++        stroke(pm, &p, BARE, 1.8, ts);
+     }
++    stroke(
++        pm,
++        &line(21.6, 35.6, 26.0, 37.7),
++        with_alpha(RUST_DARK, 0.8),
++        1.0,
++        ts,
++    );
+ 
+-    #[test]
+-    fn bolt_and_thruster_draw_and_leave_the_cache_alone() {
+-        let rest = render(Pose::rest());
+-        let bolt = render(Pose {
+-            bolt: Some(0.3),
+-            ..Pose::rest()
+-        });
+-        let fire = |thruster| {
+-            render(Pose {
+-                thruster,
+-                ..Pose::rest()
+-            })
+-        };
+-        assert_ne!(rest.data(), bolt.data());
+-        assert_ne!(rest.data(), fire(1).data());
+-        assert_ne!(fire(1).data(), fire(2).data());
+-        // The cached renderer draws them too.
+-        let mut r = RobotRenderer::new(2.0);
+-        let mut pm = Pixmap::new(320, 280).unwrap();
+-        r.render(
+-            &mut pm,
+-            &Pose {
+-                thruster: 1,
+-                ..Pose::rest()
+-            },
++}
++pub fn tex_torso(pm: &mut Pixmap, ts: Transform) {
++    // Torso: a sturdy little box, nearly as wide as the face screen, in old yellow paint.
++    let torso = rrect(29.0, 88.0, 62.0, 24.0, 10.0);
++    fill(pm, &rrect(0.0, 80.0, 120.0, 40.0, 1.0), vgrad(88.0, 112.0, PAINT, PAINT_SHADE), ts);
++    // Grime where the rain runs off the shoulders.
++    stroke(
++        pm,
++        &line(36.0, 90.6, 84.0, 90.6),
++        with_alpha(Color::WHITE, 0.22),
++        1.4,
++        ts,
++    );
++    // Vent slots.
++    for i in 0..3 {
++        let y = 94.5 + i as f32 * 3.6;
++        stroke(
++            pm,
++            &line(38.0, y, 52.0, y),
++            with_alpha(RUST_DARK, 0.75),
++            1.8,
++            ts,
+         );
+-        assert_eq!(pm.data(), fire(1).data());
+-    }
+-
+-    fn render(pose: Pose) -> Pixmap {
+-        let mut pm = Pixmap::new(320, 280).unwrap();
+-        draw_robot(&mut pm, &pose, 2.0);
+-        pm
+     }
+-
+-    #[test]
+-    fn head_offset_moves_head_not_body() {
+-        let rest = render(Pose::rest());
+-        let moved = render(Pose {
+-            head: (5.0, 0.0),
+-            ..Pose::rest()
+-        });
+-        assert_ne!(rest.data(), moved.data(), "head should move");
+-        // Torso pixel (logical 54,118 in the window) is untouched.
+-        assert_eq!(rest.pixel(108, 236), moved.pixel(108, 236));
+-    }
+-
+-    #[test]
+-    fn talking_mouth_opens() {
+-        let talk = |mouth| {
+-            render(Pose {
+-                expression: Expression::Talking,
+-                mouth,
+-                ..Pose::rest()
+-            })
+-        };
+-        let glow = |pm: &Pixmap| {
+-            pm.pixels()
+-                .iter()
+-                .filter(|p| p.green() > 200 && p.red() < 160)
+-                .count()
+-        };
+-        let (smug, shut, open) = (render(Pose::rest()), talk(0.0), talk(1.0));
+-        assert_ne!(
+-            smug.data(),
+-            shut.data(),
+-            "talking face differs from the smirk"
++    // Scratches through the paint.
++    for (a, b) in [((40.0, 102.0), (47.0, 99.5)), ((67.0, 91.5), (72.5, 92.0))] {
++        stroke(
++            pm,
++            &line(a.0, a.1, b.0, b.1),
++            with_alpha(BARE, 0.85),
++            0.9,
++            ts,
+         );
+-        assert!(glow(&open) > glow(&shut), "an open mouth shows more glow");
+     }
+-
+-    #[test]
+-    fn crackle_frames_draw_sparks_and_differ() {
+-        let quiet = render(Pose::rest());
+-        let sparked: Vec<Pixmap> = (1..=3)
+-            .map(|c| {
+-                render(Pose {
+-                    crackle: c,
+-                    ..Pose::rest()
+-                })
+-            })
+-            .collect();
+-        for (i, a) in sparked.iter().enumerate() {
+-            assert_ne!(a.data(), quiet.data(), "frame {}", i + 1);
+-            for b in &sparked[i + 1..] {
+-                assert_ne!(a.data(), b.data());
+-            }
+-        }
+-        let r = RobotRenderer::new(1.0);
+-        assert_ne!(
+-            r.key(&Pose::rest()),
+-            r.key(&Pose {
+-                crackle: 2,
+-                ..Pose::rest()
+-            })
+-        );
++    // Mismatched grey plate, bolted over a patched hole, lower right.
++    let plate = rrect(68.0, 93.5, 20.0, 10.5, 1.8);
++    fill(pm, &plate, vgrad(93.5, 104.0, STEEL_LIGHT, STEEL_DARK), ts);
++    stroke(pm, &plate, OUTLINE, 1.3, ts);
++    for (x, y) in [(70.6, 96.0), (85.4, 96.0), (70.6, 101.6), (85.4, 101.6)] {
++        dot(pm, x, y, 1.1, STEEL_SHADOW, ts);
+     }
+-
+-    /// Dev aid: `SKIPPER_PREVIEW=/tmp/x.png cargo test crackle_sheet -- --ignored`
+-    #[test]
+-    #[ignore]
+-    fn crackle_sheet() {
+-        let path = std::env::var("SKIPPER_PREVIEW").expect("set SKIPPER_PREVIEW");
+-        let mut sheet = Pixmap::new(4 * 320, 280).unwrap();
+-        for c in 0..4u8 {
+-            let mut pm = Pixmap::new(320, 280).unwrap();
+-            draw_robot(
+-                &mut pm,
+-                &Pose {
+-                    crackle: c,
+-                    ..Pose::rest()
+-                },
+-                2.0,
+-            );
+-            sheet.draw_pixmap(
+-                c as i32 * 320,
+-                0,
+-                pm.as_ref(),
+-                &tiny_skia::PixmapPaint::default(),
+-                Transform::identity(),
+-                None,
+-            );
++    let _ = torso;
++    // Paint rubbed through to bare steel on the top corners.
++    for mirror in [false, true] {
++        let x = |v: f32| if mirror { 120.0 - v } else { v };
++        let mut pb = PathBuilder::new();
++        pb.move_to(x(30.9), 97.0);
++        pb.cubic_to(x(30.9), 92.0, x(34.0), 89.8, x(40.0), 89.8);
++        if let Some(p) = pb.finish() {
++            stroke(pm, &p, BARE, 2.0, ts);
+         }
+-        sheet.save_png(path).unwrap();
+     }
+-
+-    #[test]
+-    fn body_is_painted_yellow() {
+-        let pm = render_at_1(Pose::rest());
+-        // Torso, clear of the grille, vents and tread: old-box (45, 101) plus the inset.
+-        let p = pm.pixel(65, 121).unwrap();
+-        assert!(
+-            p.red() as i32 > p.blue() as i32 + 60,
+-            "torso should be yellow, got {p:?}"
++    // Rivets, each weeping a little rust.
++    for (x, y, len) in [(34.0, 92.8, 5.5), (86.5, 92.0, 4.0), (34.0, 100.5, 3.0)] {
++        stroke(
++            pm,
++            &line(x + 0.4, y + 1.0, x + 0.4, y + len),
++            with_alpha(RUST, 0.9),
++            1.2,
++            ts,
+         );
++        dot(pm, x, y, 1.5, STEEL_SHADOW, ts);
++        dot(pm, x - 0.3, y - 0.3, 0.6, BARE, ts);
+     }
+-
+-    fn render_at_1(pose: Pose) -> Pixmap {
+-        let mut pm = Pixmap::new(BOX.0 as u32, BOX.1 as u32).unwrap();
+-        draw_robot(&mut pm, &pose, 1.0);
+-        pm
+-    }
+-
+-    /// The tread band's rows (old-box 104..114 plus the inset) as raw bytes.
+-    fn tread_band(tread: f32) -> Vec<u8> {
+-        let pm = render_at_1(Pose {
+-            tread,
+-            ..Pose::rest()
+-        });
+-        let row = pm.width() as usize * 4;
+-        pm.data()[122 * row..137 * row].to_vec()
+-    }
+-
+-    #[test]
+-    fn missing_cleat_rolls_with_the_tread() {
+-        let rest = tread_band(0.0);
+-        assert_ne!(rest, tread_band(TREAD_SPACING * 2.0), "the gap moves");
+-        assert_eq!(
+-            rest,
+-            tread_band(TREAD_SPACING * TREAD_CLEATS as f32),
+-            "a full lap puts the gap back"
++    // Rust blooming along the bottom of the paint.
++    for (x, y, r) in [(33.0, 101.0, 3.0), (51.0, 104.5, 2.2), (90.0, 100.0, 2.8)] {
++        dot(pm, x, y, r, with_alpha(RUST, 0.6), ts);
++        dot(
++            pm,
++            x + 0.4,
++            y + 0.6,
++            r * 0.5,
++            with_alpha(RUST_DARK, 0.6),
++            ts,
+         );
+     }
+-
+-    #[test]
+-    fn tread_scrolls_and_repeats() {
+-        let a = render(Pose::rest());
+-        let b = render(Pose {
+-            tread: 3.0,
+-            ..Pose::rest()
+-        });
+-        let lap = TREAD_SPACING * TREAD_CLEATS as f32;
+-        let c = render(Pose {
+-            tread: lap,
+-            ..Pose::rest()
+-        });
+-        let d = render(Pose {
+-            tread: -lap * 3.0,
+-            ..Pose::rest()
+-        });
+-        assert_ne!(a.data(), b.data(), "moving should scroll the tread");
+-        assert_eq!(a.data(), c.data(), "one full lap later looks the same");
+-        assert_eq!(a.data(), d.data(), "backwards works too");
+-    }
+-
+-    #[test]
+-    fn closed_eyes_draw_less_glow() {
+-        let lit = |eye_open| {
+-            let mut pm = Pixmap::new(320, 280).unwrap();
+-            draw_robot(
+-                &mut pm,
+-                &Pose {
+-                    eye_open,
+-                    ..Pose::rest()
+-                },
+-                2.0,
+-            );
+-            pm.pixels()
+-                .iter()
+-                .filter(|p| p.green() > 200 && p.red() < 160)
+-                .count()
+-        };
+-        assert!(
+-            lit(0.0) < lit(1.0),
+-            "closing the eyes should hide glow pixels"
+-        );
++    draw_grille(pm, 0, ts);
++    // Status LED.
++    dot(pm, 78.0, 98.5, 2.4, AMBER, ts);
++    if let Some(p) = PathBuilder::from_circle(78.0, 98.5, 2.4) {
++        stroke(pm, &p, with_alpha(OUTLINE, 0.6), 1.0, ts);
+     }
+ }
+ 
+-#[cfg(test)]
+-mod bench {
+-    use super::*;
+-    /// `cargo test --release bench_draw -- --ignored --nocapture`
+-    #[test]
+-    #[ignore]
+-    fn bench_draw() {
+-        let mut pm = Pixmap::new(320, 280).unwrap();
+-        let t = std::time::Instant::now();
+-        for _ in 0..200 {
+-            draw_robot(&mut pm, &Pose::rest(), 2.0);
+-        }
+-        eprintln!("draw_robot: {:?} per frame", t.elapsed() / 200);
+-        let mut r = RobotRenderer::new(2.0);
+-        let t = std::time::Instant::now();
+-        for i in 0..200 {
+-            r.render(
+-                &mut pm,
+-                &Pose {
+-                    bob: (i % 9) as f32 * 0.5 - 2.0,
+-                    ..Pose::rest()
+-                },
+-            );
+-        }
+-        eprintln!("RobotRenderer: {:?} per frame", t.elapsed() / 200);
+-    }
++pub fn tex_glass(pm: &mut Pixmap, pose: &Pose, ts: Transform) {
++    fill(pm, &rrect(20.0, 34.0, 80.0, 52.0, 1.0), vgrad(40.0, 80.0, SCREEN_TOP, SCREEN_BOTTOM), ts);
++    draw_face(pm, pose, ts);
++}
++fn slots(pm: &mut Pixmap, x: f32, y: f32, w: f32, n: usize, ts: Transform) {
++    for i in 0..n {
++        let y = y + i as f32 * 4.4;
++        stroke(pm, &line(x, y, x + w, y), with_alpha(RUST_DARK, 0.75), 2.0, ts);
++    }
++}
++fn weather(pm: &mut Pixmap, rust: &[(f32, f32, f32)], rivets: &[(f32, f32)], ts: Transform) {
++    for &(x, y, r) in rust {
++        dot(pm, x, y, r, with_alpha(RUST, 0.55), ts);
++        dot(pm, x, y + 0.5, r * 0.5, with_alpha(RUST_DARK, 0.55), ts);
++    }
++    for &(x, y) in rivets {
++        stroke(pm, &line(x + 0.4, y + 1.0, x + 0.4, y + 4.0), with_alpha(RUST, 0.8), 1.1, ts);
++        dot(pm, x, y, 1.6, STEEL_SHADOW, ts);
++    }
++}
++/// Across: depth, 60 is the middle. The same for both sides.
++pub fn tex_head_side(pm: &mut Pixmap, ts: Transform) {
++    fill(pm, &rrect(0.0, 10.0, 120.0, 100.0, 1.0), vgrad(28.0, 88.0, PAINT, PAINT_SHADE), ts);
++    stroke(pm, &line(48.0, 10.0, 48.0, 100.0), with_alpha(RUST_DARK, 0.5), 1.0, ts);
++    slots(pm, 53.0, 72.0, 16.0, 3, ts);
++    stroke(pm, &line(66.0, 36.0, 74.0, 40.0), with_alpha(BARE, 0.9), 0.9, ts);
++    weather(pm, &[(42.0, 82.0, 3.2), (76.0, 84.0, 3.0), (72.0, 46.0, 2.0)], &[(43.0, 36.0), (43.0, 78.0), (77.0, 34.0)], ts);
++}
++pub fn tex_head_back(pm: &mut Pixmap, ts: Transform) {
++    fill(pm, &rrect(0.0, 10.0, 120.0, 100.0, 1.0), vgrad(28.0, 88.0, PAINT, PAINT_SHADE), ts);
++    slots(pm, 44.0, 46.0, 32.0, 4, ts);
++    let plate = rrect(48.0, 66.0, 24.0, 9.0, 1.8);
++    fill(pm, &plate, vgrad(66.0, 75.0, STEEL_LIGHT, STEEL_DARK), ts);
++    stroke(pm, &plate, OUTLINE, 1.2, ts);
++    for x in [54.0, 60.0, 66.0] {
++        dot(pm, x, 70.5, 1.7, STEEL_SHADOW, ts);
++    }
++    weather(pm, &[(28.0, 82.0, 3.4), (90.0, 80.0, 3.0), (78.0, 85.0, 2.2)], &[(28.0, 36.0), (92.0, 36.0), (28.0, 78.0), (92.0, 78.0)], ts);
++}
++pub fn tex_torso_side(pm: &mut Pixmap, ts: Transform) {
++    fill(pm, &rrect(0.0, 80.0, 120.0, 40.0, 1.0), vgrad(88.0, 112.0, PAINT, PAINT_SHADE), ts);
++    weather(pm, &[(48.0, 101.0, 2.6), (72.0, 99.0, 2.4)], &[(46.0, 93.0), (74.0, 93.0)], ts);
++    slots(pm, 66.0, 94.5, 8.0, 2, ts);
+ }
++pub fn bulb_colour(e: Expression) -> Color { Antenna::of(e).bulb }
