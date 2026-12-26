@@ -1026,7 +1026,8 @@ mod tests {
                 all.iter().filter(is).count() as f32 / all.len() as f32
             };
             let yellow = part(|r, g, b| r > b + 60 && g > 100);
-            (yellow, part(|r, g, b| r > b + 25 && g < 70))
+            // Redder than the paint is, even in the shade.
+            (yellow, part(|r, g, b| r > b + 25 && g * 100 < r * 62))
         };
         // Over his screen; the lower corner that has rusted; the one that has not.
         let (brow, old, good) = (
