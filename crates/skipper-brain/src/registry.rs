@@ -49,12 +49,14 @@ impl Registry {
             | BubbleClicked { .. }
             | RobotClicked
             | UserActive { .. }
-            | Awake { .. } => Some(now),
+            | Awake { .. }
+            | Back { .. } => Some(now),
             UserIdle { seconds } => now.checked_sub(Duration::from_secs(*seconds)),
             Hello { .. }
             | QuietChanged { .. }
             | AppIdle { .. }
             | AppClosed { .. }
+            | Usage { .. }
             | FullscreenChanged { .. }
             | ActionResult { .. }
             | ActivityEnded { .. }
@@ -142,7 +144,14 @@ mod tests {
             at(1601),
         );
         assert_eq!(last(&r), at(1200));
-        r.saw(c, &BodyEvent::UserActive { seconds: 10 }, at(1700));
+        r.saw(
+            c,
+            &BodyEvent::UserActive {
+                seconds: 10,
+                idle_seconds: 0,
+            },
+            at(1700),
+        );
         assert_eq!(last(&r), at(1700));
         r.saw(c, &BodyEvent::UserIdle { seconds: u64::MAX }, at(1800));
         assert_eq!(last(&r), at(1700), "nonsense is ignored");

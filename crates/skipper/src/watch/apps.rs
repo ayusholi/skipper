@@ -9,6 +9,8 @@ use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, Window};
 use x11rb::rust_connection::RustConnection;
 
+use super::shell;
+
 /// Less than this unused isn't worth mentioning.
 const UNUSED: Duration = Duration::from_secs(60);
 /// Parts of the desktop that show up as ordinary windows.
@@ -282,6 +284,9 @@ impl Reader {
 
     /// Fails only if the window list itself can't be read (the server is gone).
     pub fn scan(&self) -> Result<Scan, Box<dyn Error>> {
+        if let Some(desktop) = shell::current() {
+            return Ok(self.scan_shell(&desktop));
+        }
         let a = &self.atoms;
         let list = self
             .conn
@@ -312,6 +317,31 @@ impl Reader {
             active,
             memory,
         })
+    }
+
+    /// The same from the GNOME add-on, which sees every window.
+    fn scan_shell(&self, desktop: &shell::Desktop) -> Scan {
+        let own_pid = std::process::id();
+        let read = |w: &shell::Win| {
+            let mut window = AppWindow {
+                id: w.id,
+                instance: w.name.clone(),
+                class: w.class.clone(),
+                title: String::new(),
+                pid: u32::try_from(w.pid).ok().filter(|&p| p > 0),
+                ignored: None,
+                closable: w.closable,
+            };
+            window.ignored = ignored(&window, own_pid, false, true, &self.never);
+            window
+        };
+        let windows: Vec<AppWindow> = desktop.windows.iter().map(read).collect();
+        let memory = memory(&windows, own_pid);
+        Scan {
+            windows,
+            active: desktop.front,
+            memory,
+        }
     }
 
     /// A window that vanishes while being read just comes out blank.
@@ -391,12 +421,14 @@ pub fn describe_view(scan: &Scan) -> String {
         .iter()
         .filter(|w| w.ignored != Some("Skipper itself"))
         .count();
-    let gap = if session == "wayland" {
+    let gap = if shell::present() {
+        " The GNOME add-on shows them all."
+    } else if session == "wayland" {
         " Only XWayland apps show up; native Wayland apps are invisible to this."
     } else {
         ""
     };
-    format!("session type: {session}; X11 windows found (not counting Skipper): {others}.{gap}")
+    format!("session type: {session}; windows found (not counting Skipper): {others}.{gap}")
 }
 
 /// Scan now and then every `every`, until `send` returns false.

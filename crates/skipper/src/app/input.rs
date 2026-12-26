@@ -41,6 +41,7 @@ fn beside(x11: &X11, robot: &Robot, size: (i32, i32)) -> (i32, i32) {
 pub(super) struct InputBox {
     pub(super) overlay: Overlay,
     field: Field,
+    hint: String,
     /// We've asked the window manager for the keyboard.
     asked: bool,
     focused: Option<Instant>,
@@ -49,13 +50,13 @@ pub(super) struct InputBox {
 }
 
 impl App {
-    pub(super) fn open_input(&mut self, event_loop: &ActiveEventLoop) {
-        if let Err(e) = self.create_input(event_loop) {
+    pub(super) fn open_input(&mut self, event_loop: &ActiveEventLoop, hint: &str) {
+        if let Err(e) = self.create_input(event_loop, hint) {
             log!("couldn't open the input box: {e}");
         }
     }
 
-    fn create_input(&mut self, event_loop: &ActiveEventLoop) -> Result<(), Error> {
+    fn create_input(&mut self, event_loop: &ActiveEventLoop, hint: &str) -> Result<(), Error> {
         self.cancel_reflex_move();
         self.stop_activity(skipper_protocol::Outcome::Interrupted);
         self.menu = None;
@@ -75,11 +76,12 @@ impl App {
             WindowType::Utility,
         )?;
         let field = Field::default();
-        input::draw(&mut overlay.pixmap, text, &field, scale);
+        input::draw(&mut overlay.pixmap, text, &field, hint, scale);
         overlay.show(at.0, at.1);
         self.input = Some(InputBox {
             overlay,
             field,
+            hint: hint.to_string(),
             asked: false,
             focused: None,
             previous,
@@ -159,7 +161,8 @@ impl App {
                 }
                 if let Some(font) = &self.text {
                     let scale = input.overlay.window.scale_factor() as f32;
-                    input::draw(&mut input.overlay.pixmap, font, &input.field, scale);
+                    let (pm, hint) = (&mut input.overlay.pixmap, &input.hint);
+                    input::draw(pm, font, &input.field, hint, scale);
                     input.overlay.window.request_redraw();
                 }
             }

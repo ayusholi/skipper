@@ -129,16 +129,12 @@ fn main() {
     watch::media::spawn(move |playing| proxy.send_event(app::UserEvent::Music(playing)).is_ok());
 
     let proxy = event_loop.create_proxy();
+    // The GNOME add-on sees every window; while it's there, X11's partial view is ignored.
     watch::fullscreen::spawn(move |change| {
-        use watch::fullscreen::Change;
-        proxy
-            .send_event(match change {
-                Change::Active(window) => app::UserEvent::Active(window),
-                Change::Moved => app::UserEvent::ActiveMoved,
-                Change::Fullscreen(on) => app::UserEvent::Fullscreen(on),
-            })
-            .is_ok()
+        watch::shell::present() || proxy.send_event(window_event(change)).is_ok()
     });
+    let proxy = event_loop.create_proxy();
+    watch::shell::spawn(move |change| proxy.send_event(window_event(change)).is_ok());
     if demo_moods {
         spawn_mood_demo(event_loop.create_proxy());
     }
@@ -155,11 +151,29 @@ fn main() {
         proxy.send_event(app::UserEvent::Apps(scan)).is_ok()
     });
     let link = connect_brain(&config.brain_url, event_loop.create_proxy());
-    if let Err(e) = event_loop.run_app(&mut app::App::new(config_path, config, tray, link)) {
+    let proxy = event_loop.create_proxy();
+    let sound = sound::Player::new(
+        config.sound_volume,
+        config.voice,
+        Box::new(move |id, length| {
+            let _ = proxy.send_event(app::UserEvent::Voice(id, length));
+        }),
+    );
+    let app = &mut app::App::new(config_path, config, tray, link, sound);
+    if let Err(e) = event_loop.run_app(app) {
         log!("event loop error: {e}");
         std::process::exit(1);
     }
     log!("stopped");
+}
+
+fn window_event(change: watch::fullscreen::Change) -> app::UserEvent {
+    use watch::fullscreen::Change;
+    match change {
+        Change::Active(window) => app::UserEvent::Active(window),
+        Change::Moved => app::UserEvent::ActiveMoved,
+        Change::Fullscreen(on) => app::UserEvent::Fullscreen(on),
+    }
 }
 
 /// Start the link, unless `brain_url` is empty.

@@ -363,3 +363,12 @@ steps = [
     { do = "body", ms = 250, crouch = 0.0 },
     { do = "face", expression = "pleased", ms = 500 },
 ]
+
+[take_post]
+steps = [
+    { do = "arm", side = "left", move = "salute" },
+    { do = "wait", ms = 900 },
+    { do = "go", speed = "walk" },
+    { do = "body", ms = 300, crouch = 0.25 },
+    { do = "body", ms = 300, crouch = 0.0 },
+]

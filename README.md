@@ -72,6 +72,17 @@ Only the command box ever takes the keyboard.
 | `remind me at 18:30 to call mum` | Reminder at that time, tomorrow if it has passed |
 | `remind me in 1h to take the tablets!` | A final `!` marks it important |
 | `timer 10m` | A countdown |
+| `plan the report, call the bank, gym` | Today's tasks, main one first (up to four) |
+| `tasks` | What's open, numbered |
+| `add email Dr. Rao` / `drop 2` | One more; one less (by number or words) |
+| `done` / `done 2` / `done report` | Finished: the one in hand, or that one |
+| `focus 45m on the report` | A focus session (45m if you give no time, 3h at most) |
+| `stop` | End the session early |
+| `debrief` | The day so far |
+| `add pay rent by friday` | A task with a day: `today`, `tomorrow`, `by friday`, `by 2026-12-25` |
+| `I need to call the bank` | Added to the list (also `don't forget to ...`, `todo ...`) |
+| `pending` | What he has found in your mail that looks like a task |
+| `today` / `week` | Screen time, most used apps and, after a week, your best hours |
 | `list` / `cancel 2` | Pending reminders and their numbers; drop one |
 | `quiet` / `wake up` | Stand down on and off |
 | `stop nagging about breaks for 7 days` | Mute `breaks`, `apps`, `greetings` or `chatter` (7 days if you give none) |
@@ -83,6 +94,39 @@ The brain understands and answers all of these. A reminder rings with a bubble t
 until you click it, and is kept in the brain's database until then, so one you never saw comes
 back. An important one that is overdue is said plainly, with no jokes. Your own reminders
 cannot be muted, and get through quiet hours and stand down.
+
+## Your working day
+
+- **Plan.** Once a day before 17:00 he asks for your main objective and up to three more tasks.
+  **Plan it** opens the command box; separate them with commas. Unfinished tasks stay open until you
+  finish or drop them.
+- **Focus.** He takes up a post beside your work with the minutes left on his screen, and holds mail,
+  break nudges, app offers and wandering until the time is up. Your reminders still ring. Click him
+  for the time left. Then he asks if it's done.
+- **Back from a break** (5 minutes or more, or the lid shut), he says where you left off, at most every
+  half hour. `stop nagging about greetings` mutes it.
+- **Debrief.** Once in the evening: done, time focused, carried over.
+- Break nudges wait for a 10-second pause in your typing, for up to 10 minutes.
+
+In `brain.toml`: `ask_for_plan = false` stops the daily question; `debrief_at = "21:00"` sets the time.
+Tasks and sessions are in `brain.db` and never leave the laptop.
+
+### Tasks from your mail
+
+When a new subject line asks for something (an invoice, a deadline, an interview, a reply), he keeps it
+and later asks whether it goes on the list. Nothing is added without your yes. It is a plain word
+match on the subject and sender, so it will miss some and be wrong about others.
+
+### Screen time
+
+He counts minutes per app and hour, and how often you switch, while you are there (input in the last
+5 minutes, or a fullscreen video) and the screen is unlocked. App names only: never window titles or
+websites. It stays in `brain.db`. `track_apps = false` in `brain.toml` stops it. "Best hours" weighs
+focus sessions, finished tasks and staying in one app, over the last 28 days.
+
+GNOME hides Wayland windows from other programs, so `install.sh` adds a small GNOME add-on
+(`gnome-extension/`) that tells him which app is in front and where its window is. Log out and back in
+once to load it. With it he also parks beside, and can close, Wayland apps such as Brave.
 
 ## Mood
 
@@ -119,7 +163,7 @@ at most once an hour. On **Close** he flies over, presses, and asks the window t
 as its close button would. If it's still there after 5 seconds he leaves it to you.
 He never kills a process. `never_flag = ["spotify"]` in `config.toml` lists apps (by WM_CLASS) to leave alone.
 
-**On GNOME Wayland he only sees apps running under XWayland.** Native Wayland apps are
+**Without the GNOME add-on (see Screen time) he only sees apps running under XWayland.** Native Wayland apps are
 invisible to him. `skipper --list-windows` shows what he can see. Memory is the sum of
 resident memory over the app's processes, which counts shared memory more than once.
 
@@ -165,7 +209,7 @@ back to the default corner. A corrupt file is ignored, and Skipper starts with d
 Settings are read at startup.
 
 The brain has its own file, `~/.config/skipper/brain.toml`: `listen`, `sass_level` (until you
-type `sass N`), `break_after_minutes`, `app_idle_minutes`, `app_min_memory_mb` and its own `[quiet_hours]`. **Quiet hours are in both
+type `sass N`), `break_after_minutes`, `app_idle_minutes`, `app_min_memory_mb`, `ask_for_plan`, `track_apps`, `debrief_at` and its own `[quiet_hours]`. **Quiet hours are in both
 files**: the robot's decides when he sleeps and mutes, the brain's what he brings up. Keep them
 the same.
 

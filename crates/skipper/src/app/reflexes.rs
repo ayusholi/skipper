@@ -168,11 +168,8 @@ impl App {
     /// just been read, or the idle watcher or the focus has reported.
     pub(super) fn sense_reflexes(&mut self, now: Instant) {
         // A click on anything of his is meant for him, not a fright.
-        let mine = self.my_rects();
-        let clicked = self
-            .pointer
-            .clicked()
-            .filter(|&p| !click_is_on_me(p, &mine));
+        let clicked = self.pointer.clicked();
+        let clicked = clicked.filter(|&p| !click_is_on_me(p, &self.my_rects()));
         let presence = self.pending_presence.take();
         let window = self.pending_look.take();
         if reflexes_blocked(
@@ -191,7 +188,7 @@ impl App {
         };
         let user_idle = self.last_idle >= IDLE_AFTER;
         let senses = Senses {
-            me: figure_rect(robot.overlay.rect(), self.scale()),
+            me: figure_rect(robot.rect(), self.scale()),
             // A pointer left lying while the user is away means nothing.
             pointer: if self.last_idle >= POLL_IDLE {
                 None
@@ -203,7 +200,7 @@ impl App {
             came_back: presence == Some(true),
             went_away: presence == Some(false),
             active_changed_to: window,
-            quiet: self.silenced(),
+            quiet: self.silenced() || self.focusing(),
             user_idle,
         };
         if let Some(reflex) = self.reflexes.sense(now, &senses) {

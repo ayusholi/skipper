@@ -13,6 +13,7 @@ use crate::render::power::{self, CENTRE, Look, Phase, Power};
 use crate::render::robot::{BOX, INSET};
 use crate::sound::{Cue, Sound};
 use crate::watch::apps::{Scan, pretty_name};
+use crate::watch::shell;
 use crate::watch::work;
 
 use super::{App, Robot};
@@ -136,10 +137,13 @@ impl App {
 
     /// Remember which app is in front, by name.
     pub(super) fn note_front_app(&mut self, scan: &Scan) {
-        self.front_app = front_app(scan);
+        // The add-on's own names are better, and set as the focus moves.
+        if !shell::present() {
+            self.front_app = front_app(scan);
+        }
     }
 
-    fn work(&self) -> Work {
+    pub(super) fn work(&self) -> Work {
         let home = std::env::var_os("HOME").map(PathBuf::from);
         let dirs: Vec<PathBuf> = self
             .config

@@ -6,6 +6,7 @@ pub mod breaks;
 pub mod clock;
 pub mod config;
 pub mod db;
+pub mod found;
 pub mod gmail;
 pub mod logs;
 pub mod mail;
@@ -15,7 +16,9 @@ pub mod persona;
 pub mod registry;
 pub mod reminders;
 pub mod server;
+pub mod tasks;
 pub mod token;
+pub mod usage;
 
 /// A fresh, empty directory for one test.
 #[cfg(test)]

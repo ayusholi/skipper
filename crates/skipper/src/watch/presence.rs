@@ -33,6 +33,7 @@ impl Presence {
         let since = *self.since.get_or_insert(now);
         BodyEvent::UserActive {
             seconds: now.duration_since(since).unwrap_or_default().as_secs(),
+            idle_seconds: idle.as_secs(),
         }
     }
 }
@@ -52,16 +53,19 @@ mod tests {
     #[test]
     fn active_says_how_long_and_idle_says_how_long_since() {
         let mut p = Presence::default();
-        let active = |seconds| BodyEvent::UserActive { seconds };
-        assert_eq!(p.reading(at(0), secs(2)), active(0));
-        assert_eq!(p.reading(at(15), secs(0)), active(15));
-        assert_eq!(p.reading(at(30), secs(59)), active(30));
+        let active = |seconds, idle_seconds| BodyEvent::UserActive {
+            seconds,
+            idle_seconds,
+        };
+        assert_eq!(p.reading(at(0), secs(2)), active(0, 2));
+        assert_eq!(p.reading(at(15), secs(0)), active(15, 0));
+        assert_eq!(p.reading(at(30), secs(59)), active(30, 59));
         assert_eq!(
             p.reading(at(45), secs(74)),
             BodyEvent::UserIdle { seconds: 74 }
         );
         // Back after a pause: counting starts again.
-        assert_eq!(p.reading(at(60), secs(1)), active(0));
+        assert_eq!(p.reading(at(60), secs(1)), active(0, 1));
     }
 
     #[test]
@@ -70,7 +74,10 @@ mod tests {
         p.reading(at(0), secs(0));
         assert_eq!(
             p.reading(at(3600), secs(0)),
-            BodyEvent::UserActive { seconds: 0 }
+            BodyEvent::UserActive {
+                seconds: 0,
+                idle_seconds: 0
+            }
         );
     }
 }

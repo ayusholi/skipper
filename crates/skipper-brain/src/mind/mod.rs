@@ -10,13 +10,15 @@ use jiff::{Timestamp, ZonedDateTime};
 use rusqlite::Connection;
 use skipper_protocol::command::{self, Command, EXAMPLES, short_duration};
 use skipper_protocol::{
-    Action, BodyEvent, BrainCommand, MORE_WINDOWS, Mood, Outcome, ReflexKind, SoundName, Work,
+    Action, BodyEvent, BrainCommand, MORE_WINDOWS, Mood, Outcome, ReflexKind, SoundName, TimeOfDay,
+    Work,
 };
 use tracing::{debug, info, warn};
 
 use crate::breaks::Breaks;
 use crate::clock::Clock;
 use crate::config::{Config, QuietHours};
+use crate::found;
 use crate::gmail::{Check, Mail};
 use crate::mail;
 use crate::persona::appraisal::Appraisal;
@@ -26,6 +28,9 @@ use crate::persona::relationship::{self, NudgeKind, Topic};
 use crate::persona::routine::{Routine, Situation, UserState};
 use crate::persona::{self, Behaviour, Context, Decision, Persona, Risk, Stimulus};
 use crate::reminders;
+use crate::usage;
+
+mod work;
 
 /// How long after a break nudge counts as having ignored it.
 const IGNORED_AFTER: i64 = 15 * 60;
@@ -39,6 +44,10 @@ const SAME_AGAIN: i64 = 10 * 60;
 const RECENT: usize = 200;
 /// Idle this long is a real break.
 const REAL_BREAK: Duration = Duration::from_secs(5 * 60);
+/// Hands off the keys this long is a good moment for a break nudge...
+const NATURAL_PAUSE: Duration = Duration::from_secs(10);
+/// ...and it is waited for this many minutes.
+const BREAK_PATIENCE: u64 = 10;
 /// An unanswered question is forgotten after this.
 const ASK_LASTS: i64 = 10 * 60;
 /// Wait this long after connecting, and after holding back, before an activity.
@@ -73,6 +82,9 @@ pub struct Settings {
     pub break_after_minutes: u32,
     pub app_idle_minutes: u32,
     pub app_min_memory_mb: u32,
+    pub ask_for_plan: bool,
+    pub track_apps: bool,
+    pub debrief_at: TimeOfDay,
     pub quiet_hours: QuietHours,
 }
 
@@ -89,6 +101,9 @@ impl From<&Config> for Settings {
             break_after_minutes: c.break_after_minutes,
             app_idle_minutes: c.app_idle_minutes,
             app_min_memory_mb: c.app_min_memory_mb,
+            ask_for_plan: c.ask_for_plan,
+            track_apps: c.track_apps,
+            debrief_at: c.debrief_at,
             quiet_hours: c.quiet_hours,
         }
     }
@@ -199,6 +214,8 @@ pub struct Mind {
     sign_in_expired: bool,
     /// Unseen mail being watched for a nudge. Not kept across restarts.
     mail_watch: Option<MailWatch>,
+    /// The plan and focus sessions.
+    work: work::State,
     saved: Timestamp,
     /// When each body's app was last asked about.
     offered: HashMap<(String, String), Timestamp>,
@@ -227,7 +244,7 @@ impl Mind {
         let saved = clock.now().timestamp();
         let mut routine = Routine::builtin(seed);
         Self::reload_history(&db, &mut routine);
-        Ok(Mind {
+        let mut mind = Mind {
             db,
             clock,
             settings,
@@ -240,11 +257,14 @@ impl Mind {
             questions: 0,
             sign_in_expired: false,
             mail_watch: None,
+            work: work::State::default(),
             saved,
             offered: HashMap::new(),
             logged: HashMap::new(),
             recent: VecDeque::new(),
-        })
+        };
+        mind.resume_focus();
+        Ok(mind)
     }
 
     /// Tells the routine what he did lately, so cooldowns survive a restart.
@@ -351,10 +371,13 @@ impl Mind {
         device.face = None;
         device.performing = None;
         device.follow_up = None;
+        self.work.talked = Some(now);
+        let device = self.device(body);
         device.next_activity = Some(now + Duration::from_secs(ACTIVITY_WAIT as u64));
         let mut out = Vec::new();
         self.faces(&mut out);
-        if !ok(mail::all(&self.db)).is_empty() {
+        out.extend(self.focus_state(body));
+        if !self.work.focusing && !ok(mail::all(&self.db)).is_empty() {
             out.push(envelope(body, true, false));
             if self.mail_watch.is_none() {
                 self.mail_watch = Some(MailWatch::new(now));
@@ -374,6 +397,7 @@ impl Mind {
         device.follow_up = None;
         self.asks.retain(|_, a| a.body != body);
         self.orders.retain(|_, o| o.body != body);
+        self.work.disconnected(body);
         // Whatever was on its screen wasn't acknowledged.
         self.shown.retain(|_, on| on != body);
     }
@@ -387,9 +411,25 @@ impl Mind {
         ) {
             self.device(body).last_active = now;
         }
+        if matches!(
+            event,
+            BodyEvent::UserText { .. }
+                | BodyEvent::RobotClicked
+                | BodyEvent::BubbleClicked { .. }
+                | BodyEvent::ConfirmAnswer { .. }
+                | BodyEvent::Awake { .. }
+                | BodyEvent::Back { .. }
+        ) {
+            self.work.talked = Some(now);
+        }
         match event {
             BodyEvent::UserText { text, age_seconds } => {
                 self.typed(body, &text, age_seconds, &mut out)
+            }
+            BodyEvent::RobotClicked if self.work.focusing => {
+                if let Some(left) = self.time_left() {
+                    out.push(plain(body, left, Mood::Idle));
+                }
             }
             BodyEvent::RobotClicked => {
                 // Waiting mail is what the click is for.
@@ -402,7 +442,10 @@ impl Mind {
             BodyEvent::Awake { work } => self.wake(body, &work, &mut out),
             // How long they've been at it is the robot's view; breaks are
             // judged here, from the readings themselves.
-            BodyEvent::UserActive { .. } => self.idle(body, Duration::ZERO, &mut out),
+            BodyEvent::UserActive { idle_seconds, .. } => {
+                self.idle(body, Duration::from_secs(idle_seconds), &mut out)
+            }
+            BodyEvent::Back { work } => self.came_back(body, &work, &mut out),
             BodyEvent::UserIdle { seconds } => {
                 self.idle(body, Duration::from_secs(seconds), &mut out)
             }
@@ -424,7 +467,9 @@ impl Mind {
                 self.app_idle(body, idle, &mut out)
             }
             BodyEvent::ConfirmAnswer { request_id, yes } => {
-                self.answered(body, &request_id, yes, &mut out)
+                if !self.work_answered(body, &request_id, yes, &mut out) {
+                    self.answered(body, &request_id, yes, &mut out)
+                }
             }
             BodyEvent::ActionResult {
                 request_id,
@@ -445,6 +490,11 @@ impl Mind {
                 self.activity_ended(body, &activity, outcome)
             }
             BodyEvent::Reflex { kind } => self.reflex(body, kind),
+            BodyEvent::Usage { spans } => {
+                if self.settings.track_apps {
+                    ok(usage::record(&self.db, &spans));
+                }
+            }
             BodyEvent::Hello { .. } | BodyEvent::AppClosed { .. } => {}
         }
         self.faces(&mut out);
@@ -456,6 +506,7 @@ impl Mind {
         let now = self.now();
         let mut out = Vec::new();
         self.ring(&mut out);
+        self.work_tick(&mut out);
         self.nudge_mail(&mut out);
         self.activities(&mut out);
         self.asks
@@ -525,7 +576,11 @@ impl Mind {
         // questions and fullscreen stand in for "something serious".
         let reminder_due = ok(reminders::all(&self.db)).iter().any(|r| r.due <= now)
             || self.shown.values().any(|on| on == body);
-        reminder_due || self.asks.values().any(|a| a.body == body) || self.device(body).fullscreen
+        reminder_due
+            || self.work.focusing
+            || self.work.asking(body)
+            || self.asks.values().any(|a| a.body == body)
+            || self.device(body).fullscreen
     }
 
     fn schedule(&mut self, body: &str, after: Duration) {
@@ -598,6 +653,7 @@ impl Mind {
                     activity: activity.clone(),
                     place,
                     line,
+                    asked: false,
                 },
             });
             self.note(format!("perform {activity}"));
@@ -683,6 +739,10 @@ impl Mind {
         if added > 0 {
             info!("mail: {added} new");
         }
+        if self.work.focusing && waiting {
+            // Kept for the end of the session.
+            return out;
+        }
         for body in self.connected_bodies() {
             let chime = added > 0 && !self.is_quiet(&body) && !self.device(&body).fullscreen;
             out.push(envelope(&body, waiting, chime));
@@ -698,7 +758,12 @@ impl Mind {
             removed += usize::from(mail::remove(&change, id)?);
         }
         for new in &check.arrived {
-            added += usize::from(mail::add(&change, new)?);
+            if mail::add(&change, new)? {
+                added += 1;
+                if let Some(task) = found::in_mail(&new.sender, &new.subject) {
+                    found::add(&change, found::MAIL, &new.id, &task, self.now())?;
+                }
+            }
         }
         mail::set_cursor(&change, &check.cursor)?;
         change.commit()?;
@@ -723,16 +788,10 @@ impl Mind {
         let Some(body) = self.last_used_body() else {
             return self.held(&label, "mail_nudge", "no body connected");
         };
-        let quiet = self.is_quiet(&body);
-        let device = self.device(&body);
-        let why = if quiet {
-            Some("quiet")
-        } else if device.fullscreen {
-            Some("something is fullscreen")
-        } else if device.away || now - device.last_active.as_second() > WORKING {
-            Some("nobody at the keys")
+        let why = if self.work.focusing {
+            Some("a focus session is on")
         } else {
-            None
+            self.unfit(&body)
         };
         if let Some(why) = why {
             return self.held(&label, "mail_nudge", why);
@@ -824,7 +883,7 @@ impl Mind {
 
     fn is_quiet(&mut self, body: &str) -> bool {
         let local = self.clock.now();
-        let time = skipper_protocol::TimeOfDay {
+        let time = TimeOfDay {
             hour: local.hour() as u8,
             minute: local.minute() as u8,
         };
@@ -1069,6 +1128,14 @@ impl Mind {
         if self.device(body).fullscreen {
             return self.held(&label, "break", "something is fullscreen");
         }
+        if self.work.focusing {
+            return self.held(&label, "break", "a focus session is on");
+        }
+        // Not mid-sentence, unless they never stop.
+        let patience = u64::from(self.settings.break_after_minutes) + BREAK_PATIENCE;
+        if idle < NATURAL_PAUSE && minutes < patience {
+            return self.held(&label, "break", "waiting for a pause");
+        }
         if self.react(body, Stimulus::WorkedTooLong, &label, "break") == Behaviour::Nudge {
             self.device(body).nudged_at = Some(now);
             let minutes = minutes.to_string();
@@ -1091,11 +1158,13 @@ impl Mind {
         let asked = (body.to_string(), idle.wm_class.to_lowercase());
         let device = self.device(body);
         let (away, fullscreen) = (device.away, device.fullscreen);
-        let why = if away {
+        let why = if self.work.focusing {
+            Some("a focus session is on")
+        } else if away {
             Some("you're away from the keys")
         } else if fullscreen {
             Some("something is fullscreen")
-        } else if self.asks.values().any(|a| a.body == body) {
+        } else if self.work.asking(body) || self.asks.values().any(|a| a.body == body) {
             Some("a question is already open")
         } else if self
             .offered
@@ -1378,6 +1447,26 @@ impl Mind {
             }
             Command::Open(app) => self.order(body, false, app, age_seconds, out),
             Command::Close(app) => self.order(body, true, app, age_seconds, out),
+            Command::Plan(tasks) => self.plan(body, tasks, out),
+            Command::Tasks => self.show_tasks(body, out),
+            // "I need to a, b", in answer to the question about the plan.
+            Command::AddTask(tasks) if self.is_the_plan(body) => {
+                self.plan(body, command::split_tasks(&tasks), out)
+            }
+            Command::AddTask(task) => self.add_task(body, &task, out),
+            Command::Done(task) => self.done(body, task, out),
+            Command::Drop(task) => self.drop_task(body, &task, out),
+            Command::Focus(..) if age_seconds > ORDER_STALE => out.push(late(body)),
+            Command::Focus(length, task) => self.focus(body, length, task, out),
+            Command::StopFocus => self.stop_focus(body, out),
+            Command::Debrief => self.debrief_now(body, out),
+            Command::Today => self.show_today(body, out),
+            Command::Week => self.show_week(body, out),
+            Command::Found => self.show_found(body, out),
+            Command::Unknown if self.is_the_plan(body) => match command::split_tasks(text) {
+                tasks if tasks.is_empty() => {}
+                tasks => self.plan(body, tasks, out),
+            },
             Command::Unknown => {
                 let example = EXAMPLES[fastrand::usize(..EXAMPLES.len())];
                 self.say(
@@ -1395,8 +1484,7 @@ impl Mind {
     /// the question to the user before touching anything.
     fn order(&mut self, body: &str, close: bool, app: String, age: u64, out: &mut Vec<Out>) {
         if age > ORDER_STALE {
-            let text = "That reached me late. Say it again if you still want it.";
-            return out.push(plain(body, text.into(), Mood::Idle));
+            return out.push(late(body));
         }
         let now = self.now();
         self.questions += 1;
@@ -1584,6 +1672,8 @@ fn sound_for(event: Event) -> SoundName {
         Click | DoubleClick | NothingPending | Status => Chirp,
         ReminderDue | ReminderOverdue | AppClosed | Thanks => Trill,
         MailNudge => Chirp,
+        FocusOver | TaskDone => Trill,
+        PlanAsk | FocusStart | WelcomeBack | Debrief => Rise,
         WorkRepo | WorkApp => Rise,
         ReminderSet | WakeUp | Muted | SassSet | SecurityMail | GreetingMorning
         | GreetingAfternoon | GreetingEvening | GreetingNight => Rise,
@@ -1591,6 +1681,11 @@ fn sound_for(event: Event) -> SoundName {
         NoSuchReminder | NotUnderstood | AppStillOpen | BreakNudge | AppIdle | MuteUnknown => Hmm,
         QuietModeOn => Sleepy,
     }
+}
+
+fn late(body: &str) -> Out {
+    let text = "That reached me late. Say it again if you still want it.";
+    plain(body, text.into(), Mood::Idle)
 }
 
 fn one_window(app: &str) -> String {

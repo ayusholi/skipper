@@ -1,0 +1,7 @@
+{
+  "uuid": "skipper@local",
+  "name": "Skipper's eyes",
+  "description": "Tells Skipper, on this computer only, which app is in front and where its window is. Never window titles.",
+  "shell-version": ["50"],
+  "version-name": "1"
+}

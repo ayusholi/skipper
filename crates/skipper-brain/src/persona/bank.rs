@@ -121,6 +121,8 @@ mod tests {
                 Event::MailNudge => &["mail"],
                 Event::WorkRepo => &["repo", "branch", "last"],
                 Event::WorkApp => &["app"],
+                Event::FocusStart => &["task", "length"],
+                Event::FocusOver | Event::TaskDone | Event::WelcomeBack => &["task"],
                 _ => &[],
             };
             let all = (0..=3)
@@ -147,6 +149,10 @@ mod tests {
                         Event::MailNudge => "{mail}",
                         Event::WorkRepo => "{repo}",
                         Event::WorkApp => "{app}",
+                        Event::FocusStart
+                        | Event::FocusOver
+                        | Event::TaskDone
+                        | Event::WelcomeBack => "{task}",
                         _ => "",
                     };
                     assert!(l.contains(must), "{}: no {must} in {l}", e.key());

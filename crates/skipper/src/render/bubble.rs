@@ -63,6 +63,11 @@ impl Lifetime {
         }
     }
 
+    /// Hide at `at` instead (still not while hovered or pinned).
+    pub fn end_at(&mut self, at: Instant) {
+        self.hide_at = at;
+    }
+
     pub fn hover(&mut self, now: Instant, over: bool) {
         if self.hovered && !over {
             self.hide_at = now + HOLD;

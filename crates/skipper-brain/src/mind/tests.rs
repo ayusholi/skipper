@@ -16,13 +16,21 @@ struct Rig {
     clock: Arc<FakeClock>,
 }
 
+/// The defaults, minus the question about the day's plan (see `work_tests`).
+fn settings() -> Settings {
+    Settings {
+        ask_for_plan: false,
+        ..Settings::default()
+    }
+}
+
 /// A brain at the given UTC hour, with a laptop connected.
 fn rig(hour: u8, minute: u8) -> Rig {
     let clock = Arc::new(FakeClock::at(2026, 12, 8, hour, minute));
     let mut mind = Mind::new(
         crate::db::open_in_memory().unwrap(),
         clock.clone(),
-        Settings::default(),
+        settings(),
         7,
     )
     .unwrap();
@@ -47,12 +55,15 @@ impl Rig {
         commands(self.mind.tick())
     }
 
-    /// At the keyboard for `minutes`, one reading every 15 s.
+    /// At the keyboard for `minutes`, one reading every 15 s, each in a short pause.
     fn work(&mut self, minutes: u64) -> Vec<BrainCommand> {
         let mut all = Vec::new();
         for _ in 0..minutes * 4 {
             self.clock.advance(Duration::from_secs(15));
-            all.extend(self.send(BodyEvent::UserActive { seconds: 60 }));
+            all.extend(self.send(BodyEvent::UserActive {
+                seconds: 60,
+                idle_seconds: 10,
+            }));
             all.extend(commands(self.mind.tick()));
         }
         all
@@ -568,7 +579,10 @@ fn nobody_is_asked_while_away_or_over_a_fullscreen_window() {
     let mut r = rig(10, 0);
     r.send(BodyEvent::UserIdle { seconds: 120 });
     assert!(confirm(&r.send(app_idle())).is_none(), "away");
-    r.send(BodyEvent::UserActive { seconds: 1 });
+    r.send(BodyEvent::UserActive {
+        seconds: 1,
+        idle_seconds: 0,
+    });
     r.send(BodyEvent::FullscreenChanged { fullscreen: true });
     assert!(confirm(&r.send(app_idle())).is_none(), "fullscreen");
     r.send(BodyEvent::FullscreenChanged { fullscreen: false });
@@ -955,7 +969,7 @@ fn waiting_mail_at_connect_starts_the_count() {
     let clock = Arc::new(FakeClock::at(2026, 12, 8, 10, 0));
     let start = || {
         let db = crate::db::open(&path).unwrap();
-        Mind::new(db, clock.clone(), Settings::default(), 7).unwrap()
+        Mind::new(db, clock.clone(), settings(), 7).unwrap()
     };
     let mut first = start();
     first.mail_checked(found(vec![invoice()], &[]));
@@ -1071,7 +1085,10 @@ fn next_waits_for_activity_ended() {
     let mut next = Vec::new();
     for _ in 0..20 {
         next.extend(performed(&r.secs(30)));
-        r.send(BodyEvent::UserActive { seconds: 0 });
+        r.send(BodyEvent::UserActive {
+            seconds: 0,
+            idle_seconds: 0,
+        });
         if !next.is_empty() {
             break;
         }
@@ -1150,7 +1167,10 @@ fn lost_ended_clears_after_120s() {
     let mut more = Vec::new();
     for _ in 0..80 {
         more.extend(performed(&r.secs(30)));
-        r.send(BodyEvent::UserActive { seconds: 0 });
+        r.send(BodyEvent::UserActive {
+            seconds: 0,
+            idle_seconds: 0,
+        });
     }
     assert!(!more.is_empty(), "never moved on");
 }
@@ -1585,3 +1605,6 @@ fn follow_up_obeys_sass() {
     ended(&mut r2, "start", skipper_protocol::Outcome::Done);
     assert_eq!(performed(&r2.secs(6))[0].0, "snark");
 }
+
+#[path = "work_tests.rs"]
+mod work_tests;

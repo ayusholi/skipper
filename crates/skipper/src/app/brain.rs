@@ -34,6 +34,7 @@ const FACE: Duration = Duration::from_secs(4);
 const WAITING: usize = 10;
 const MAX_TEXT: usize = 400;
 const MAX_LABEL: usize = 14;
+const MAX_HINT: usize = 28;
 
 /// Something the brain wants in the bubble.
 #[derive(Debug)]
@@ -186,6 +187,13 @@ impl Brain {
             .min()
     }
 
+    /// The user said yes to this very request a moment ago. Good for one use.
+    fn just_approved(&mut self, request_id: &str) -> bool {
+        self.approved
+            .take()
+            .is_some_and(|(id, at)| id == request_id && at.elapsed() < APPROVAL)
+    }
+
     fn replying(&self) -> bool {
         self.typed_at.is_some_and(|t| t.elapsed() < REPLY)
     }
@@ -225,7 +233,7 @@ impl App {
                 self.say(event_loop, lines::QUEUE_FULL, true);
                 self.beep(Cue::Own(Sound::Fall));
             }
-            LinkEvent::Command(command) => self.obey(command),
+            LinkEvent::Command(command) => self.obey(event_loop, command),
         }
     }
 
@@ -248,7 +256,7 @@ impl App {
         });
     }
 
-    fn obey(&mut self, command: BrainCommand) {
+    fn obey(&mut self, event_loop: &ActiveEventLoop, command: BrainCommand) {
         match command {
             BrainCommand::Say {
                 text,
@@ -294,6 +302,15 @@ impl App {
             }
             BrainCommand::ClearIcon { icon } => self.clear_icon(icon),
             BrainCommand::SetQuiet { quiet } => self.set_stand_down(quiet),
+            BrainCommand::Focus { seconds_left } => self.set_focus(seconds_left),
+            BrainCommand::Prompt { request_id, hint } => {
+                // The keyboard is only ever taken on the user's say-so.
+                if self.brain.just_approved(&request_id) {
+                    self.open_input(event_loop, &clip(&hint, MAX_HINT));
+                } else {
+                    log!("not opening the input box: nobody asked for it");
+                }
+            }
             BrainCommand::Nudge { text } => self.start_visit(clip(&text, MAX_TEXT)),
             BrainCommand::Mail { waiting, chime } => {
                 self.mail = waiting;
@@ -311,7 +328,11 @@ impl App {
                 activity,
                 place,
                 line,
-            } => self.start_activity(activity, place, line.map(|l| clip(&l, MAX_TEXT)), true),
+                asked,
+            } => {
+                let line = line.map(|l| clip(&l, MAX_TEXT));
+                self.start_activity(activity, place, line, true, asked);
+            }
         }
     }
 
@@ -736,12 +757,7 @@ impl App {
             Ok(offer) => offer,
             Err(why) => return self.brain.result(request_id, false, Some(why)),
         };
-        let approved = self
-            .brain
-            .approved
-            .take()
-            .is_some_and(|(id, at)| id == request_id && at.elapsed() < APPROVAL);
-        if approved {
+        if self.brain.just_approved(&request_id) {
             self.begin_close(request_id, offer);
         } else {
             self.brain.queue(Item::Close { request_id, offer });

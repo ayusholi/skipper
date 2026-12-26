@@ -13,6 +13,7 @@ use crate::render::arm::{Move, Side, press_hit_point};
 use crate::render::robot::INSET;
 use crate::sound::{Cue, Sound};
 use crate::watch::apps::{Offer, Scan};
+use crate::watch::shell;
 use crate::window::flight::{Flight, Phase};
 use crate::window::geometry::{Rect, clamp_to_screen};
 
@@ -80,6 +81,10 @@ impl App {
 
     /// The window offered is still there and still belongs to that app.
     fn still_that_window(&self, offer: &Offer) -> Option<bool> {
+        if let Some(desktop) = shell::current() {
+            let found = desktop.window(offer.window);
+            return Some(found.is_some_and(|w| w.class.to_lowercase() == offer.app));
+        }
         let x11 = self.x11.as_ref()?;
         let listed = x11.client_list()?.contains(&offer.window);
         Some(
@@ -102,7 +107,15 @@ impl App {
         let (Some(x11), Some(robot)) = (&self.x11, &self.robot) else {
             return Start::Failed("the robot isn't up");
         };
-        if !x11.takes_close_requests(offer.window) {
+        let desktop = shell::current();
+        let seen = desktop
+            .as_ref()
+            .and_then(|d| Some((d, d.window(offer.window)?)));
+        let closable = seen.map_or_else(
+            || x11.takes_close_requests(offer.window),
+            |(_, w)| w.closable,
+        );
+        if !closable {
             return Start::Failed("it doesn't take close requests");
         }
         log!("closing {}, as asked", offer.name);
@@ -111,7 +124,11 @@ impl App {
         let scale = robot.overlay.window.scale_factor() as f32;
         // Perched so the hand lands on the window's close corner.
         let at = robot.at;
-        let target = x11.frame_rect(offer.window).map_or(at, |f| {
+        let frame = match seen {
+            Some((d, w)) => x11.width().and_then(|width| d.frame(w, width)),
+            None => x11.frame_rect(offer.window),
+        };
+        let target = frame.map_or(at, |f| {
             perch_on_screen((f.x + f.w, f.y), size, scale, &x11.monitors())
         });
         // In the air, he flies out from there and comes down to the ground in one go.
@@ -147,7 +164,11 @@ impl App {
         let close = due_to_send(trip.sent, at, flight.hit());
         if let (Some(x11), Some(robot)) = (&self.x11, &mut self.robot) {
             if raise {
-                x11.activate(window);
+                if shell::present() {
+                    shell::activate(window);
+                } else {
+                    x11.activate(window);
+                }
                 if !self.hidden {
                     robot.animator.gesture(now, Move::Press, Side::Right);
                 }
@@ -185,7 +206,11 @@ impl App {
         if self.still_that_window(&trip.offer) == Some(true)
             && let Some(x11) = &self.x11
         {
-            x11.request_close(trip.offer.window);
+            if shell::present() {
+                shell::close(trip.offer.window);
+            } else {
+                x11.request_close(trip.offer.window);
+            }
         }
         let now = Instant::now();
         self.closing = Some(Closing {
@@ -209,7 +234,10 @@ impl App {
         let closing = self.closing.as_mut()?;
         if closing.outcome.is_none() && now >= closing.next_check {
             closing.next_check = now + CLOSE_CHECK;
-            let listed = self.x11.as_ref().and_then(|x| x.client_list());
+            let listed = match shell::current() {
+                Some(d) => Some(d.windows.iter().map(|w| w.id).collect()),
+                None => self.x11.as_ref().and_then(|x| x.client_list()),
+            };
             if listed.is_some_and(|l| !l.contains(&closing.window)) {
                 closing.outcome = Some(true);
             } else if now >= closing.give_up {

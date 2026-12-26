@@ -11,6 +11,8 @@ use crate::act::reflex::presence_edge;
 use crate::act::script::{Effect, Gait, Speed};
 use crate::render::animation::{Body, Expression, Facing};
 use crate::sound::Cue;
+use crate::watch::apps::pretty_name;
+use crate::watch::shell;
 use crate::watch::zone::{self, NUDGE_STALE};
 use crate::window::flight::{Flight, LEG, Phase};
 use crate::window::geometry::{Rect, clamp_nudge, clamp_to_screen, figure_rect, outward_dx};
@@ -368,6 +370,22 @@ impl App {
         let Some(x11) = &self.x11 else {
             return;
         };
+        if let Some(desktop) = shell::current() {
+            let front = desktop.front();
+            if front.is_some_and(shell::Win::is_skipper) {
+                return;
+            }
+            self.active_rect =
+                front.and_then(|w| x11.width().and_then(|width| desktop.frame(w, width)));
+            self.front_app = front.map(|w| {
+                if w.name.is_empty() {
+                    pretty_name(&w.class)
+                } else {
+                    w.name.clone()
+                }
+            });
+            return;
+        }
         let Some(win) = x11.active_window() else {
             self.active_rect = None;
             return;
@@ -396,7 +414,7 @@ impl App {
         }
         let reading = x11.pointer();
         let near = reading.is_some_and(|(p, _)| {
-            let r = robot.overlay.rect();
+            let r = robot.rect();
             let (dx, dy) = (
                 (r.x - p.0).max(p.0 - (r.x + r.w)).max(0) as f32,
                 (r.y - p.1).max(p.1 - (r.y + r.h)).max(0) as f32,
@@ -545,6 +563,7 @@ impl App {
         place: Place,
         line: Option<String>,
         from_brain: bool,
+        asked: bool,
     ) {
         let now = Instant::now();
         self.refresh_active();
@@ -564,7 +583,7 @@ impl App {
         let travels = script.goes_to_place();
         if let Some(why) = perform_skipped(
             self.hidden,
-            self.silenced() && !quiet_ok,
+            self.silenced() && !quiet_ok && !asked,
             self.flying(),
             self.reflex_move.is_some(),
             self.drag.is_some(),
@@ -876,11 +895,14 @@ impl App {
         if !fallback_may_run(self.brain.online(), self.running.is_some()) {
             return None;
         }
+        if self.focusing() {
+            return None;
+        }
         let silenced = self.silenced();
         let catalogue = &self.catalogue;
         let quiet_ok = |id: &str| catalogue.get(id).is_some_and(|s| s.quiet_ok);
         if let Some((id, place)) = self.fallback.due(now, silenced, &quiet_ok) {
-            self.start_activity(id.to_string(), place, None, false);
+            self.start_activity(id.to_string(), place, None, false, false);
         }
         Some(self.fallback.next())
     }
@@ -897,7 +919,7 @@ impl App {
             return Some(due);
         }
         let hook = self.hook.take()?;
-        self.start_activity(hook.id, hook.place, None, false);
+        self.start_activity(hook.id, hook.place, None, false, false);
         None
     }
 }

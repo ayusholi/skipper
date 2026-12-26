@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-pub const PROTOCOL_VERSION: u32 = 6;
+pub const PROTOCOL_VERSION: u32 = 8;
 
 /// Where both ends find the shared token: this keyring entry, or the variable.
 pub const TOKEN_SERVICE: &str = "skipper";
@@ -59,6 +59,14 @@ pub enum BodyEvent {
     /// At the keyboard, and for how long without a real break.
     UserActive {
         seconds: u64,
+        /// Since the last key press or mouse movement: under a minute.
+        #[serde(default)]
+        idle_seconds: u64,
+    },
+    /// At the keys again after a real break, with what they seem to be working on.
+    Back {
+        #[serde(default)]
+        work: Work,
     },
     /// No input for this long.
     UserIdle {
@@ -76,6 +84,10 @@ pub enum BodyEvent {
         /// How many windows the app has; `window_id` is the one used last.
         #[serde(default)]
         windows: u32,
+    },
+    /// Time at the screen since the last of these, by app.
+    Usage {
+        spans: Vec<AppTime>,
     },
     AppClosed {
         window_id: u32,
@@ -111,6 +123,19 @@ pub enum BodyEvent {
     Reflex {
         kind: ReflexKind,
     },
+}
+
+/// Time one app was in front during one hour, with the user there.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppTime {
+    /// When the hour began, seconds since 1970.
+    pub hour: i64,
+    /// By name, never a window title. Empty when the body can't tell.
+    pub app: String,
+    pub millis: u64,
+    /// Times the user switched to it from another app.
+    #[serde(default)]
+    pub switches: u32,
 }
 
 /// What the user seems to be busy with, as far as the body can tell.
@@ -188,6 +213,16 @@ pub enum BrainCommand {
     SetQuiet {
         quiet: bool,
     },
+    /// A focus session is on, with this long left. 0 = it's over.
+    Focus {
+        seconds_left: u64,
+    },
+    /// Open the input box, showing `hint`. Only obeyed right after the user said
+    /// yes to `request_id`: nothing else may take the keyboard.
+    Prompt {
+        request_id: String,
+        hint: String,
+    },
     /// Whether unread mail is waiting to be told about. `chime` marks an arrival.
     Mail {
         waiting: bool,
@@ -206,6 +241,9 @@ pub enum BrainCommand {
         /// Said while doing it, if given.
         #[serde(default)]
         line: Option<String>,
+        /// It answers something the user just did, so quiet hours don't stop it.
+        #[serde(default)]
+        asked: bool,
     },
 }
 

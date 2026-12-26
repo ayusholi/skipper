@@ -13,8 +13,8 @@ mod time;
 
 pub use command::Command;
 pub use message::{
-    Action, BodyEvent, BrainCommand, DeviceKind, Envelope, IconKind, MORE_WINDOWS, Mood, Outcome,
-    PROTOCOL_VERSION, Place, ReflexKind, Repo, SoundName, TOKEN_ENV, TOKEN_SERVICE, TOKEN_USER,
-    Work,
+    Action, AppTime, BodyEvent, BrainCommand, DeviceKind, Envelope, IconKind, MORE_WINDOWS, Mood,
+    Outcome, PROTOCOL_VERSION, Place, ReflexKind, Repo, SoundName, TOKEN_ENV, TOKEN_SERVICE,
+    TOKEN_USER, Work,
 };
 pub use time::TimeOfDay;

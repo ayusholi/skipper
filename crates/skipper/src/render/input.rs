@@ -7,7 +7,7 @@ use super::paint::{GLOW, with_alpha};
 use super::text::Text;
 
 /// The longest command that can be typed.
-const MAX_CHARS: usize = 120;
+const MAX_CHARS: usize = 240;
 
 /// What's been typed.
 #[derive(Default)]
@@ -42,7 +42,8 @@ const PAD_X: f32 = 12.0;
 const FONT_PX: f32 = 15.0;
 
 const PROMPT: &str = "> ";
-const HINT: &str = "timer 10m";
+/// Shown while nothing has been typed.
+pub const HINT: &str = "focus 45m on report";
 const TEXT: [u8; 4] = [0xc4, 0xff, 0xef, 0xff];
 const DIM: [u8; 4] = [0x72, 0xf5, 0xd6, 0x66];
 
@@ -54,7 +55,7 @@ pub fn size(scale: f32) -> (u32, u32) {
     )
 }
 
-pub fn draw(pm: &mut Pixmap, text: &Text, field: &Field, scale: f32) {
+pub fn draw(pm: &mut Pixmap, text: &Text, field: &Field, hint: &str, scale: f32) {
     if draw_panel(pm, None, scale).is_none() {
         return;
     }
@@ -75,7 +76,7 @@ pub fn draw(pm: &mut Pixmap, text: &Text, field: &Field, scale: f32) {
     }
     let end = x + text.measure(shown, px);
     if shown.is_empty() {
-        text.draw(pm, HINT, x + cursor * 1.5, y, px, DIM);
+        text.draw(pm, hint, x + cursor * 1.5, y, px, DIM);
     } else {
         text.draw(pm, shown, x, y, px, TEXT);
     }
@@ -120,10 +121,10 @@ mod tests {
         let (w, h) = size(1.0);
         let mut pm = Pixmap::new(w, h).unwrap();
         let mut f = Field::default();
-        draw(&mut pm, &text, &f, 1.0);
+        draw(&mut pm, &text, &f, HINT, 1.0);
         let empty = pm.data().to_vec();
         f.insert(&"remind me in 25m to stretch ".repeat(4));
-        draw(&mut pm, &text, &f, 1.0);
+        draw(&mut pm, &text, &f, HINT, 1.0);
         assert_ne!(pm.data(), empty.as_slice());
     }
 }

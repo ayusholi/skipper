@@ -26,6 +26,12 @@ pub struct Config {
     pub app_idle_minutes: u32,
     /// ...that holds more than this.
     pub app_min_memory_mb: u32,
+    /// Ask for the day's plan, once a day.
+    pub ask_for_plan: bool,
+    /// Keep count of screen time and which apps it goes to.
+    pub track_apps: bool,
+    /// When to sum up the day.
+    pub debrief_at: TimeOfDay,
     // TOML tables, so they have to stay after the plain values.
     pub quiet_hours: QuietHours,
     pub gmail: GmailConfig,
@@ -90,6 +96,12 @@ impl Default for Config {
             break_after_minutes: 50,
             app_idle_minutes: 20,
             app_min_memory_mb: 300,
+            ask_for_plan: true,
+            track_apps: true,
+            debrief_at: TimeOfDay {
+                hour: 21,
+                minute: 0,
+            },
             quiet_hours: QuietHours::default(),
             gmail: GmailConfig::default(),
         }

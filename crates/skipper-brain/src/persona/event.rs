@@ -50,6 +50,12 @@ events! {
     MailNudge => "mail_nudge",
     WorkRepo => "work_repo",
     WorkApp => "work_app",
+    PlanAsk => "plan_ask",
+    FocusStart => "focus_start",
+    FocusOver => "focus_over",
+    TaskDone => "task_done",
+    WelcomeBack => "welcome_back",
+    Debrief => "debrief",
 }
 
 #[cfg(test)]

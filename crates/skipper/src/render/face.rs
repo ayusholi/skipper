@@ -5,7 +5,7 @@
 
 use tiny_skia::{Pixmap, Transform};
 
-use super::matrix::{Ink, Item, ROWS, Screen};
+use super::matrix::{COLS, Ink, Item, ROWS, Screen};
 use crate::render::animation::{BAR_FRAMES, Expression, Pose};
 
 // ---- eyes ------------------------------------------------------------------
@@ -94,6 +94,41 @@ const LAUGH_EYE: [&str; 3] = ["..###..", ".#...#.", "#.....#"];
 
 /// Eyes cast down.
 const DOWN_EYE: [&str; 3] = ["#######", "#######", ".#####."];
+
+/// Level lids over steady eyes.
+const FOCUS_EYE: [&str; 6] = [
+    "#######", ".......", "#######", "#######", "#######", ".#####.",
+];
+const FOCUS_EYE_ROWS: (usize, usize) = (2, 6);
+
+/// 3x5 digits.
+const DIGITS: [[&str; 5]; 10] = [
+    ["###", "#.#", "#.#", "#.#", "###"],
+    [".#.", "##.", ".#.", ".#.", "###"],
+    ["###", "..#", "###", "#..", "###"],
+    ["###", "..#", ".##", "..#", "###"],
+    ["#.#", "#.#", "###", "..#", "..#"],
+    ["###", "#..", "###", "..#", "###"],
+    ["###", "#..", "###", "#.#", "###"],
+    ["###", "..#", "..#", ".#.", ".#."],
+    ["###", "#.#", "###", "#.#", "###"],
+    ["###", "#.#", "###", "..#", "###"],
+];
+
+/// `n` in the middle of the screen's lower part.
+fn number(n: u8) -> Item {
+    let digits: Vec<_> = n
+        .to_string()
+        .bytes()
+        .map(|b| DIGITS[usize::from(b - b'0')])
+        .collect();
+    let rows: Vec<String> = (0..5)
+        .map(|r| digits.iter().map(|d| d[r]).collect::<Vec<_>>().join("."))
+        .collect();
+    let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+    let col = (COLS - rows[0].len()) as i32 / 2;
+    Item::art(col, 11, Ink::Amber, &rows)
+}
 
 // ---- icons -----------------------------------------------------------------
 
@@ -412,6 +447,11 @@ pub(super) fn items(pose: &Pose) -> Vec<Item> {
             mint(14, 13, &OH),
         ],
         Music => vec![bars(f)],
+        Focus => vec![
+            blink(&FOCUS_EYE, 5, FOCUS_EYE_ROWS),
+            blink(&FOCUS_EYE, 20, FOCUS_EYE_ROWS),
+            number(pose.frame),
+        ],
     };
     v.truncate(3);
     v
@@ -487,6 +527,15 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_focus_face_shows_the_minutes() {
+        for n in [0, 9, 45, 180, 255] {
+            let items = items(&pose(Expression::Focus, n));
+            assert!(items.iter().all(Item::fits), "{n}");
+        }
+        assert_ne!(number(45), number(46));
     }
 
     #[test]

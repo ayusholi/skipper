@@ -154,6 +154,8 @@ pub enum Expression {
     Surprised,
     /// Something is playing: bars bouncing in a set loop.
     Music,
+    /// A focus session: level eyes over the minutes left.
+    Focus,
 }
 
 impl Expression {
@@ -193,13 +195,14 @@ impl Expression {
             "embarrassed" => Expression::Embarrassed,
             "surprised" => Expression::Surprised,
             "music" => Expression::Music,
+            "focus" => Expression::Focus,
             _ => return None,
         })
     }
 
     /// Every expression (used by tests and the contact sheet).
     #[cfg(test)]
-    pub const ALL: [Expression; 22] = [
+    pub const ALL: [Expression; 23] = [
         Expression::Idle,
         Expression::Alert,
         Expression::Pleased,
@@ -222,6 +225,7 @@ impl Expression {
         Expression::Embarrassed,
         Expression::Surprised,
         Expression::Music,
+        Expression::Focus,
     ];
 }
 
@@ -317,6 +321,8 @@ pub struct Animator {
     flying: bool,
     /// Something is playing and he's free to enjoy it.
     dancing: bool,
+    /// When the focus session ends.
+    focus_until: Option<Instant>,
     /// A timed reaction: expression, start, end.
     reaction: Option<(Expression, Instant, Instant)>,
     /// The lasting mood underneath talking and reactions, and when it was set.
@@ -389,6 +395,7 @@ impl Animator {
             bolt: None,
             flying: false,
             dancing: false,
+            focus_until: None,
             reaction: None,
             mood: (Expression::Idle, start),
             activity: None,
@@ -478,6 +485,13 @@ impl Animator {
         if expression == Expression::Music {
             let since = now.saturating_duration_since(self.start);
             frame = (since.as_millis() / BAR_STEP.as_millis() % BAR_FRAMES as u128) as u8;
+        }
+        if expression == Expression::Focus {
+            // The minutes left, rounded up.
+            let left = self.focus_until.map_or(0, |t| {
+                t.saturating_duration_since(now).as_secs().div_ceil(60)
+            });
+            frame = left.min(u8::MAX.into()) as u8;
         }
         let look = self
             .gaze
@@ -683,6 +697,11 @@ impl Animator {
     /// Start or stop dancing.
     pub fn set_dancing(&mut self, on: bool) {
         self.dancing = on;
+    }
+
+    /// The end of the focus session, for the minutes on his `Focus` face.
+    pub fn set_focus(&mut self, until: Option<Instant>) {
+        self.focus_until = until;
     }
 
     /// Stop talking immediately.

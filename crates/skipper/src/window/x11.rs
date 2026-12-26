@@ -97,6 +97,12 @@ impl X11 {
             .or_else(|| self.monitors().into_iter().next())
     }
 
+    /// How wide the whole X11 screen is, in physical px.
+    pub fn width(&self) -> Option<i32> {
+        let size = self.conn.get_geometry(self.root).ok()?.reply().ok()?;
+        Some(size.width.into())
+    }
+
     /// Every active monitor (CRTC with a mode), in root coordinates.
     pub fn monitors(&self) -> Vec<Rect> {
         let Some(res) = self

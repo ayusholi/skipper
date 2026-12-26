@@ -29,6 +29,8 @@ pub enum Sound {
     Boing,
     /// A soft, low knock, like something heavy landing.
     Thud,
+    /// "Bliip-ip-ip": one longer blip and two quick ones, while he gets his words ready.
+    Blip,
 }
 
 impl Sound {
@@ -47,11 +49,12 @@ impl Sound {
             "static" => Sound::Static,
             "boing" => Sound::Boing,
             "thud" => Sound::Thud,
+            "blip" => Sound::Blip,
             _ => return None,
         })
     }
 
-    pub const ALL: [Sound; 11] = [
+    pub const ALL: [Sound; 12] = [
         Sound::Chirp,
         Sound::Rise,
         Sound::Fall,
@@ -63,6 +66,7 @@ impl Sound {
         Sound::Static,
         Sound::Boing,
         Sound::Thud,
+        Sound::Blip,
     ];
 }
 
@@ -180,6 +184,11 @@ fn notes(sound: Sound) -> Vec<Note> {
         }],
         // Not made of notes: see `whoosh`.
         Sound::Whoosh | Sound::Static => Vec::new(),
+        Sound::Blip => vec![
+            note(0.0, 0.13, 1100.0, 1250.0, Sine, 0.7),
+            note(0.17, 0.045, 1500.0, 1520.0, Sine, 0.6),
+            note(0.24, 0.045, 1700.0, 1720.0, Sine, 0.55),
+        ],
         // A low tone dropping a little, gone almost at once.
         Sound::Thud => vec![note(0.0, 0.15, 110.0, 70.0, Sine, 0.95)],
         // Springs out low, bends up, then sags.

@@ -43,12 +43,14 @@ mod app_closer;
 mod badges;
 mod brain;
 mod clicks;
+mod focus;
 mod input;
 mod nudge;
 mod perform;
 mod reflexes;
 #[path = "app/tray.rs"]
 mod tray_menu;
+mod usage;
 mod wake;
 
 use app_closer::{Closing, Trip};
@@ -84,7 +86,16 @@ pub enum UserEvent {
     Sleep,
     /// News from the link to the brain.
     Link(LinkEvent),
+    /// His spoken line started, lasting this long; None: it won't.
+    Voice(u64, Option<Duration>),
 }
+
+/// Give up on his voice after this long.
+const VOICE_WAIT: Duration = Duration::from_secs(4);
+/// Blip this often while his voice loads.
+const BLIP_EVERY: Duration = Duration::from_millis(550);
+/// The bubble stays this long after he stops talking.
+const AFTER_VOICE: Duration = Duration::from_millis(1500);
 
 /// Robot window size in logical px.
 const ROBOT_W: f64 = 160.0;
@@ -131,6 +142,16 @@ struct Bubble {
     item: Option<Item>,
     /// Pointer position inside it (physical px).
     cursor: (f64, f64),
+    /// His spoken line, while it loads.
+    voice: Option<Loading>,
+}
+
+#[derive(Clone, Copy)]
+struct Loading {
+    /// The spoken line's id.
+    id: u64,
+    since: Instant,
+    next_blip: Instant,
 }
 
 struct Menu {
@@ -154,6 +175,10 @@ pub struct App {
     mail: bool,
     /// Something is playing.
     music: bool,
+    /// When the focus session ends.
+    focus_until: Option<Instant>,
+    /// When input was last read, to notice the machine sleeping.
+    idle_read: SystemTime,
     sound: sound::Player,
     next_quiet_check: Instant,
     text: Option<Text>,
@@ -225,6 +250,7 @@ pub struct App {
     said_awake: bool,
     /// The focused app's name, from the latest scan.
     front_app: Option<String>,
+    usage: usage::Usage,
     /// Every activity he knows.
     catalogue: Catalogue,
     /// The activity under way.
@@ -235,8 +261,23 @@ pub struct App {
     hook: Option<perform::Hook>,
 }
 
+impl Robot {
+    /// His window, as last placed. For the many looks a second: asking X11 costs two
+    /// round trips each.
+    fn rect(&self) -> Rect {
+        let size = (self.overlay.pixmap.width(), self.overlay.pixmap.height());
+        Rect::new(self.at.0, self.at.1, size.0 as i32, size.1 as i32)
+    }
+}
+
 impl App {
-    pub fn new(config_path: PathBuf, config: Config, tray: tray::Tray, link: Option<Link>) -> App {
+    pub fn new(
+        config_path: PathBuf,
+        config: Config,
+        tray: tray::Tray,
+        link: Option<Link>,
+        sound: sound::Player,
+    ) -> App {
         let text = Text::load_mono();
         if text.is_none() {
             log!("no usable font found; speech bubbles are disabled");
@@ -250,7 +291,9 @@ impl App {
             shown_mood: Expression::Idle,
             mail: false,
             music: false,
-            sound: sound::Player::new(config.sound_volume),
+            focus_until: None,
+            idle_read: SystemTime::now(),
+            sound,
             next_quiet_check: Instant::now(),
             text,
             modifiers: ModifiersState::default(),
@@ -291,6 +334,7 @@ impl App {
             started: Instant::now(),
             said_awake: false,
             front_app: None,
+            usage: usage::Usage::default(),
             catalogue: Catalogue::builtin(),
             running: None,
             fallback: crate::act::fallback::Fallback::new(Instant::now(), seed()),
@@ -369,7 +413,7 @@ impl App {
                     if self.input.is_some() {
                         self.close_input(true);
                     } else if self.clicks.click(Instant::now()) {
-                        self.open_input(event_loop);
+                        self.open_input(event_loop, crate::render::input::HINT);
                     }
                 }
             }
@@ -644,6 +688,10 @@ impl App {
 
     /// Make the noise for `cue`, if there is one and now is the time for it.
     fn beep(&self, cue: Cue) {
+        // During a focus session only the system's own warnings are worth a noise.
+        if self.focusing() && !matches!(cue, Cue::System(_)) {
+            return;
+        }
         if sound::audible(self.config.sound_enabled, self.silenced(), self.hidden)
             && let Some(s) = sound::sound_for(cue)
         {
@@ -657,10 +705,11 @@ impl App {
     /// quiet hours, else the usual mood.
     fn apply_mood(&mut self, now: Instant) {
         let quiet = self.quiet_hours_now();
+        let focusing = self.focusing();
         let dancing = self.music && !self.silenced();
         let ringing = self.brain.waiting_to_ring() || self.showing_sticky();
         if let Some(robot) = self.robot.as_mut() {
-            let mood = lasting_face(ringing, self.mail, quiet, self.mood);
+            let mood = lasting_face(ringing, focusing, self.mail, quiet, self.mood);
             robot.animator.set_mood(now, mood);
             robot.animator.set_dancing(dancing);
             if mood != self.shown_mood {
@@ -699,6 +748,7 @@ impl App {
         if self.hidden {
             return Ok(());
         }
+        let audible = sound::audible(self.config.sound_enabled, self.silenced(), self.hidden);
         let anchor = self.bubble_anchor();
         let zone = self.work_zone();
         let (Some(x11), Some(robot), Some(text), Some(anchor)) =
@@ -724,6 +774,16 @@ impl App {
             // Mouth flaps while the text types out.
             robot.animator.talk(now, typing.max(ms(600)));
         }
+        // With his voice on: blips while it loads (see `type_bubble`), then the
+        // voice, then the bubble goes (see `voice_started`).
+        let voice = (talk && audible)
+            .then(|| self.sound.speak(line))
+            .flatten()
+            .map(|id| Loading {
+                id,
+                since: now,
+                next_blip: now,
+            });
         self.bubble = Some(Bubble {
             overlay,
             layout,
@@ -733,8 +793,9 @@ impl App {
             life: Lifetime::new(now, typing),
             item: None,
             cursor: (0.0, 0.0),
+            voice,
         });
-        if talk {
+        if talk && voice.is_none() {
             // The broken voice box. `beep` keeps it quiet in quiet hours and when muted.
             self.beep(Cue::Own(crate::sound::Sound::Static));
         }
@@ -743,22 +804,60 @@ impl App {
 
     /// Advance the bubble's typing/cursor; returns when it next needs a redraw.
     fn type_bubble(&mut self, now: Instant) -> Option<Instant> {
+        if let Some(v) = self.bubble.as_ref().and_then(|b| b.voice) {
+            if now >= v.since + VOICE_WAIT {
+                log!("his voice took too long, carrying on without it");
+                self.sound.hush();
+                self.voice_started(v.id, None);
+            } else if now >= v.next_blip {
+                self.beep(Cue::Own(crate::sound::Sound::Blip));
+                if let Some(v) = self.bubble.as_mut().and_then(|b| b.voice.as_mut()) {
+                    v.next_blip = now + BLIP_EVERY;
+                }
+            }
+        }
         let (Some(b), Some(text), Some(robot)) = (self.bubble.as_mut(), &self.text, &self.robot)
         else {
             return None;
         };
         let elapsed = now.saturating_duration_since(b.opened);
         let reveal = b.layout.reveal_at(elapsed);
+        let mut next = now + b.layout.next_change(elapsed);
+        if let Some(v) = b.voice {
+            next = next.min(v.next_blip);
+        }
         if reveal != b.shown {
             b.shown = reveal;
             let scale = robot.overlay.window.scale_factor() as f32;
             draw_bubble_into(&mut b.overlay, text, &b.layout, b.placement, scale, reveal);
             b.overlay.window.request_redraw();
         }
-        Some(now + b.layout.next_change(elapsed))
+        Some(next)
+    }
+
+    /// His spoken line `id` started, lasting `length`, or won't (None). The
+    /// bubble then stays until he's done talking.
+    fn voice_started(&mut self, id: u64, length: Option<Duration>) {
+        let (Some(b), Some(robot)) = (self.bubble.as_mut(), self.robot.as_mut()) else {
+            return;
+        };
+        if b.voice.is_none_or(|v| v.id != id) {
+            return;
+        }
+        b.voice = None;
+        let now = Instant::now();
+        match length {
+            Some(length) => {
+                robot.animator.talk(now, length);
+                b.life.end_at(now + length + AFTER_VOICE);
+            }
+            None => self.beep(Cue::Own(crate::sound::Sound::Static)),
+        }
     }
 
     fn close_bubble(&mut self) {
+        // A line not yet spoken goes with it.
+        self.sound.hush();
         // Dropping it destroys the window. Whatever still needs an answer waits.
         if let Some(item) = self.bubble.take().and_then(|b| b.item) {
             self.brain.put_back(item);
@@ -851,8 +950,13 @@ impl ApplicationHandler<UserEvent> for App {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         match event {
             UserEvent::Idle(idle) => {
+                let read = SystemTime::now();
+                let gap = read
+                    .duration_since(std::mem::replace(&mut self.idle_read, read))
+                    .unwrap_or_default();
                 // The first reading only sets the baseline: no goodbye at startup.
                 let before = self.presence_idle.replace(idle);
+                let back = before.is_some_and(|b| focus::back_from_break(b, gap, idle));
                 if let Some(back) = before.and_then(|b| presence_edge(b, idle)) {
                     self.pending_presence = Some(back);
                 }
@@ -863,6 +967,11 @@ impl ApplicationHandler<UserEvent> for App {
                 self.pointer.saw(Instant::now(), pointer);
                 let reading = self.presence.reading(SystemTime::now(), idle);
                 self.brain.send(reading);
+                self.note_usage();
+                if back {
+                    let work = self.work();
+                    self.brain.send(BodyEvent::Back { work });
+                }
             }
             UserEvent::Active(window) => {
                 let now = Instant::now();
@@ -874,6 +983,7 @@ impl ApplicationHandler<UserEvent> for App {
                 if self.active_rect != before && self.active_rect.is_some() {
                     self.pending_look = self.active_rect;
                 }
+                self.note_usage();
                 self.sense_due = true;
                 // A running activity looks at the new zone on its next frame.
                 self.next_zone_check = now;
@@ -885,6 +995,7 @@ impl ApplicationHandler<UserEvent> for App {
                 self.next_zone_check = now;
             }
             UserEvent::Apps(scan) => self.on_scan(scan),
+            UserEvent::Voice(id, length) => self.voice_started(id, length),
             UserEvent::Music(playing) => {
                 self.music = playing;
                 let now = Instant::now();
@@ -965,6 +1076,7 @@ impl ApplicationHandler<UserEvent> for App {
             self.autostart = tray_menu::autostart_enabled();
         }
         self.sync_tray();
+        self.check_focus(now);
         let trip_wake = self.advance_trip(now);
         let visit_wake = self.advance_visit(event_loop, now);
         let hook_wake = self.check_hook(now);
@@ -1179,9 +1291,17 @@ fn side_toward(robot_x: i32, robot_w: i32, target_x: i32) -> Side {
     }
 }
 
-fn lasting_face(ringing: bool, mail: bool, quiet: bool, mood: Expression) -> Expression {
+fn lasting_face(
+    ringing: bool,
+    focusing: bool,
+    mail: bool,
+    quiet: bool,
+    mood: Expression,
+) -> Expression {
     if ringing {
         Expression::Alert
+    } else if focusing {
+        Expression::Focus
     } else if mail {
         Expression::Mail
     } else if quiet {
@@ -1230,10 +1350,17 @@ mod tests {
     #[test]
     fn what_the_face_shows_first() {
         use crate::render::animation::Expression::*;
-        assert_eq!(super::lasting_face(true, true, true, Pleased), Alert);
-        assert_eq!(super::lasting_face(false, true, true, Pleased), Mail);
-        assert_eq!(super::lasting_face(false, false, true, Pleased), Sleeping);
-        assert_eq!(super::lasting_face(false, false, false, Pleased), Pleased);
+        assert_eq!(super::lasting_face(true, true, true, true, Pleased), Alert);
+        assert_eq!(super::lasting_face(false, true, true, true, Pleased), Focus);
+        assert_eq!(super::lasting_face(false, false, true, true, Pleased), Mail);
+        assert_eq!(
+            super::lasting_face(false, false, false, true, Pleased),
+            Sleeping
+        );
+        assert_eq!(
+            super::lasting_face(false, false, false, false, Pleased),
+            Pleased
+        );
     }
 
     use super::*;

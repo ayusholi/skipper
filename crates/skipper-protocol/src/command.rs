@@ -26,12 +26,30 @@ pub enum Command {
     /// An app by the name the user calls it, lowercased. The body works out which.
     Open(String),
     Close(String),
+    /// Today's tasks as typed, the main one first. Never empty.
+    Plan(Vec<String>),
+    Tasks,
+    AddTask(String),
+    /// A task's number, or words from it; None = the one in hand.
+    Done(Option<String>),
+    Drop(String),
+    /// How long, and on what, when said.
+    Focus(Option<Duration>, Option<String>),
+    StopFocus,
+    Debrief,
+    /// Screen time and apps, today or this week.
+    Today,
+    Week,
+    /// What he has found that looks like a task.
+    Found,
     /// Didn't catch that.
     Unknown,
 }
 
 /// Shown when something isn't understood.
-pub const EXAMPLES: [&str; 7] = [
+pub const EXAMPLES: [&str; 9] = [
+    "focus 45m on the report",
+    "plan the report, call the bank",
     "remind me in 25m to stretch",
     "remind me at 18:30 to call mum",
     "timer 10m",
@@ -74,6 +92,32 @@ fn recognise(input: &str) -> Option<Command> {
         ["stop", "nagging", "about", rest @ ..] => stop_nagging(rest),
         ["open" | "launch", rest @ ..] => app_name(rest).map(Command::Open),
         ["close" | "quit", rest @ ..] => app_name(rest).map(Command::Close),
+        ["plan" | "tasks"] => Some(Command::Tasks),
+        ["plan", ..] => Some(split_tasks(&words[1..].join(" ")))
+            .filter(|tasks| !tasks.is_empty())
+            .map(Command::Plan),
+        ["add" | "task", _, ..] => Some(Command::AddTask(words[1..].join(" "))),
+        ["done"] => Some(Command::Done(None)),
+        ["done", _, ..] => Some(Command::Done(Some(words[1..].join(" ")))),
+        ["drop", _, ..] => Some(Command::Drop(words[1..].join(" "))),
+        ["stop"] | ["stop" | "end", "focus"] => Some(Command::StopFocus),
+        ["debrief"] | ["wrap", "up"] => Some(Command::Debrief),
+        ["today"] | ["screen", "time"] | ["my", "day"] => Some(Command::Today),
+        ["week"] | ["my", "week"] | ["this", "week"] => Some(Command::Week),
+        ["found" | "suggest" | "pending"] | ["what", "am", "i", "missing" | "missing?"] => {
+            Some(Command::Found)
+        }
+        // Said the way people say it.
+        ["todo" | "todo:", _, ..] => Some(Command::AddTask(words[1..].join(" "))),
+        ["need" | "have", "to", _, ..] | ["don't" | "dont", "forget", _, ..]
+            if lower[2] != "to" =>
+        {
+            Some(Command::AddTask(words[2..].join(" ")))
+        }
+        ["i", "need" | "have" | "want", "to", _, ..]
+        | ["don't" | "dont", "forget", "to", _, ..] => Some(Command::AddTask(words[3..].join(" "))),
+        ["i", "must", _, ..] => Some(Command::AddTask(words[2..].join(" "))),
+        ["focus", rest @ ..] => focus(rest, &words[1..]),
         ["cancel", n] => n
             .trim_start_matches('#')
             .parse()
@@ -102,6 +146,103 @@ fn recognise(input: &str) -> Option<Command> {
         }
         _ => None,
     }
+}
+
+/// The day a task is due, as typed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Due {
+    Today,
+    Tomorrow,
+    /// The next one, today included. Monday is 0.
+    Weekday(u8),
+    /// Year, month, day. Not checked against the calendar.
+    Date(i16, i8, i8),
+}
+
+/// "pay rent by friday" is "pay rent", due on Friday. A task that is only a day is left as it is.
+pub fn split_due(text: &str) -> (String, Option<Due>) {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let whole = (words.join(" "), None);
+    let Some((last, rest)) = words.split_last() else {
+        return whole;
+    };
+    let last = last.trim_end_matches(['.', '!']).to_lowercase();
+    let (rest, by) = match rest.split_last() {
+        Some((by, before)) if matches!(by.to_lowercase().as_str(), "by" | "due") => (before, true),
+        _ => (rest, false),
+    };
+    let due = match last.as_str() {
+        "today" | "tonight" => Some(Due::Today),
+        "tomorrow" => Some(Due::Tomorrow),
+        // Without "by" these could be part of the task: "write up monday".
+        _ if by => weekday(&last).or_else(|| date(&last)),
+        _ => None,
+    };
+    match due {
+        Some(due) if !rest.is_empty() => (rest.join(" "), Some(due)),
+        _ => whole,
+    }
+}
+
+fn weekday(word: &str) -> Option<Due> {
+    const DAYS: [&str; 7] = [
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+        "sunday",
+    ];
+    let long_enough = word.len() >= 3;
+    let day = DAYS
+        .iter()
+        .position(|d| long_enough && d.starts_with(word))?;
+    Some(Due::Weekday(day as u8))
+}
+
+/// "2026-12-25"
+fn date(word: &str) -> Option<Due> {
+    let mut parts = word.splitn(3, '-');
+    let year = parts.next()?.parse().ok().filter(|y| *y >= 2000)?;
+    let (month, day) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
+    Some(Due::Date(year, month, day))
+}
+
+/// "a, b, c": what's between the commas, without the empty ones.
+pub fn split_tasks(text: &str) -> Vec<String> {
+    let parts = text.split(',').map(str::trim);
+    parts.filter(|t| !t.is_empty()).map(String::from).collect()
+}
+
+/// "45m on report", "45", "on report", "report" or nothing. `typed` is `words`
+/// before lowercasing.
+fn focus(words: &[&str], typed: &[&str]) -> Option<Command> {
+    // The longest start that reads as a time; a bare number is minutes.
+    let time = |n: usize| match &words[..n] {
+        [m] if m.bytes().all(|b| b.is_ascii_digit()) => duration(&[m, "m"]),
+        time => duration(time),
+    };
+    let starts_with_digit = words
+        .first()
+        .is_some_and(|w| w.starts_with(|c: char| c.is_ascii_digit()));
+    let (length, used) = if starts_with_digit {
+        let used = (1..=words.len()).rev().find(|&n| time(n).is_some())?;
+        (time(used), used)
+    } else {
+        (None, 0)
+    };
+    let task = &typed[used..];
+    let task = match task {
+        [first, rest @ ..] if first.eq_ignore_ascii_case("on") => {
+            // "on" what?
+            (!rest.is_empty()).then_some(())?;
+            rest
+        }
+        _ => task,
+    };
+    let task = (!task.is_empty()).then(|| task.join(" "));
+    Some(Command::Focus(length, task))
 }
 
 /// Longest app name, in words. Anything longer is a sentence, not a name.
@@ -246,6 +387,50 @@ mod tests {
     }
 
     #[test]
+    fn due_days() {
+        use Due::*;
+        for (text, task, due) in [
+            ("pay rent by Friday", "pay rent", Some(Weekday(4))),
+            ("call mum tomorrow", "call mum", Some(Tomorrow)),
+            (
+                "send it by 2026-12-25.",
+                "send it",
+                Some(Date(2026, 12, 25)),
+            ),
+            ("write up monday", "write up monday", None),
+            ("stand by me", "stand by me", None),
+            ("tomorrow", "tomorrow", None),
+            ("by friday", "by friday", None),
+            ("", "", None),
+        ] {
+            assert_eq!(split_due(text), (task.into(), due), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_task_said_in_passing_is_added() {
+        for text in [
+            "I need to call the Bank",
+            "need to call the Bank",
+            "don't forget to call the Bank",
+            "don't forget call the Bank",
+            "todo call the Bank",
+            "i must call the Bank",
+        ] {
+            assert_eq!(
+                parse(text),
+                Command::AddTask("call the Bank".into()),
+                "{text}"
+            );
+        }
+        assert_eq!(parse("i need to"), Command::Unknown);
+        assert_eq!(parse("don't forget to"), Command::Unknown);
+        assert_eq!(parse("screen time"), Command::Today);
+        assert_eq!(parse("week"), Command::Week);
+        assert_eq!(parse("pending"), Command::Found);
+    }
+
+    #[test]
     fn nonsense_is_not_guessed_at() {
         for text in [
             "",
@@ -283,6 +468,46 @@ mod tests {
             "timer 1.5h",
         ] {
             assert_eq!(parse(text), Command::Unknown, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn tasks_and_focus() {
+        use Command::*;
+        let text = |t: &str| Some(t.to_string());
+        for (typed, want) in [
+            (
+                "plan Q4 report, call Mum, , gym",
+                Plan(vec!["Q4 report".into(), "call Mum".into(), "gym".into()]),
+            ),
+            ("plan", Tasks),
+            ("tasks", Tasks),
+            ("add Email Dr. Rao", AddTask("Email Dr. Rao".into())),
+            ("done", Done(None)),
+            ("done 2", Done(text("2"))),
+            ("done Q4 report", Done(text("Q4 report"))),
+            ("drop gym", Drop("gym".into())),
+            ("focus", Focus(None, None)),
+            ("focus 45m", Focus(Some(secs(2700)), None)),
+            ("focus 45", Focus(Some(secs(2700)), None)),
+            (
+                "Focus 1h 30m on Q4 Report",
+                Focus(Some(secs(5400)), text("Q4 Report")),
+            ),
+            ("focus on Q4 Report", Focus(None, text("Q4 Report"))),
+            ("focus Report on tax", Focus(None, text("Report on tax"))),
+            ("stop", StopFocus),
+            ("stop focus", StopFocus),
+            ("debrief", Debrief),
+            ("wrap up", Debrief),
+            ("plan , ,", Unknown),
+            ("add", Unknown),
+            ("focus on", Unknown),
+            ("focus 45m on", Unknown),
+            ("focus 0m", Unknown),
+            ("focus 45m report", Focus(Some(secs(2700)), text("report"))),
+        ] {
+            assert_eq!(parse(typed), want, "{typed}");
         }
     }
 

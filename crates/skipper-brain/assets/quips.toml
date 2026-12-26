@@ -1009,3 +1009,183 @@ sass3 = [
     "{app} is the front line today. Hold it.",
     "Target window: {app}. Make progress, not tabs.",
 ]
+
+[plan_ask]
+sass0 = [
+    "What would you most like to finish today?",
+    "Shall we plan the day? One main thing, then up to three more.",
+    "What is the main objective today?",
+    "It helps to pick one thing first. What is it today?",
+    "Ready to set out the day when you are. What matters most?",
+]
+sass1 = [
+    "One main objective, up to three extras. What are they?",
+    "Before the tabs multiply: what is today about?",
+    "Name the one thing that has to happen today.",
+    "I have room for one objective and three extras. Fill them in.",
+    "What should be done by tonight? Start with the big one.",
+]
+sass2 = [
+    "Today's objective. State it, then up to three more.",
+    "No plan on file for today. Let's fix that.",
+    "What is the mission today? One main, three at most behind it.",
+    "I can guard a plan. I cannot guard a vague feeling. What is it?",
+    "Main objective first. The small stuff can queue.",
+]
+sass3 = [
+    "Briefing time. One objective, three in support. Report.",
+    "A day without an objective is a stroll. Name yours.",
+    "Orders for today are blank. You are the one who writes them.",
+    "State the main objective. Hope is not one.",
+    "The day is moving without a plan. Correct that.",
+]
+
+[focus_start]
+sass0 = [
+    "Starting {length} on {task}. I'll keep things quiet.",
+    "Good luck with {task}. I'll tell you when {length} is up.",
+    "{length} for {task}. Mail can wait until then.",
+    "I'll be right here for {length}. Enjoy {task}.",
+    "Time set: {length} on {task}.",
+]
+sass1 = [
+    "{length} on {task}. I'll hold the mail.",
+    "The clock is running: {length}, {task}, nothing else.",
+    "I'm on watch for {length}. You take {task}.",
+    "{length}. You do {task}, I do the staring.",
+    "Quiet from here on. {task}, {length}.",
+]
+sass2 = [
+    "{length} on {task}. Interruptions go through me.",
+    "Taking my post. {task} is yours for {length}.",
+    "{length} for {task}. The mail can wait outside.",
+    "Clock started. {length}, one objective: {task}.",
+    "Nobody gets past me for {length}. Get {task} moving.",
+]
+sass3 = [
+    "Perimeter closed for {length}. Objective: {task}.",
+    "{length}. {task}. Eyes front.",
+    "I have the door for {length}. You have {task}. Go.",
+    "All traffic held for {length}. Take {task}.",
+    "{task} gets {length} of you. All of you.",
+]
+
+[focus_over]
+sass0 = [
+    "Time is up. Is {task} finished?",
+    "That was a good stretch. Did you finish {task}?",
+    "The session is over. Is {task} done?",
+    "Well done for sticking with it. Is {task} complete?",
+    "Time. How did {task} go, all done?",
+]
+sass1 = [
+    "Time. Is {task} done, or merely improved?",
+    "Clock's out. Can I cross off {task}?",
+    "That is the session. Is {task} finished?",
+    "Time is up. What is the word on {task}, done?",
+    "You made it to the end. Did {task}?",
+]
+sass2 = [
+    "Time. Status of {task}: done?",
+    "Session over. Do I strike {task} off?",
+    "Clock's at zero. Is {task} dealt with?",
+    "Report. Is {task} finished?",
+    "I held the door. Did you finish {task}?",
+]
+sass3 = [
+    "Time. Report on {task}: done or not?",
+    "Hold there. Is {task} secured?",
+    "Session closed. Did {task} surrender?",
+    "Status report. {task}, complete?",
+    "The clock did its part. Did {task} fall?",
+]
+
+[task_done]
+sass0 = [
+    "Well done. {task} is finished.",
+    "Good work on {task}.",
+    "Lovely, {task} is done.",
+    "That's {task} complete. Nicely done.",
+    "Checked off: {task}. Good job.",
+]
+sass1 = [
+    "Done: {task}. That felt good, admit it.",
+    "Crossed off: {task}. Neatly handled.",
+    "{task} is behind you now.",
+    "One fewer. {task} is done.",
+    "I drew a line through {task}. A straight one.",
+]
+sass2 = [
+    "{task}: done. Clean work.",
+    "Struck off: {task}. I approve, briefly.",
+    "{task} is off the board.",
+    "Confirmed, {task} is finished. Good.",
+    "That settles {task}. Solid work.",
+]
+sass3 = [
+    "Objective met: {task}. Well executed.",
+    "{task} is down. Fine work.",
+    "Mission log: {task}, complete. No notes.",
+    "{task}, secured. You may look pleased for a moment.",
+    "Resistance from {task} has ended. Good work.",
+]
+
+[welcome_back]
+sass0 = [
+    "Welcome back. You were working on {task}.",
+    "Hello again. {task} is where you left it.",
+    "Good to have you back. Next up is {task}.",
+    "Hope that was a good break. {task} is still open.",
+    "Welcome back. Ready to pick up {task}?",
+]
+sass1 = [
+    "Back again. You left off at {task}.",
+    "There you are. {task} hasn't moved.",
+    "Rested? {task} is still waiting, patiently.",
+    "I kept your place. It's {task}.",
+    "Break over, by the look of it. {task} is next.",
+]
+sass2 = [
+    "You're back. You were on {task}.",
+    "Seat occupied again. Resume {task}.",
+    "Nothing happened while you were out. {task} included.",
+    "Good, you returned. {task} is still open.",
+    "Where you left off: {task}.",
+]
+sass3 = [
+    "Back on station. Resume {task}.",
+    "You're back. {task} held its ground. Fix that.",
+    "Post reoccupied. Current objective: {task}.",
+    "Leave is over. {task} awaits.",
+    "While you were gone, {task} made no progress. Your turn.",
+]
+
+[debrief]
+sass0 = [
+    "Here is how today went.",
+    "A short look back at the day.",
+    "That's the day. Thank you for your work.",
+    "Here's your day in brief. Rest well tonight.",
+    "Time to look at what you got done.",
+]
+sass1 = [
+    "The day, in short.",
+    "End of day. Here is the tally.",
+    "Today, minus the scrolling.",
+    "Your day, summed up. It fits in a bubble.",
+    "Here's what the day amounted to.",
+]
+sass2 = [
+    "Debrief. The facts, no spin.",
+    "End of day report. Mine, about you.",
+    "Today's record, for the file.",
+    "Debrief. I kept count so you didn't have to.",
+    "The day is closing. Here's the ledger.",
+]
+sass3 = [
+    "Debrief. Sit up.",
+    "End of operations. Results follow.",
+    "Today's campaign, in full.",
+    "Report from the field. You were the field.",
+    "Debrief. Then stand down, that includes you.",
+]

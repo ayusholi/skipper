@@ -56,6 +56,7 @@ pub fn set_cursor(db: &Connection, cursor: &str) -> Result<()> {
 /// Forget everything about the mailbox, for connecting and disconnecting.
 pub fn clear(db: &Connection) -> Result<()> {
     empty(db)?;
+    crate::found::forget(db, crate::found::MAIL)?;
     db.execute("DELETE FROM meta WHERE key = ?1", [CURSOR])?;
     Ok(())
 }

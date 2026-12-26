@@ -13,6 +13,8 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0002_persona.sql"),
     include_str!("../migrations/0003_mail.sql"),
     include_str!("../migrations/0004_activity.sql"),
+    include_str!("../migrations/0005_work.sql"),
+    include_str!("../migrations/0006_usage.sql"),
 ];
 
 /// Open (or create) the database and bring it up to date.
@@ -93,9 +95,9 @@ mod tests {
     }
 
     #[test]
-    fn migration_4_applies() {
+    fn every_migration_applies() {
         let db = open_in_memory().unwrap();
-        assert_eq!(schema_version(&db).unwrap(), 4);
+        assert_eq!(schema_version(&db).unwrap(), 6);
         db.execute(
             "INSERT INTO activity_log (at, activity, outcome) VALUES (1, 'nap', 'done')",
             [],
