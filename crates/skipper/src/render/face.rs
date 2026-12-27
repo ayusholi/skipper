@@ -140,9 +140,8 @@ const DIZZY_EYE: [&str; 9] = [
     "..######.",
 ];
 
-const CROSS_EYE: [&str; 7] = [
-    "##...##", ".##.##.", "..###..", "...#...", "..###..", ".##.##.", "##...##",
-];
+/// What is left of the picture as his screen goes off.
+const LINE: &str = "##############################";
 
 /// Thin arcs, upturned (a laugh).
 const LAUGH_EYE: [&str; 3] = ["..###..", ".#...#.", "#.....#"];
@@ -519,11 +518,14 @@ pub(super) fn items(pose: &Pose) -> Vec<Item> {
             mint(14, 13, &OH),
         ],
         Dizzy => vec![dizzy_eye(4, f), dizzy_eye(19, f), mint(10, 13, &WOBBLY)],
-        Out => vec![
-            mint(5, 3, &CROSS_EYE),
-            mint(20, 3, &CROSS_EYE),
-            mint(11, 14, &FLAT),
-        ],
+        // The picture shrinks to a line, the line to a dot, and the dot blips once.
+        Out => match f {
+            0 => vec![mint(1, 7, &[LINE; 4])],
+            1 => vec![mint(1, 8, &[LINE; 2])],
+            2 => vec![mint(9, 8, &[&LINE[..14]; 2])],
+            3 | 4 | 6 => vec![mint(15, 8, &[&LINE[..2]; 2])],
+            _ => vec![],
+        },
         Music => vec![bars(f)],
         Focus => vec![
             blink(&FOCUS_EYE, 5, FOCUS_EYE_ROWS),
@@ -731,6 +733,14 @@ mod tests {
                 assert_ne!(a.data(), b.data(), "{ea:?} looks identical to {eb:?}");
             }
         }
+    }
+
+    #[test]
+    fn his_screen_goes_off_a_line_then_a_dot_then_black() {
+        let lit = |frame| screen_for(&pose(Expression::Out, frame)).lit();
+        assert!(lit(0) > lit(1) && lit(1) > lit(2) && lit(2) > lit(3));
+        assert!(lit(3) > 0, "the dot");
+        assert_eq!((lit(7), lit(SETTLED_FRAME)), (0, 0), "black");
     }
 
     #[test]

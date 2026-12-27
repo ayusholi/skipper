@@ -118,7 +118,7 @@ cannot be muted, and get through quiet hours and stand down.
 
 ## Control panel
 
-`panel` opens a page in your browser: today's tasks, screen time by hour, the focus clock, what he is
+`panel` opens a window of its own: today's tasks, screen time by hour, the focus clock, what he is
 doing and why, his mood, the dials (sass, talk, activity) and a log of what he did today with the
 reason for each. The box at the bottom takes anything his own box takes.
 
@@ -126,8 +126,12 @@ Its **Guide** page lists what he can do, by subject, with a button beside each. 
 words in the box for you to change and send, for whatever costs money or changes your own things. The text is
 in `crates/skipper-brain/assets/panel/guide.json`; a test fails if a command in the table above, or an activity, isn't in it.
 
+The window is a small script, `crates/skipper/assets/panel.js`, around a page the brain serves. It needs `gjs` and
+WebKitGTK 4.1 (`gir1.2-webkit2-4.1`); without them the page opens in your browser. Typing `panel` again brings the
+window to the front and loads the page afresh. It takes about 200 MB while open. Links in job reports open in your browser.
+
 The brain serves it to this laptop only. `panel` opens it with a code that works once, within a minute;
-after that the browser stays let in until the brain restarts. Bookmarks need a fresh `panel` then.
+after that the window stays let in until it is closed or the brain restarts. Then type `panel` again.
 Nothing on the page comes from the internet. The log is kept for 30 days in `brain.db`.
 
 To change the look, edit `crates/skipper-brain/assets/panel/theme.css` and run `./install.sh`.

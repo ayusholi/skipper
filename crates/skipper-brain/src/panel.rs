@@ -1,5 +1,5 @@
-//! The control panel: a page served to this machine's browser. `panel`, typed to him,
-//! opens it with a code that works once; from then on a cookie lets it in.
+//! The control panel: a page served to this machine, for the body's window or a browser.
+//! `panel`, typed to him, opens it with a code that works once; from then on a cookie lets it in.
 
 use std::sync::Arc;
 

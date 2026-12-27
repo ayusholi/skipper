@@ -722,11 +722,13 @@ impl App {
     fn run_action(&mut self, request_id: String, action: Action) {
         match action {
             Action::OpenUrl { url } => {
-                if open::safe_url(&url) {
-                    self.launch("xdg-open", url, request_id);
-                } else {
+                if !open::safe_url(&url) {
                     let why = "only http, https and mailto links are opened";
                     self.brain.result(request_id, false, Some(why));
+                } else if open::is_panel(&url, &self.config.brain_url) {
+                    open::launch_panel(url, self.launched(request_id));
+                } else {
+                    self.launch("xdg-open", url, request_id);
                 }
             }
             Action::OpenApp { app } => match open::find_app(&app, &open::data_dirs()) {
@@ -742,8 +744,13 @@ impl App {
     }
 
     fn launch(&self, program: &'static str, argument: String, request_id: String) {
+        open::launch(program, argument, self.launched(request_id));
+    }
+
+    /// Tells the brain how a launch went.
+    fn launched(&self, request_id: String) -> impl FnOnce(Result<(), String>) + Send + 'static {
         let link = self.brain.link.clone();
-        open::launch(program, argument, move |outcome| {
+        move |outcome| {
             if let Err(e) = &outcome {
                 log!("{e}");
             }
@@ -754,7 +761,7 @@ impl App {
                     detail: outcome.err(),
                 });
             }
-        });
+        }
     }
 
     /// Never without the user's yes: either the one just given for this request,

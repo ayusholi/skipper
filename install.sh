@@ -10,6 +10,11 @@ for program in skipper skipper-brain; do
     echo "Installed $HOME/.local/bin/$program"
 done
 
+# The control panel's window. Optional: without gjs and WebKitGTK 4.1 it opens in the browser.
+panel="${XDG_DATA_HOME:-$HOME/.local/share}/skipper/panel.js"
+install -Dm755 crates/skipper/assets/panel.js "$panel"
+echo "Installed $panel"
+
 units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 install -Dm644 crates/skipper-brain/skipper-brain.service "$units/skipper-brain.service"
 echo "Installed $units/skipper-brain.service"

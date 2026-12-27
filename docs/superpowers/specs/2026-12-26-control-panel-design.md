@@ -23,6 +23,8 @@ history before today, use from another device.
    restyle, and survives the brain moving to a server.
 2. A window drawn in Rust like his bubbles. No browser, but every list, dial and text field by hand.
 3. A desktop shell around a web page. The same page plus a large dependency.
+   **Taken up on 2026-12-27**, around approach 1: Ubuntu already has gjs and WebKitGTK 4.1, so the shell is one
+   script (`crates/skipper/assets/panel.js`) and no new crate. The browser is the fallback.
 
 ## How it works
 - **Files** are built into the brain (`crates/skipper-brain/assets/panel/`): page, layout, `theme.css`,

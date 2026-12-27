@@ -1183,6 +1183,27 @@ mod tests {
         assert_eq!(p.step(t0 + ms(100), false).face, None);
     }
 
+    /// Talking would light his screen again.
+    #[test]
+    fn he_says_nothing_until_his_power_is_back() {
+        let scenes = crate::act::script::Catalogue::builtin();
+        for id in ["play_dead", "slip"] {
+            let t0 = Instant::now();
+            let mut p = Player::new(scenes.get(id).unwrap(), t0, 1);
+            let (mut off, mut said) = (None, None);
+            for n in 0..600 {
+                let beat = p.step(t0 + ms(n * 33), true);
+                if beat.face == Some(Expression::Out) {
+                    off = Some(n);
+                }
+                if beat.say {
+                    said = Some(n);
+                }
+            }
+            assert!(off.is_some() && said > off, "{id}: {off:?}, {said:?}");
+        }
+    }
+
     #[test]
     fn a_reaching_arm_stays_out_until_he_lets_go() {
         let t0 = Instant::now();

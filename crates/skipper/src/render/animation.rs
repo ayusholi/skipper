@@ -202,7 +202,7 @@ pub enum Expression {
     Surprised,
     /// Eyes going round, wobbly mouth.
     Dizzy,
-    /// Crosses for eyes, flat mouth, antenna drooping and dark: out cold.
+    /// His power goes: the screen shrinks to a dot and is black, the antenna drooping and dark.
     Out,
     /// Something is playing: bars bouncing in a set loop.
     Music,
@@ -354,6 +354,8 @@ const REST_FRAME: Duration = Duration::from_millis(100);
 /// Reaction animation frame length.
 pub const FRAME_STEP: Duration = Duration::from_millis(120);
 const MAX_FRAME: u8 = 63;
+/// The screen is black from this frame of [`Expression::Out`].
+const OUT_FRAMES: u8 = 7;
 /// Cross-fade between two faces.
 const BLEND: Duration = Duration::from_millis(200);
 /// Thinking: the tape reels turn an eighth this often.
@@ -566,6 +568,13 @@ impl Animator {
             let since = now.saturating_duration_since(self.changed);
             frame = (since.as_millis() / FRAME_STEP.as_millis() % (MAX_FRAME as u128 + 1)) as u8;
         }
+        if expression == Expression::Out {
+            let since = now.saturating_duration_since(self.changed);
+            frame = (since.as_millis() / FRAME_STEP.as_millis()).min(OUT_FRAMES.into()) as u8;
+        }
+        // With his power off he doesn't so much as bob.
+        let on = |e| if e == Expression::Out { 0.0 } else { 1.0 };
+        bob *= on(self.from) + (on(expression) - on(self.from)) * blend;
         if expression == Expression::Dizzy {
             let since = now.saturating_duration_since(self.changed);
             frame = (since.as_millis() / FRAME_STEP.as_millis() % 4) as u8;
@@ -844,6 +853,7 @@ impl Animator {
                 .is_some_and(|s| within(s, Duration::from_millis(BOLT_MS)))
             || self.flying
             || within(self.changed, BLEND)
+            || self.shown == Expression::Out && within(self.changed, FRAME_STEP * OUT_FRAMES.into())
             || self.shown == Expression::Thinking
             || self.shown == Expression::Crying
     }
@@ -1222,6 +1232,25 @@ mod talk_tests {
         assert!(seen.windows(2).all(|w| w[1] > w[0]), "{seen:?}");
         assert!(seen.iter().all(|p| (0.0..=1.0).contains(p)));
         assert_eq!(a.pose(t0 + ms(1300)).bolt, None);
+    }
+
+    #[test]
+    fn with_his_power_off_he_is_still() {
+        let t0 = Instant::now();
+        let mut a = Animator::new(t0, 5);
+        a.set_activity_face(Some(Expression::Out));
+        a.pose(t0);
+        assert!(a.moving(t0 + ms(600)), "his screen is going off");
+        let off = t0 + FRAME_STEP * OUT_FRAMES.into();
+        let still = (0..40).all(|i| {
+            let pose = a.pose(off + ms(i * 100));
+            pose.bob == 0.0 && pose.frame == OUT_FRAMES
+        });
+        assert!(still);
+        a.set_activity_face(None);
+        a.pose(off + ms(4000));
+        let bobs = (0..40).any(|i| a.pose(off + ms(4300 + i * 100)).bob != 0.0);
+        assert!(bobs, "and back on");
     }
 
     #[test]

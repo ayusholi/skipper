@@ -11,7 +11,8 @@
 # moves it if it is there already; `arc` throws it. What isn't given stays as it was. `n` tells
 # two of a kind apart. A script with things on the yard, or `room = true`, only runs where there
 # is a clear stretch ahead of him. The words that come with an activity are said at its first
-# face or arm, or at `say` if there is one. `focus` is the face of a focus session, not for here.
+# face or arm, or at `say` if there is one; talking lights his screen, so a move with the face
+# `out` (his power off) needs one after it. `focus` is the face of a focus session, not for here.
 
 [random_walk]
 steps = [
@@ -88,17 +89,23 @@ steps = [
     { do = "body", ms = 500, crouch = 0.0 },
 ]
 
+# Nods off on his feet: his head sinks, comes up once, and he settles onto his tracks.
 [nap]
 quiet_ok = true
 steps = [
     { do = "go", speed = "walk" },
-    { do = "body", ms = 800, lie = 1.0 },
+    { do = "face", expression = "sleeping", along = true },
+    { do = "body", ms = 1400, crouch = 0.35, nod = 13.0 },
+    { do = "body", ms = 350, crouch = 0.25, nod = 5.0 },
+    { do = "wait", ms = 400 },
+    # No lower: his green lamp would be out of sight behind his head.
+    { do = "body", ms = 1800, crouch = 1.0, nod = 7.0, head_tilt = 11.0 },
     { do = "random", of = [
         [{ do = "face", expression = "sleeping", ms = 20000 }],
         [{ do = "face", expression = "sleeping", ms = 30000 }],
         [{ do = "face", expression = "sleeping", ms = 40000 }],
     ] },
-    { do = "body", ms = 800, lie = 0.0 },
+    { do = "body", ms = 900, crouch = 0.0, nod = 0.0, head_tilt = 0.0 },
 ]
 
 [yawn]
@@ -428,7 +435,8 @@ steps = [
 
 # The funny ones. Something causes each of them too, even if it's only a bolt.
 
-# A bolt drops off him, he skids on it, goes over and gets up as if nothing had happened.
+# A bolt drops off him, he skids round on it and comes down so hard that his screen cuts out.
+# Then he looks round as if nothing had happened.
 [slip]
 steps = [
     { do = "effect", name = "bolt" },
@@ -436,16 +444,23 @@ steps = [
     { do = "wait", ms = 650 },
     { do = "face", expression = "surprised", along = true },
     { do = "sound", cue = "whoosh" },
+    { do = "arms", left = "stretch", right = "stretch" },
     { do = "body", ms = 130, lean = -16.0, jolt = 5.0 },
-    { do = "body", ms = 260, lie = 1.0, lean = 0.0, jolt = 0.0 },
+    { do = "body", ms = 520, spin = 1.0, lean = 17.0, jolt = -5.0 },
+    { do = "body", ms = 170, lean = -12.0, hop = 5.0, jolt = 0.0 },
+    { do = "body", ms = 130, lean = 0.0, hop = 0.0, crouch = 1.0, nod = 14.0 },
     { do = "sound", cue = "thud" },
     { do = "effect", name = "spark" },
+    { do = "face", expression = "out", along = true },
     { do = "body", ms = 70, jolt = 3.0 },
-    { do = "body", ms = 90, jolt = 0.0 },
-    { do = "face", expression = "out", ms = 1100 },
-    { do = "face", expression = "alert", ms = 500 },
+    { do = "body", ms = 90, jolt = 0.0, nod = 20.0 },
+    { do = "wait", ms = 1200 },
+    { do = "face", expression = "alert", along = true },
+    { do = "body", ms = 200, nod = 0.0 },
+    { do = "wait", ms = 400 },
     { do = "face", expression = "embarrassed", along = true },
-    { do = "body", ms = 700, lie = 0.0 },
+    { do = "say" },
+    { do = "body", ms = 600, crouch = 0.0 },
     { do = "body", ms = 350, head_tilt = -12.0 },
     { do = "body", ms = 500, head_tilt = 12.0 },
     { do = "body", ms = 300, head_tilt = 0.0 },
@@ -567,13 +582,16 @@ steps = [
         ],
         [
             { do = "face", expression = "surprised", along = true },
-            { do = "body", ms = 350, lean = 14.0 },
-            { do = "body", ms = 260, lie = 1.0, lean = 0.0 },
+            { do = "arms", left = "stretch", right = "stretch" },
+            { do = "body", ms = 320, lean = 20.0 },
+            { do = "body", ms = 380, lean = -18.0 },
+            { do = "body", ms = 320, lean = 14.0, hop = 3.0 },
+            { do = "body", ms = 140, lean = 0.0, hop = 0.0, crouch = 1.0, nod = 12.0 },
             { do = "sound", cue = "thud" },
             { do = "effect", name = "spark" },
             { do = "face", expression = "dizzy", ms = 1400 },
             { do = "face", expression = "embarrassed", along = true },
-            { do = "body", ms = 700, lie = 0.0 },
+            { do = "body", ms = 700, crouch = 0.0, nod = 0.0 },
             { do = "wait", ms = 700 },
         ],
     ] },
@@ -616,22 +634,45 @@ steps = [
     { do = "body", ms = 200, lean = 0.0 },
 ]
 
-# Keels over, stone dead. Looks whether anyone minds. Dead again. Gives it up.
+# His power fails: a crackle, then his screen, his arms and his neck. Looks whether anyone
+# minds. Dead again. Gives it up, and everything comes back on.
 [play_dead]
 steps = [
     { do = "face", expression = "surprised", along = true },
-    { do = "body", ms = 700, lean = -8.0 },
+    { do = "effect", name = "spark" },
+    { do = "sound", cue = "static" },
+    { do = "reach", side = "both", shoulder = 105.0, elbow = 35.0, grip = 0.0, ms = 240, along = true },
+    { do = "body", ms = 80, jolt = 3.0 },
+    { do = "body", ms = 80, jolt = -3.0 },
+    { do = "body", ms = 80, jolt = 0.0 },
+    { do = "wait", ms = 350 },
+    { do = "sound", cue = "sleepy" },
     { do = "face", expression = "out", along = true },
-    { do = "body", ms = 380, lie = 1.0, lean = 0.0 },
+    { do = "wait", ms = 600 },
+    { do = "body", ms = 240, nod = 11.0, crouch = 0.25 },
+    { do = "wait", ms = 180 },
+    { do = "reach", side = "both", shoulder = 42.0, elbow = -34.0, grip = 0.0, ms = 300, along = true },
+    { do = "body", ms = 220, nod = 20.0, head_tilt = 11.0, crouch = 0.8, lean = 3.0 },
     { do = "sound", cue = "thud" },
-    { do = "body", ms = 70, jolt = 3.0 },
-    { do = "body", ms = 90, jolt = 0.0 },
-    { do = "wait", ms = 2600 },
-    { do = "face", expression = "alert", ms = 900 },
-    { do = "face", expression = "out", ms = 1700 },
-    { do = "face", expression = "alert", ms = 700 },
+    { do = "body", ms = 130, crouch = 0.65 },
+    { do = "wait", ms = 500 },
+    { do = "effect", name = "bolt" },
+    { do = "wait", ms = 2200 },
+    { do = "face", expression = "alert", along = true },
+    { do = "body", ms = 300, nod = 4.0, head_tilt = 0.0, head_turn = -22.0 },
+    { do = "wait", ms = 250 },
+    { do = "body", ms = 400, head_turn = 22.0 },
+    { do = "wait", ms = 300 },
+    { do = "face", expression = "out", along = true },
+    { do = "body", ms = 170, nod = 20.0, head_tilt = 11.0, head_turn = 0.0 },
+    { do = "wait", ms = 1900 },
+    { do = "sound", cue = "rise" },
+    { do = "face", expression = "idle", ms = 130 },
+    { do = "face", expression = "out", ms = 240 },
     { do = "face", expression = "pleased", along = true },
-    { do = "body", ms = 700, lie = 0.0 },
+    { do = "say" },
+    { do = "let_go" },
+    { do = "body", ms = 500, crouch = 0.0, nod = 0.0, head_tilt = 0.0, lean = 0.0 },
     { do = "body", ms = 130, hop = 4.0 },
     { do = "body", ms = 130, hop = 0.0 },
     { do = "wait", ms = 500 },

@@ -2,13 +2,15 @@
 //! never a command line, and never a scheme that could run something.
 
 use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 const MAX_URL: usize = 2048;
 /// A launcher still running after this has done its job.
 const LAUNCH_WAIT: Duration = Duration::from_secs(5);
+/// The panel's window runs until it is closed. One that can't open says so sooner than this.
+const PANEL_WAIT: Duration = Duration::from_secs(2);
 
 /// Where desktop entries live, the user's own first.
 pub fn data_dirs() -> Vec<PathBuf> {
@@ -29,35 +31,56 @@ pub fn launch(
     argument: String,
     done: impl FnOnce(Result<(), String>) + Send + 'static,
 ) {
-    let run = move || -> Result<(), String> {
-        let mut child = Command::new(program)
-            .arg(argument)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            // What it opens must outlive Skipper's terminal.
-            .process_group(0)
-            .spawn()
-            .map_err(|e| format!("couldn't run {program}: {e}"))?;
-        let started = Instant::now();
-        while started.elapsed() < LAUNCH_WAIT {
-            match child.try_wait() {
-                Ok(Some(status)) if status.success() => return Ok(()),
-                Ok(Some(status)) => return Err(format!("{program} failed: {status}")),
-                Ok(None) => std::thread::sleep(Duration::from_millis(50)),
-                Err(e) => return Err(e.to_string()),
-            }
-        }
-        // Still going: reap it whenever it ends, so no zombie is left.
-        std::thread::spawn(move || child.wait());
-        Ok(())
-    };
+    on_the_side(move || done(run(program.as_ref(), &argument, LAUNCH_WAIT)));
+}
+
+/// Open the control panel in its own window, or in the browser if that can't be done.
+pub fn launch_panel(url: String, done: impl FnOnce(Result<(), String>) + Send + 'static) {
+    on_the_side(move || {
+        let window = match directories::ProjectDirs::from("", "", "skipper") {
+            Some(dirs) => run(&dirs.data_dir().join("panel.js"), &url, PANEL_WAIT),
+            None => Err("no home directory".into()),
+        };
+        done(window.or_else(|e| {
+            log!("no window for the panel, using the browser: {e}");
+            run("xdg-open".as_ref(), &url, LAUNCH_WAIT)
+        }));
+    });
+}
+
+fn on_the_side(work: impl FnOnce() + Send + 'static) {
     let spawned = std::thread::Builder::new()
         .name("skipper-open".into())
-        .spawn(move || done(run()));
+        .spawn(work);
     if let Err(e) = spawned {
-        log!("couldn't start {program}: {e}");
+        log!("couldn't start a thread to open something: {e}");
     }
+}
+
+/// Fails if the program does within `wait`; one still going by then is left to it.
+fn run(program: &Path, argument: &str, wait: Duration) -> Result<(), String> {
+    let name = program.display();
+    let mut child = Command::new(program)
+        .arg(argument)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        // What it opens must outlive Skipper's terminal.
+        .process_group(0)
+        .spawn()
+        .map_err(|e| format!("couldn't run {name}: {e}"))?;
+    let started = Instant::now();
+    while started.elapsed() < wait {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(status)) => return Err(format!("{name} failed: {status}")),
+            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    // Still going: reap it whenever it ends, so no zombie is left.
+    std::thread::spawn(move || child.wait());
+    Ok(())
 }
 
 /// A web or mail address with nothing odd in it.
@@ -71,6 +94,14 @@ pub fn safe_url(url: &str) -> bool {
             .strip_prefix(scheme)
             .is_some_and(|rest| !rest.is_empty() && !rest.starts_with('/'))
     })
+}
+
+/// Is this the control panel of the brain at `brain_url`? Any other page is the browser's.
+pub fn is_panel(url: &str, brain_url: &str) -> bool {
+    let brain = brain_url
+        .strip_prefix("ws://")
+        .and_then(|rest| rest.split('/').next());
+    brain.is_some_and(|at| url.starts_with(&format!("http://{at}/panel?code=")))
 }
 
 /// The id of an installed desktop entry named `app` (with or without `.desktop`).
@@ -209,6 +240,35 @@ mod tests {
             assert!(!safe_url(bad), "{bad:?}");
         }
         assert!(!safe_url(&format!("https://{}", "a".repeat(3000))));
+    }
+
+    #[test]
+    fn only_the_brains_own_panel_gets_the_window() {
+        let brain = "ws://127.0.0.1:47800/ws";
+        assert!(is_panel("http://127.0.0.1:47800/panel?code=a1", brain));
+        assert!(is_panel(
+            "http://127.0.0.1:47800/panel?code=a1#job-3",
+            brain
+        ));
+        for other in [
+            "https://example.com/panel?code=a1",
+            "http://127.0.0.1:3000/panel?code=a1",
+            "http://127.0.0.1:47800.example.com/panel?code=a1",
+            "http://127.0.0.1:47800/health",
+        ] {
+            assert!(!is_panel(other, brain), "{other}");
+        }
+        assert!(!is_panel("http:///panel?code=a1", ""), "no brain");
+    }
+
+    #[test]
+    fn a_program_that_fails_or_is_missing_is_an_error() {
+        let wait = Duration::from_secs(5);
+        assert!(run("true".as_ref(), "", wait).is_ok());
+        assert!(run("false".as_ref(), "", wait).is_err());
+        assert!(run("/nonexistent/panel.js".as_ref(), "", wait).is_err());
+        let still_open = run("sleep".as_ref(), "1", Duration::from_millis(100));
+        assert!(still_open.is_ok());
     }
 
     #[test]
