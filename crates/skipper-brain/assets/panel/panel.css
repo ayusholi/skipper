@@ -92,8 +92,8 @@ main { flex: 1; display: flex; flex-direction: column; }
 #jobs button:hover { background: #0002; } #jobs button[aria-current] { background: #0004; }
 #jobs small { display: block; font-size: 15px; opacity: .85; }
 #jobs p { opacity: .85; }
-#give { display: grid; gap: 6px; }
-#give label { display: grid; } #give label span { font-size: 15px; opacity: .85; }
+#give, #give label { display: grid; grid-template-columns: minmax(0, 1fr); } #give { gap: 6px; }
+#give label span { font-size: 15px; opacity: .85; }
 #give select { font: inherit; min-width: 0; color: var(--plan-text); background: var(--plan-tube); border: 1px solid var(--plan); border-radius: 6px; padding: 3px 6px; }
 #job-head { margin-bottom: 8px; } #job-head h2 { margin-bottom: 4px; overflow-wrap: anywhere; }
 #job-head p { opacity: .85; } #job-head div { display: flex; flex-wrap: wrap; gap: 4px 16px; }
